@@ -1,0 +1,239 @@
+//! Dialog „Einstellungen“: Erscheinungsbild, Stift-Optionen, Tastenkürzel.
+
+use super::SchreibApp;
+use crate::settings::{Appearance, PreviewMode};
+use crate::shortcuts::{self, Action, Binding};
+
+/// Zustand des geöffneten Dialogs.
+#[derive(Debug, Default)]
+pub(crate) struct SettingsDialog {
+    /// Aktion, für die gerade eine Taste erwartet wird.
+    pub(crate) capturing: Option<Action>,
+    /// Hinweis nach dem Belegen (z. B. „… bei X entfernt“).
+    note: Option<String>,
+}
+
+impl SchreibApp {
+    pub(crate) fn open_settings(&mut self) {
+        self.settings_dialog = Some(SettingsDialog::default());
+    }
+
+    pub(crate) fn settings_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut dlg) = self.settings_dialog.take() else {
+            return;
+        };
+        if let Some(action) = dlg.capturing {
+            capture_key(self, ctx, &mut dlg, action);
+        }
+        let mut close = false;
+        let modal = egui::Modal::new(egui::Id::unique("einstellungen")).show(ctx, |ui| {
+            ui.set_width(580.0);
+            ui.heading("Einstellungen");
+            ui.add_space(8.0);
+
+            ui.label(egui::RichText::new("Erscheinungsbild").strong());
+            ui.horizontal(|ui| {
+                for a in Appearance::ALL {
+                    if ui
+                        .selectable_label(self.settings.appearance == a, a.label())
+                        .clicked()
+                        && self.settings.appearance != a
+                    {
+                        self.settings.appearance = a;
+                        crate::theme::set_appearance(ui.ctx(), a);
+                        self.settings_changed();
+                    }
+                }
+            });
+            ui.add_space(10.0);
+
+            ui.label(egui::RichText::new("Stift").strong());
+            pen_options(self, ui);
+            ui.add_space(10.0);
+
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Tastenkürzel").strong());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add_enabled(
+                            !self.settings.shortcuts.is_empty(),
+                            egui::Button::new("Alle zurücksetzen"),
+                        )
+                        .clicked()
+                    {
+                        self.settings.shortcuts.clear();
+                        dlg.capturing = None;
+                        dlg.note = None;
+                        self.settings_changed();
+                    }
+                });
+            });
+            ui.label(
+                egui::RichText::new(
+                    "Auf ein Kürzel tippen und die neue Tastenkombination drücken. \
+                     Kopieren, Ausschneiden, Einfügen und Entf bleiben fest.",
+                )
+                .small()
+                .weak(),
+            );
+            egui::ScrollArea::vertical()
+                .max_height(ui.ctx().content_rect().height() * 0.45)
+                .show(ui, |ui| shortcut_grid(self, ui, &mut dlg));
+            if let Some(n) = &dlg.note {
+                ui.label(egui::RichText::new(n).color(crate::theme::ACCENT));
+            }
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Fertig").clicked() {
+                    close = true;
+                }
+            });
+        });
+        // Esc schließt den Dialog nur, wenn keine Taste erwartet wird.
+        if modal.should_close() && dlg.capturing.is_none() {
+            close = true;
+        }
+        if !close {
+            self.settings_dialog = Some(dlg);
+        }
+    }
+}
+
+fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let before = (
+        app.settings.preview,
+        app.settings.predict_ms,
+        app.settings.show_diagnostics,
+    );
+    ui.horizontal(|ui| {
+        ui.label("Radierer-Vorschau");
+        egui::ComboBox::from_id_salt("vorschau-art")
+            .selected_text(app.settings.preview.label())
+            .show_ui(ui, |ui| {
+                for m in PreviewMode::ALL {
+                    ui.selectable_value(&mut app.settings.preview, m, m.label());
+                }
+            });
+        if app.settings.preview == PreviewMode::Prognose {
+            ui.label("Vorlauf");
+            ui.add(
+                egui::DragValue::new(&mut app.settings.predict_ms)
+                    .range(0.0..=60.0)
+                    .speed(0.5)
+                    .suffix(" ms"),
+            );
+        }
+    });
+    ui.checkbox(
+        &mut app.settings.show_diagnostics,
+        "Stift-Diagnose anzeigen",
+    );
+    if before
+        != (
+            app.settings.preview,
+            app.settings.predict_ms,
+            app.settings.show_diagnostics,
+        )
+    {
+        app.settings_changed();
+    }
+}
+
+fn shortcut_grid(app: &mut SchreibApp, ui: &mut egui::Ui, dlg: &mut SettingsDialog) {
+    egui::Grid::new("kuerzel")
+        .num_columns(3)
+        .spacing([12.0, 6.0])
+        .striped(true)
+        .show(ui, |ui| {
+            for action in Action::ALL {
+                ui.label(action.label());
+                let current = shortcuts::binding(&app.settings.shortcuts, action);
+                let capturing = dlg.capturing == Some(action);
+                let text = if capturing {
+                    "Taste drücken … (Esc)".to_owned()
+                } else {
+                    current.map_or_else(|| "—".to_owned(), Binding::label)
+                };
+                let btn = egui::Button::new(text)
+                    .min_size(egui::vec2(190.0, 0.0))
+                    .selected(capturing);
+                if ui.add(btn).clicked() {
+                    dlg.capturing = if capturing { None } else { Some(action) };
+                    dlg.note = None;
+                }
+                ui.horizontal(|ui| {
+                    let is_default = current == action.default_binding();
+                    if ui
+                        .add_enabled(!is_default, egui::Button::new("Standard").small())
+                        .clicked()
+                    {
+                        let moved = shortcuts::assign(
+                            &mut app.settings.shortcuts,
+                            action,
+                            action.default_binding(),
+                        );
+                        dlg.note = moved.map(|m| moved_note(m, action));
+                        dlg.capturing = None;
+                        app.settings_changed();
+                    }
+                    if ui
+                        .add_enabled(current.is_some(), egui::Button::new("Entfernen").small())
+                        .clicked()
+                    {
+                        shortcuts::assign(&mut app.settings.shortcuts, action, None);
+                        dlg.capturing = None;
+                        dlg.note = None;
+                        app.settings_changed();
+                    }
+                });
+                ui.end_row();
+            }
+        });
+}
+
+fn moved_note(from: Action, to: Action) -> String {
+    format!(
+        "Das Kürzel war bei „{}“ belegt und gilt jetzt für „{}“.",
+        from.label(),
+        to.label()
+    )
+}
+
+/// Wartet auf eine Tastenkombination und belegt sie.
+fn capture_key(
+    app: &mut SchreibApp,
+    ctx: &egui::Context,
+    dlg: &mut SettingsDialog,
+    action: Action,
+) {
+    let pressed = ctx.input_mut(|i| {
+        let mut hit = None;
+        i.events.retain(|e| match e {
+            egui::Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } if hit.is_none() => {
+                hit = Some((*key, *modifiers));
+                false
+            }
+            egui::Event::Key { .. } | egui::Event::Text(_) => false,
+            _ => true,
+        });
+        hit
+    });
+    let Some((key, mods)) = pressed else { return };
+    dlg.capturing = None;
+    if key == egui::Key::Escape {
+        return;
+    }
+    if !shortcuts::assignable(key) {
+        dlg.note = Some("Diese Taste kann nicht belegt werden.".to_owned());
+        return;
+    }
+    let b = Binding::new(mods, key);
+    let moved = shortcuts::assign(&mut app.settings.shortcuts, action, Some(b));
+    dlg.note = moved.map(|m| moved_note(m, action));
+    app.settings_changed();
+}

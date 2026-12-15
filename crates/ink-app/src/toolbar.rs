@@ -1,7 +1,7 @@
 //! Werkzeugleisten und Statusleiste.
 
 use crate::app::{PendingAction, SchreibApp};
-use crate::settings::{Preset, PreviewMode, Tool};
+use crate::settings::{Preset, Tool};
 use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
 use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
 use ink_core::eraser::EraserMode;
@@ -68,7 +68,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 icon_button(ui, Icon::Undo, false)
             })
             .inner
-            .on_hover_text("Rückgängig (Strg+Z)");
+            .on_hover_text(with_key(app, "Rückgängig", crate::shortcuts::Action::Undo));
         if undo.clicked() {
             app.undo();
         }
@@ -77,7 +77,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 icon_button(ui, Icon::Redo, false)
             })
             .inner
-            .on_hover_text("Wiederholen (Strg+Y)");
+            .on_hover_text(with_key(app, "Wiederholen", crate::shortcuts::Action::Redo));
         if redo.clicked() {
             app.redo();
         }
@@ -186,7 +186,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
             popover(&more, |ui| more_menu(app, ui));
             if icon_button(ui, Icon::Present, false)
-                .on_hover_text("Präsentieren (F5) – Vollbild, Laserpointer, Esc beendet")
+                .on_hover_text(format!(
+                    "{} – Vollbild, Laserpointer, Esc beendet",
+                    with_key(app, "Präsentieren", crate::shortcuts::Action::Present)
+                ))
                 .clicked()
             {
                 let ctx = ui.ctx().clone();
@@ -205,7 +208,11 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 .add(
                     egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false),
                 )
-                .on_hover_text("Auf Seitenbreite einpassen (Strg+0)");
+                .on_hover_text(with_key(
+                    app,
+                    "Auf Seitenbreite einpassen",
+                    crate::shortcuts::Action::FitWidth,
+                ));
             if zoom.clicked() {
                 app.tab.needs_fit = true;
             }
@@ -298,6 +305,23 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 /// „⋯“-Menü: Datei, Import/Export, Ansicht.
+/// Aktuelles Tastenkürzel einer Aktion als Anzeigetext (leer, wenn keins).
+fn key_hint(app: &SchreibApp, action: crate::shortcuts::Action) -> String {
+    crate::shortcuts::binding(&app.settings.shortcuts, action)
+        .map(crate::shortcuts::Binding::label)
+        .unwrap_or_default()
+}
+
+/// „Text (Kürzel)“ bzw. nur „Text“, wenn die Aktion kein Kürzel hat.
+fn with_key(app: &SchreibApp, text: &str, action: crate::shortcuts::Action) -> String {
+    let k = key_hint(app, action);
+    if k.is_empty() {
+        text.to_owned()
+    } else {
+        format!("{text} ({k})")
+    }
+}
+
 fn laser_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let on = app.settings.tool == Tool::Laser;
     if icon_button(ui, Icon::Laser, on)
@@ -330,7 +354,10 @@ pub(crate) fn presentation_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.set_tool(Tool::Pen);
         }
         let er = app.settings.tool == Tool::Eraser;
-        if icon_button(ui, Icon::Eraser, er).on_hover_text("Radierer").clicked() {
+        if icon_button(ui, Icon::Eraser, er)
+            .on_hover_text("Radierer")
+            .clicked()
+        {
             app.set_tool(Tool::Eraser);
         }
         divider(ui);
@@ -362,28 +389,40 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut close = false;
     if ui
-        .add(egui::Button::new("Neue Notiz").shortcut_text("Strg+N"))
+        .add(
+            egui::Button::new("Neue Notiz")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::New)),
+        )
         .clicked()
     {
         app.request(&ctx, PendingAction::New);
         close = true;
     }
     if ui
-        .add(egui::Button::new("Öffnen …").shortcut_text("Strg+O"))
+        .add(
+            egui::Button::new("Öffnen …")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::Open)),
+        )
         .clicked()
     {
         app.request(&ctx, PendingAction::Open);
         close = true;
     }
     if ui
-        .add(egui::Button::new("Jetzt speichern").shortcut_text("Strg+S"))
+        .add(
+            egui::Button::new("Jetzt speichern")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::Save)),
+        )
         .clicked()
     {
         app.save(false);
         close = true;
     }
     if ui
-        .add(egui::Button::new("Speichern unter …").shortcut_text("Strg+Umschalt+S"))
+        .add(
+            egui::Button::new("Speichern unter …")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::SaveAs)),
+        )
         .clicked()
     {
         app.save(true);
@@ -406,7 +445,10 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.open_template_dialog();
     }
     if ui
-        .add(egui::Button::new("Präsentieren").shortcut_text("F5"))
+        .add(
+            egui::Button::new("Präsentieren")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::Present)),
+        )
         .clicked()
     {
         close = true;
@@ -414,39 +456,9 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
     pdf_menu(app, ui, &mut close);
     ui.separator();
-    if ui
-        .checkbox(
-            &mut app.settings.show_diagnostics,
-            "Stift-Diagnose anzeigen",
-        )
-        .changed()
-    {
-        app.settings_changed();
-    }
-    let before = (app.settings.preview, app.settings.predict_ms);
-    ui.horizontal(|ui| {
-        ui.label("Radierer-Vorschau");
-        egui::ComboBox::from_id_salt("vorschau-art")
-            .selected_text(app.settings.preview.label())
-            .show_ui(ui, |ui| {
-                for m in PreviewMode::ALL {
-                    ui.selectable_value(&mut app.settings.preview, m, m.label());
-                }
-            });
-    });
-    if app.settings.preview == PreviewMode::Prognose {
-        ui.horizontal(|ui| {
-            ui.label("Vorlauf");
-            ui.add(
-                egui::DragValue::new(&mut app.settings.predict_ms)
-                    .range(0.0..=60.0)
-                    .speed(0.5)
-                    .suffix(" ms"),
-            );
-        });
-    }
-    if before != (app.settings.preview, app.settings.predict_ms) {
-        app.settings_changed();
+    if ui.button("Einstellungen …").clicked() {
+        close = true;
+        app.open_settings();
     }
     if close {
         ui.close();
@@ -889,7 +901,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             })
                             .corner_radius(8.0)
                             .fill(if active {
-                                Color32::WHITE
+                                crate::theme::pal(ui).tab_active
                             } else {
                                 Color32::TRANSPARENT
                             })
@@ -916,7 +928,11 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                     .sense(Sense::click_and_drag()),
                                 );
                                 let x = icon_button_sized(ui, Icon::Close, false, 18.0)
-                                    .on_hover_text("Schließen (Strg+W)");
+                                    .on_hover_text(with_key(
+                                        app,
+                                        "Schließen",
+                                        crate::shortcuts::Action::CloseTab,
+                                    ));
                                 (r, x)
                             })
                             .inner
@@ -937,7 +953,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 });
             });
         if icon_button_sized(ui, Icon::Plus, false, 28.0)
-            .on_hover_text("Neue Notiz (Strg+N)")
+            .on_hover_text(with_key(app, "Neue Notiz", crate::shortcuts::Action::New))
             .clicked()
         {
             new_note = true;

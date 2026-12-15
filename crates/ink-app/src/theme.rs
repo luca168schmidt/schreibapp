@@ -8,41 +8,129 @@ use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, 
 
 /// Akzentfarbe (Auswahl, aktive Werkzeuge).
 pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x2F, 0x6F, 0xED);
-/// Hintergrund der Leisten.
-pub(crate) const BAR: Color32 = Color32::from_rgb(0xF7, 0xF7, 0xF9);
-/// Tab-Leiste (etwas dunkler als die Werkzeugleiste).
-pub(crate) const TAB_BAR: Color32 = Color32::from_rgb(0xEC, 0xEC, 0xF0);
-/// Fläche hinter den Seiten.
-pub(crate) const DESK: Color32 = Color32::from_rgb(0xE4, 0xE5, 0xEA);
-const INK: Color32 = Color32::from_rgb(0x2B, 0x2D, 0x33);
-const MUTED: Color32 = Color32::from_rgb(0x6B, 0x6F, 0x7A);
-const LINE: Color32 = Color32::from_rgb(0xDD, 0xDE, 0xE3);
+
+/// Farben der Oberfläche (die Seiten selbst behalten ihre Papierfarbe).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Palette {
+    /// Hintergrund der Leisten.
+    pub bar: Color32,
+    /// Tab-Leiste (etwas abgesetzt von der Werkzeugleiste).
+    pub tab_bar: Color32,
+    /// Aktiver Tab.
+    pub tab_active: Color32,
+    /// Fläche hinter den Seiten.
+    pub desk: Color32,
+    pub ink: Color32,
+    pub muted: Color32,
+    pub line: Color32,
+    pub window: Color32,
+    pub field: Color32,
+    pub faint: Color32,
+    pub inactive: Color32,
+    pub hovered: Color32,
+    pub active: Color32,
+    /// Hover-Hintergrund der Symbol-Knöpfe.
+    pub hover_tint: Color32,
+    pub disabled: Color32,
+    pub shadow: Color32,
+}
+
+pub(crate) const LIGHT: Palette = Palette {
+    bar: Color32::from_rgb(0xF7, 0xF7, 0xF9),
+    tab_bar: Color32::from_rgb(0xEC, 0xEC, 0xF0),
+    tab_active: Color32::WHITE,
+    desk: Color32::from_rgb(0xE4, 0xE5, 0xEA),
+    ink: Color32::from_rgb(0x2B, 0x2D, 0x33),
+    muted: Color32::from_rgb(0x6B, 0x6F, 0x7A),
+    line: Color32::from_rgb(0xDD, 0xDE, 0xE3),
+    window: Color32::WHITE,
+    field: Color32::from_rgb(0xF1, 0xF2, 0xF5),
+    faint: Color32::from_rgb(0xF0, 0xF1, 0xF4),
+    inactive: Color32::from_rgb(0xEC, 0xED, 0xF1),
+    hovered: Color32::from_rgb(0xE2, 0xE4, 0xEA),
+    active: Color32::from_rgb(0xD6, 0xD9, 0xE1),
+    hover_tint: Color32::from_black_alpha(14),
+    disabled: Color32::from_gray(185),
+    shadow: Color32::from_black_alpha(28),
+};
+
+pub(crate) const DARK: Palette = Palette {
+    bar: Color32::from_rgb(0x24, 0x26, 0x2B),
+    tab_bar: Color32::from_rgb(0x1B, 0x1C, 0x20),
+    tab_active: Color32::from_rgb(0x33, 0x36, 0x3D),
+    desk: Color32::from_rgb(0x16, 0x17, 0x1A),
+    ink: Color32::from_rgb(0xE6, 0xE7, 0xEB),
+    muted: Color32::from_rgb(0x9A, 0x9E, 0xA8),
+    line: Color32::from_rgb(0x3A, 0x3D, 0x45),
+    window: Color32::from_rgb(0x2A, 0x2C, 0x32),
+    field: Color32::from_rgb(0x1E, 0x20, 0x24),
+    faint: Color32::from_rgb(0x30, 0x32, 0x38),
+    inactive: Color32::from_rgb(0x37, 0x3A, 0x41),
+    hovered: Color32::from_rgb(0x42, 0x45, 0x4E),
+    active: Color32::from_rgb(0x4E, 0x52, 0x5C),
+    hover_tint: Color32::from_rgba_premultiplied(18, 18, 18, 18),
+    disabled: Color32::from_gray(95),
+    shadow: Color32::from_black_alpha(90),
+};
+
+/// Palette des gerade aktiven Erscheinungsbilds.
+pub(crate) fn palette(ctx: &egui::Context) -> &'static Palette {
+    if ctx.theme() == egui::Theme::Dark {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
+
+/// Palette passend zu einem Ui (gleich wie [`palette`]).
+pub(crate) fn pal(ui: &egui::Ui) -> &'static Palette {
+    if ui.visuals().dark_mode {
+        &DARK
+    } else {
+        &LIGHT
+    }
+}
 
 /// Größe der Symbol-Knöpfe (gut mit Stift und Finger zu treffen).
 pub(crate) const ICON_BUTTON: f32 = 34.0;
 
-pub(crate) fn apply(ctx: &egui::Context) {
-    ctx.set_theme(egui::Theme::Light);
-    ctx.style_mut_of(egui::Theme::Light, |style| {
+/// Erscheinungsbild setzen (System folgt der Windows-Einstellung).
+pub(crate) fn set_appearance(ctx: &egui::Context, a: crate::settings::Appearance) {
+    use crate::settings::Appearance;
+    ctx.set_theme(match a {
+        Appearance::System => egui::ThemePreference::System,
+        Appearance::Light => egui::ThemePreference::Light,
+        Appearance::Dark => egui::ThemePreference::Dark,
+    });
+}
+
+pub(crate) fn apply(ctx: &egui::Context, appearance: crate::settings::Appearance) {
+    style(ctx, egui::Theme::Light, &LIGHT);
+    style(ctx, egui::Theme::Dark, &DARK);
+    set_appearance(ctx, appearance);
+}
+
+fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette) {
+    ctx.style_mut_of(theme, |style| {
         let v = &mut style.visuals;
-        v.panel_fill = BAR;
-        v.window_fill = Color32::WHITE;
-        v.extreme_bg_color = Color32::from_rgb(0xF1, 0xF2, 0xF5);
-        v.faint_bg_color = Color32::from_rgb(0xF0, 0xF1, 0xF4);
+        v.panel_fill = p.bar;
+        v.window_fill = p.window;
+        v.extreme_bg_color = p.field;
+        v.faint_bg_color = p.faint;
         v.window_corner_radius = CornerRadius::same(12);
         v.menu_corner_radius = CornerRadius::same(10);
-        v.window_stroke = Stroke::new(1.0, LINE);
+        v.window_stroke = Stroke::new(1.0, p.line);
         v.window_shadow = egui::Shadow {
             offset: [0, 6],
             blur: 24,
             spread: 0,
-            color: Color32::from_black_alpha(28),
+            color: p.shadow,
         };
         v.popup_shadow = v.window_shadow;
         v.selection.bg_fill = ACCENT.gamma_multiply(0.25);
         v.selection.stroke = Stroke::new(1.5, ACCENT);
         v.hyperlink_color = ACCENT;
-        v.override_text_color = Some(INK);
+        v.override_text_color = Some(p.ink);
         let r = CornerRadius::same(8);
         for w in [
             &mut v.widgets.noninteractive,
@@ -53,20 +141,24 @@ pub(crate) fn apply(ctx: &egui::Context) {
         ] {
             w.corner_radius = r;
         }
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
-        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
-        v.widgets.inactive.bg_fill = Color32::from_rgb(0xEC, 0xED, 0xF1);
-        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xEC, 0xED, 0xF1);
+        v.widgets.noninteractive.bg_fill = p.window;
+        v.widgets.noninteractive.weak_bg_fill = p.window;
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, p.muted);
+        v.widgets.inactive.bg_fill = p.inactive;
+        v.widgets.inactive.weak_bg_fill = p.inactive;
         v.widgets.inactive.bg_stroke = Stroke::NONE;
-        v.widgets.inactive.fg_stroke = Stroke::new(1.0, INK);
-        v.widgets.hovered.bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, p.ink);
+        v.widgets.hovered.bg_fill = p.hovered;
+        v.widgets.hovered.weak_bg_fill = p.hovered;
         v.widgets.hovered.bg_stroke = Stroke::NONE;
-        v.widgets.hovered.fg_stroke = Stroke::new(1.5, INK);
-        v.widgets.active.bg_fill = Color32::from_rgb(0xD6, 0xD9, 0xE1);
-        v.widgets.active.weak_bg_fill = Color32::from_rgb(0xD6, 0xD9, 0xE1);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5, p.ink);
+        v.widgets.active.bg_fill = p.active;
+        v.widgets.active.weak_bg_fill = p.active;
         v.widgets.active.bg_stroke = Stroke::NONE;
-        v.widgets.open.weak_bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
+        v.widgets.active.fg_stroke = Stroke::new(1.5, p.ink);
+        v.widgets.open.weak_bg_fill = p.hovered;
+        v.widgets.open.fg_stroke = Stroke::new(1.0, p.ink);
 
         let s = &mut style.spacing;
         s.item_spacing = vec2(6.0, 6.0);
@@ -127,14 +219,14 @@ pub(crate) fn icon_button_sized(
     if selected {
         painter.rect_filled(rect, 8.0, ACCENT.gamma_multiply(0.16));
     } else if resp.hovered() && enabled {
-        painter.rect_filled(rect, 8.0, Color32::from_black_alpha(14));
+        painter.rect_filled(rect, 8.0, pal(ui).hover_tint);
     }
     let color = if !enabled {
-        Color32::from_gray(185)
+        pal(ui).disabled
     } else if selected {
         ACCENT
     } else {
-        INK
+        pal(ui).ink
     };
     paint(painter, rect.shrink(size * 0.2), icon, color);
     resp
@@ -289,7 +381,13 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 Rect::from_center_size(c + vec2(-w * 0.1, -w * 0.1), vec2(w * 0.5, w * 0.58));
             let front = back.translate(vec2(w * 0.2, w * 0.2));
             painter.rect_stroke(back, w * 0.07, s, egui::StrokeKind::Middle);
-            painter.rect_filled(front, w * 0.07, BAR);
+            // Helle Symbolfarbe = dunkles Schema (Fläche passend füllen).
+            let fill = if color.r() > 0x80 && color != ACCENT {
+                DARK.bar
+            } else {
+                LIGHT.bar
+            };
+            painter.rect_filled(front, w * 0.07, fill);
             painter.rect_stroke(front, w * 0.07, s, egui::StrokeKind::Middle);
             if icon == Icon::Duplicate {
                 let m = front.center();
@@ -406,7 +504,11 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
             // Schräger Stift, dessen Spitze rot leuchtet.
             let tip = c + vec2(-w * 0.28, w * 0.28);
             let end = c + vec2(w * 0.3, -w * 0.3);
-            line(painter, &[tip + vec2(w * 0.1, -w * 0.1), end], Stroke::new(w * 0.17, color));
+            line(
+                painter,
+                &[tip + vec2(w * 0.1, -w * 0.1), end],
+                Stroke::new(w * 0.17, color),
+            );
             let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
             painter.circle_filled(tip, w * 0.2, red.gamma_multiply(0.25));
             painter.circle_filled(tip, w * 0.11, red);
@@ -415,7 +517,11 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
             // Bildschirm mit Wiedergabe-Dreieck.
             let r = Rect::from_center_size(c - vec2(0.0, w * 0.06), vec2(w * 0.9, w * 0.62));
             painter.rect_stroke(r, w * 0.06, s, egui::StrokeKind::Middle);
-            line(painter, &[pos2(c.x, r.bottom()), pos2(c.x, r.bottom() + w * 0.14)], s);
+            line(
+                painter,
+                &[pos2(c.x, r.bottom()), pos2(c.x, r.bottom() + w * 0.14)],
+                s,
+            );
             line(
                 painter,
                 &[
@@ -436,7 +542,11 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
             ));
         }
         Icon::ChevronLeft | Icon::ChevronRight => {
-            let d = if matches!(icon, Icon::ChevronLeft) { -1.0 } else { 1.0 };
+            let d = if matches!(icon, Icon::ChevronLeft) {
+                -1.0
+            } else {
+                1.0
+            };
             line(
                 painter,
                 &[
@@ -545,14 +655,14 @@ pub(crate) fn color_dot(
     if selected {
         painter.circle_stroke(rect.center(), r + 3.5, Stroke::new(2.0, ACCENT));
     } else if resp.hovered() {
-        painter.circle_stroke(rect.center(), r + 3.0, Stroke::new(1.0, LINE));
+        painter.circle_stroke(rect.center(), r + 3.0, Stroke::new(1.0, pal(ui).line));
     }
     painter.circle_filled(rect.center(), r, Color32::WHITE);
     painter.circle_filled(rect.center(), r, c);
     painter.circle_stroke(
         rect.center(),
         r,
-        Stroke::new(1.0, Color32::from_black_alpha(40)),
+        Stroke::new(1.0, pal(ui).muted.gamma_multiply(0.6)),
     );
     resp
 }
@@ -562,6 +672,6 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
     let (rect, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
     ui.painter().line_segment(
         [rect.center_top(), rect.center_bottom()],
-        Stroke::new(1.0, LINE),
+        Stroke::new(1.0, pal(ui).line),
     );
 }

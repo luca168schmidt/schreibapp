@@ -103,11 +103,14 @@ impl SchreibApp {
     }
 
     /// Zeichnet Spuren und Laserpunkt und hält die Ausblend-Animation am Laufen.
-    pub(crate) fn laser_overlay(&mut self, ctx: &egui::Context, painter: &egui::Painter, canvas_rect: Rect) {
+    pub(crate) fn laser_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        canvas_rect: Rect,
+    ) {
         let now = Instant::now();
-        self.laser
-            .trails
-            .retain(|t| opacity(t.ended, now) > 0.0);
+        self.laser.trails.retain(|t| opacity(t.ended, now) > 0.0);
         let cam = self.tab.camera;
         for t in &self.laser.trails {
             let a = opacity(t.ended, now);
@@ -202,7 +205,7 @@ impl SchreibApp {
             (
                 take(&[Key::ArrowRight, Key::ArrowDown, Key::PageDown, Key::Space]),
                 take(&[Key::ArrowLeft, Key::ArrowUp, Key::PageUp]),
-                take(&[Key::Escape, Key::F5]),
+                take(&[Key::Escape]),
             )
         });
         if esc {
@@ -232,9 +235,7 @@ impl SchreibApp {
             return;
         }
         let margin = 0.97;
-        let zoom = (canvas_rect.width() / size.x)
-            .min(canvas_rect.height() / size.y)
-            * margin;
+        let zoom = (canvas_rect.width() / size.x).min(canvas_rect.height() / size.y) * margin;
         let cam = &mut self.tab.camera;
         cam.zoom = zoom.clamp(crate::canvas::MIN_ZOOM, crate::canvas::MAX_ZOOM);
         cam.offset = canvas_rect.size() * 0.5 - slot.rect.center().to_vec2() * cam.zoom;

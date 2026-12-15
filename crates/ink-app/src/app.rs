@@ -4,6 +4,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod ruler;
+mod settings_ui;
 mod templates_ui;
 pub(crate) mod text;
 
@@ -242,6 +243,8 @@ pub struct SchreibApp {
     /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
     ruler: Option<ruler::Ruler>,
     ruler_drag: Option<ruler::RulerDrag>,
+    /// Dialog „Einstellungen“ (falls offen).
+    pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
     /// Präsentationsmodus aktiv.
@@ -347,6 +350,7 @@ impl SchreibApp {
             template_dialog: None,
             ruler: None,
             ruler_drag: None,
+            settings_dialog: None,
             laser: laser::Laser::default(),
             presentation: None,
             eraser_hover: None,
@@ -369,7 +373,7 @@ impl SchreibApp {
             search_input: String::new(),
             search_open: false,
         };
-        crate::theme::apply(&cc.egui_ctx);
+        crate::theme::apply(&cc.egui_ctx, app.settings.appearance);
         if let Some(log) = &mut app.latency {
             log.header(&format!(
                 "present={} ppp={:.2} stift={} vorschau={:?} vorhersage_ms={}",
@@ -1564,7 +1568,10 @@ impl SchreibApp {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
         // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
-        let capture = (!ctx.any_popup_open() && self.template_dialog.is_none()).then_some([
+        let capture = (!ctx.any_popup_open()
+            && self.template_dialog.is_none()
+            && self.settings_dialog.is_none())
+        .then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
@@ -1989,7 +1996,7 @@ impl SchreibApp {
         }
 
         let painter = ui.painter_at(canvas_rect);
-        painter.rect_filled(canvas_rect, 0.0, crate::theme::DESK);
+        painter.rect_filled(canvas_rect, 0.0, crate::theme::palette(&ctx).desk);
 
         let mut pages = Vec::new();
         for slot in &slots {
@@ -2281,39 +2288,40 @@ impl SchreibApp {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
+        use crate::shortcuts::Action;
         use egui::{Key, KeyboardShortcut, Modifiers};
-        let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
-        self.selection_shortcuts(ctx);
-        // Längere Kombinationen zuerst prüfen, sonst gewinnt Strg+S vor Strg+Umschalt+S.
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
-            self.save(true);
-        }
-        if ctx.input_mut(|i| {
-            i.consume_shortcut(&cmd_shift(Key::Z)) || i.consume_shortcut(&cmd(Key::Y))
-        }) {
-            self.redo();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Z))) {
-            self.undo();
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::S))) {
-            self.save(false);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::O))) {
-            self.request(ctx, PendingAction::Open);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::N))) {
-            self.request(ctx, PendingAction::New);
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num0))) {
-            self.tab.needs_fit = true;
-        }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::W)))
-            && let Some(a) = self.active_tab
-            && !self.show_library
+        // Beim Belegen eines Kürzels in den Einstellungen gehört die Tastatur dem Dialog.
+        if self
+            .settings_dialog
+            .as_ref()
+            .is_some_and(|d| d.capturing.is_some())
         {
-            self.close_tab(a);
+            return;
+        }
+        self.selection_shortcuts(ctx);
+        let typing = ctx.memory(|m| m.focused().is_some());
+        // Längere Kombinationen zuerst, sonst gewinnt Strg+S vor Strg+Umschalt+S.
+        let mut fired = Vec::new();
+        for (action, b) in crate::shortcuts::resolved(&self.settings.shortcuts) {
+            if typing && b.weight() == 0 {
+                continue;
+            }
+            if ctx.input_mut(|i| i.consume_shortcut(&b.shortcut())) {
+                fired.push(action);
+            }
+        }
+        // Strg+Umschalt+Z bleibt zusätzlich „Wiederholen“, solange es frei ist.
+        let redo_alt =
+            crate::shortcuts::Binding::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        if !crate::shortcuts::resolved(&self.settings.shortcuts)
+            .iter()
+            .any(|(_, b)| *b == redo_alt)
+            && ctx.input_mut(|i| i.consume_shortcut(&redo_alt.shortcut()))
+        {
+            fired.push(Action::Redo);
+        }
+        for action in fired {
+            self.run_action(ctx, action);
         }
         let next = ctx
             .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
@@ -2332,6 +2340,51 @@ impl SchreibApp {
                 (cur + 1) % n
             };
             self.activate(i);
+        }
+    }
+
+    /// Führt eine per Tastenkürzel ausgelöste Aktion aus.
+    fn run_action(&mut self, ctx: &egui::Context, action: crate::shortcuts::Action) {
+        use crate::shortcuts::Action;
+        let in_note = !self.show_library && !self.tab.is_placeholder();
+        match action {
+            Action::Undo => self.undo(),
+            Action::Redo => self.redo(),
+            Action::Save => {
+                self.save(false);
+            }
+            Action::SaveAs => {
+                self.save(true);
+            }
+            Action::Open => self.request(ctx, PendingAction::Open),
+            Action::New => self.request(ctx, PendingAction::New),
+            Action::CloseTab => {
+                if let Some(a) = self.active_tab
+                    && in_note
+                {
+                    self.close_tab(a);
+                }
+            }
+            Action::FitWidth => self.tab.needs_fit = true,
+            Action::Present => {
+                if in_note || self.presenting() {
+                    self.toggle_presentation(ctx);
+                }
+            }
+            Action::Sidebar => {
+                self.settings.show_sidebar = !self.settings.show_sidebar;
+                self.settings_changed();
+            }
+            Action::Pen => self.set_tool(Tool::Pen),
+            Action::Eraser => self.set_tool(Tool::Eraser),
+            Action::Lasso => self.set_tool(Tool::Lasso),
+            Action::Text => self.set_tool(Tool::Text),
+            Action::Laser => self.set_tool(Tool::Laser),
+            Action::Ruler => {
+                if in_note {
+                    self.toggle_ruler();
+                }
+            }
         }
     }
 
@@ -2426,13 +2479,6 @@ impl eframe::App for SchreibApp {
         }
 
         self.presentation_keys(&ctx);
-        if !self.presenting()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
-            && !self.show_library
-            && !self.tab.is_placeholder()
-        {
-            self.toggle_presentation(&ctx);
-        }
         if self.presenting() && (self.show_library || self.tab.is_placeholder()) {
             self.toggle_presentation(&ctx);
         }
@@ -2440,7 +2486,7 @@ impl eframe::App for SchreibApp {
             egui::Panel::top("praesentation")
                 .frame(
                     egui::Frame::new()
-                        .fill(crate::theme::BAR)
+                        .fill(crate::theme::palette(&ctx).bar)
                         .inner_margin(egui::Margin::symmetric(8, 3)),
                 )
                 .show(ui, |ui| crate::toolbar::presentation_bar(self, ui));
@@ -2457,7 +2503,7 @@ impl eframe::App for SchreibApp {
         egui::Panel::top("tabs")
             .frame(
                 egui::Frame::new()
-                    .fill(crate::theme::TAB_BAR)
+                    .fill(crate::theme::palette(&ctx).tab_bar)
                     .inner_margin(egui::Margin::symmetric(8, 5)),
             )
             .show(ui, |ui| crate::toolbar::tab_bar(self, ui));
@@ -2466,6 +2512,7 @@ impl eframe::App for SchreibApp {
         }
         crate::toolbar::toast(self, &ctx);
         self.template_dialog_ui(&ctx);
+        self.settings_dialog_ui(&ctx);
         if self.show_library || self.tab.is_placeholder() {
             self.show_library = true;
             // Stift wirkt in der Bibliothek wie eine Maus; nichts aufstauen.
@@ -2479,12 +2526,9 @@ impl eframe::App for SchreibApp {
             egui::Panel::top("toolbar")
                 .frame(
                     egui::Frame::new()
-                        .fill(crate::theme::BAR)
+                        .fill(crate::theme::palette(&ctx).bar)
                         .inner_margin(egui::Margin::symmetric(8, 4))
-                        .stroke(egui::Stroke::new(
-                            1.0,
-                            egui::Color32::from_rgb(0xDD, 0xDE, 0xE3),
-                        )),
+                        .stroke(egui::Stroke::new(1.0, crate::theme::palette(&ctx).line)),
                 )
                 .show(ui, |ui| crate::toolbar::toolbar(self, ui));
             if self.settings.show_sidebar {

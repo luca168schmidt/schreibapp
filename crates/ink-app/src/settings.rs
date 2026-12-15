@@ -66,6 +66,35 @@ pub struct Settings {
     /// Stand der Oberflächen-Voreinstellungen (siehe [`UI_REV`]); fehlt er, 0.
     #[serde(default)]
     pub ui_rev: u32,
+    /// Hell, Dunkel oder wie Windows.
+    pub appearance: Appearance,
+    /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
+    #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
+    pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
+}
+
+/// Erscheinungsbild der Oberfläche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    /// Folgt der Windows-Einstellung.
+    System,
+    /// Standard: so, wie Luca die schlanke Oberfläche abgenommen hat.
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::Light, Self::Dark, Self::System];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "Wie Windows",
+            Self::Light => "Hell",
+            Self::Dark => "Dunkel",
+        }
+    }
 }
 
 /// 1: schlanke Oberfläche – Stift-Diagnose standardmäßig aus.
@@ -151,6 +180,8 @@ impl Default for Settings {
             library_folder: None,
             backups: true,
             ui_rev: UI_REV,
+            appearance: Appearance::default(),
+            shortcuts: std::collections::BTreeMap::new(),
         }
     }
 }

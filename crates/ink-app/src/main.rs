@@ -11,6 +11,7 @@ mod library;
 mod pages_ui;
 mod pdf_view;
 mod settings;
+mod shortcuts;
 mod storage;
 mod theme;
 mod toolbar;
