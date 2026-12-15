@@ -1,4 +1,4 @@
-//! Eingebettete Dateien (Original-PDFs), adressiert über ihren SHA-256-Hash.
+//! Eingebettete Dateien (Original-PDFs, Bilder), adressiert über ihren SHA-256-Hash.
 //!
 //! Assets ändern sich nie: Dieselbe Datei zweimal zu importieren ergibt
 //! dasselbe Asset. Sie liegen außerhalb des Undo-Verlaufs; beim Speichern
@@ -50,6 +50,8 @@ impl fmt::Display for AssetId {
 #[serde(rename_all = "snake_case")]
 pub enum AssetKind {
     Pdf,
+    Png,
+    Jpeg,
 }
 
 impl AssetKind {
@@ -57,6 +59,23 @@ impl AssetKind {
     pub const fn extension(self) -> &'static str {
         match self {
             Self::Pdf => "pdf",
+            Self::Png => "png",
+            Self::Jpeg => "jpg",
+        }
+    }
+}
+
+impl AssetKind {
+    /// Erkennt PNG/JPEG am Dateianfang (andere Bildformate werden vor dem
+    /// Einbetten nach PNG umgewandelt).
+    #[must_use]
+    pub fn sniff_image(data: &[u8]) -> Option<Self> {
+        if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(Self::Png)
+        } else if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            Some(Self::Jpeg)
+        } else {
+            None
         }
     }
 }

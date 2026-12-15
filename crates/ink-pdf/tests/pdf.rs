@@ -272,3 +272,73 @@ fn thumbnail_shows_strokes_and_is_cached() {
         assert!(cache.exists());
     }
 }
+
+#[test]
+fn export_places_images_with_crop_and_orientation() {
+    use ink_core::document::ImageItem;
+    let Some(mut e) = engine() else { return };
+    // 2×2: oben rot | blau, unten grün | schwarz.
+    let mut img = image::RgbaImage::new(2, 2);
+    img.put_pixel(0, 0, image::Rgba([255, 0, 0, 255]));
+    img.put_pixel(1, 0, image::Rgba([0, 0, 255, 255]));
+    img.put_pixel(0, 1, image::Rgba([0, 255, 0, 255]));
+    img.put_pixel(1, 1, image::Rgba([0, 0, 0, 255]));
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .unwrap();
+    let mut doc = Document::default();
+    let id = doc.add_asset(Asset::new(AssetKind::Png, "q.png", png));
+    let full = ImageItem::new(
+        id.clone(),
+        [2, 2],
+        ink_core::Point::new(150.0, 150.0),
+        100.0,
+    );
+    // Zweites Bild: nur die rechte Hälfte.
+    let half = ImageItem::new(id, [2, 2], ink_core::Point::new(400.0, 150.0), 100.0)
+        .with_crop([0.5, 0.0, 1.0, 1.0]);
+    let layer = doc.pages[0].active_layer_mut();
+    layer.items.push(Item::Image(full));
+    layer.items.push(Item::Image(half));
+    let bytes = e.export_png(&doc, 0, 72.0).unwrap();
+    let out = image::load_from_memory(&bytes).unwrap().to_rgba8();
+    let at = |x: u32, y: u32| out.get_pixel(x, y).0;
+    let near = |p: [u8; 4], c: [u8; 3]| {
+        p[..3]
+            .iter()
+            .zip(c)
+            .all(|(a, b)| (i32::from(*a) - i32::from(b)).abs() < 60)
+    };
+    assert!(
+        near(at(120, 120), [255, 0, 0]),
+        "oben links {:?}",
+        at(120, 120)
+    );
+    assert!(
+        near(at(180, 120), [0, 0, 255]),
+        "oben rechts {:?}",
+        at(180, 120)
+    );
+    assert!(
+        near(at(120, 180), [0, 255, 0]),
+        "unten links {:?}",
+        at(120, 180)
+    );
+    assert!(
+        near(at(180, 180), [0, 0, 0]),
+        "unten rechts {:?}",
+        at(180, 180)
+    );
+    // Zugeschnitten: Die rechte Hälfte bleibt an ihrer Stelle (x 400–450), links ist leer.
+    assert!(
+        near(at(425, 120), [0, 0, 255]),
+        "Ausschnitt {:?}",
+        at(425, 120)
+    );
+    assert!(
+        near(at(375, 120), [255, 255, 255]),
+        "abgeschnitten {:?}",
+        at(375, 120)
+    );
+    assert!(near(at(150, 400), [255, 255, 255]), "Rest weiß");
+}

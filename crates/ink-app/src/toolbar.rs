@@ -289,6 +289,14 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         close = true;
     }
     ui.separator();
+    if ui
+        .add(egui::Button::new("Bild einfügen …").shortcut_text("Strg+V"))
+        .on_hover_text("Auch per Ziehen ins Fenster oder aus der Zwischenablage")
+        .clicked()
+    {
+        close = true;
+        app.insert_image_dialog();
+    }
     pdf_menu(app, ui, &mut close);
     ui.separator();
     if ui
@@ -470,28 +478,66 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 /// Aktionen für die Lasso-Auswahl (die Farbpunkte färben die Auswahl um).
+/// Als Symbole, damit die Leiste auch auf schmalen Bildschirmen passt.
 fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
     divider(ui);
     let ctx = ui.ctx().clone();
-    let n = app.selection_count();
-    if n == 0 {
-        ui.weak("Zum Auswählen einkreisen");
+    if app.selection_count() == 0 {
+        if app.clipboard_len() == 0 {
+            ui.weak("Zum Auswählen einkreisen");
+        }
     } else {
-        ui.weak(format!("{n} ausgewählt"));
-        if ui.button("Kopieren").on_hover_text("Strg+C").clicked() {
+        if icon_button(ui, Icon::Copy, false)
+            .on_hover_text("Kopieren (Strg+C)")
+            .clicked()
+        {
             app.copy_selection(&ctx);
         }
-        if ui.button("Ausschneiden").on_hover_text("Strg+X").clicked() {
+        if icon_button(ui, Icon::Cut, false)
+            .on_hover_text("Ausschneiden (Strg+X)")
+            .clicked()
+        {
             app.cut_selection(&ctx);
         }
-        if ui.button("Duplizieren").on_hover_text("Strg+D").clicked() {
+        if icon_button(ui, Icon::Duplicate, false)
+            .on_hover_text("Duplizieren (Strg+D)")
+            .clicked()
+        {
             app.duplicate_selection();
         }
-        if ui.button("Löschen").on_hover_text("Entf").clicked() {
+        if icon_button(ui, Icon::Trash, false)
+            .on_hover_text("Löschen (Entf)")
+            .clicked()
+        {
             app.delete_selection();
         }
+        if app.single_image().is_some() {
+            let tip = if app.crop_mode {
+                "Zuschneiden beenden"
+            } else {
+                "Zuschneiden: Ränder an den Anfassern verschieben"
+            };
+            if icon_button(ui, Icon::Crop, app.crop_mode)
+                .on_hover_text(tip)
+                .clicked()
+            {
+                app.toggle_crop();
+            }
+            if app.crop_mode
+                && ui
+                    .small_button("Original")
+                    .on_hover_text("Zuschnitt aufheben")
+                    .clicked()
+            {
+                app.reset_crop();
+            }
+        }
     }
-    if app.clipboard_len() > 0 && ui.button("Einfügen").on_hover_text("Strg+V").clicked() {
+    if app.clipboard_len() > 0
+        && icon_button(ui, Icon::Paste, false)
+            .on_hover_text("Einfügen (Strg+V)")
+            .clicked()
+    {
         app.paste_clipboard();
     }
 }

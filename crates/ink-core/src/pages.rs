@@ -1,8 +1,8 @@
 //! Seitenoperationen als rückgängig machbare Transaktionen.
 
-use crate::document::{Document, Item, Page, PageSize};
+use crate::document::{Document, Page, PageSize};
 use crate::history::{Change, Transaction};
-use crate::id::{ItemId, LayerId, PageId};
+use crate::id::{LayerId, PageId};
 use crate::paper::{Background, PaperTemplate};
 
 /// Neue leere Seite, die Format und Vorlage von `like` übernimmt
@@ -45,9 +45,7 @@ pub fn duplicate(page: &Page) -> Page {
     for layer in &mut copy.layers {
         layer.id = LayerId::new();
         for item in &mut layer.items {
-            match item {
-                Item::Stroke(s) => s.id = ItemId::new(),
-            }
+            *item = item.with_new_id();
         }
     }
     copy
@@ -296,6 +294,7 @@ pub fn grow_endless(page: &mut Page, content_bottom: f32, view_bottom: Option<f3
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Item;
     use crate::history::History;
     use crate::paper::{PaperKind, PaperTemplate};
     use crate::stroke::{Stroke, StrokePoint, StrokeStyle};

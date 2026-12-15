@@ -282,6 +282,12 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         u64::try_from(page.id.0.as_u128() & u128::from(u64::MAX)).unwrap_or(1) | 1;
                     // Nur den sichtbaren Teil an die GPU geben: egui klemmt den Viewport an den
                     // Bildschirmrand, eine lange Miniatur würde sonst gestaucht.
+                    {
+                        let origin = rect.min;
+                        app.images.paint_page(&painter, &app.tab.doc, page, |p| {
+                            egui::pos2(origin.x + p.x * scale, origin.y + p.y * scale)
+                        });
+                    }
                     let visible = rect.intersect(painter.clip_rect());
                     if app.renderer_ok && visible.width() > 0.0 && visible.height() > 0.0 {
                         let chunks = app.page_chunks(i);

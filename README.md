@@ -37,7 +37,8 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Autosave, Absturz-Wiederherstellung (Journal), rotierende Backups | ✅ |
 | Formerkennung: Linie, Pfeil, Kreis, Ellipse, Dreieck, Rechteck, Vieleck (Strich zeichnen, Stift kurz halten) | ✅ |
 | Lasso: verschieben, skalieren, drehen, umfärben, kopieren, ausschneiden, einfügen, duplizieren, löschen | ✅ |
-| Bilder, Textfelder | Meilenstein 7 |
+| Bilder: einfügen (Menü, Ziehen, Strg+V), verschieben/skalieren/drehen, verlustfrei zuschneiden, im Export | ✅ |
+| Textfelder | Meilenstein 7 |
 | Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
 
 ## Bedienung

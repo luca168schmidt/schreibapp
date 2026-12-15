@@ -22,6 +22,8 @@ pub fn erase_items(items: &[Item], c: Point, r: f32, mode: EraserMode) -> Option
                     out.extend(parts.into_iter().map(Item::Stroke));
                 }
             },
+            // Bilder und Text radiert der Radierer nicht (dafür: Lasso → Löschen).
+            Item::Image(_) => out.push(item.clone()),
         }
     }
     changed.then_some(out)
@@ -109,8 +111,9 @@ pub fn scribble_delete(page: &Page, gesture: &[Point], sensitivity: f32) -> Opti
         .iter()
         .filter(|l| l.visible)
         .flat_map(|l| l.items.iter())
-        .map(|i| match i {
-            Item::Stroke(s) => s,
+        .filter_map(|i| match i {
+            Item::Stroke(s) => Some(s),
+            Item::Image(_) => None,
         });
     let ids: HashSet<ItemId> =
         crate::scribble::covered_strokes(gesture, strokes, SCRIBBLE_MIN_COVERAGE)

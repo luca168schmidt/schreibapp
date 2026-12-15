@@ -34,9 +34,8 @@ fn main() {
     let points: usize = layer
         .items
         .iter()
-        .map(|i| match i {
-            Item::Stroke(s) => s.points.len(),
-        })
+        .filter_map(Item::as_stroke)
+        .map(|s| s.points.len())
         .sum();
     println!(
         "Seite: {} Striche, {} Punkte; Radierpfad: {} Ereignisse, {} pro Frame\n",
@@ -76,7 +75,7 @@ fn legacy(layer: &ink_core::Layer, path: &[ink_core::Point], r: f32, mode: Erase
                 let t = Instant::now();
                 let mut mesh = LayeredMesh::default();
                 for it in &items {
-                    let Item::Stroke(s) = it;
+                    let Some(s) = it.as_stroke() else { continue };
                     tessellate::tessellate_stroke(&mut mesh, s, TessOptions::default());
                 }
                 let d = t.elapsed();

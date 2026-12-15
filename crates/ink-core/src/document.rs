@@ -1,8 +1,8 @@
 //! Dokument, Seiten, Ebenen und Elemente.
 
-use crate::geom::Point;
-use crate::geom::Rect;
-use crate::id::{DocumentId, LayerId, PageId};
+use crate::asset::AssetId;
+use crate::geom::{Affine, Point, Rect};
+use crate::id::{DocumentId, ItemId, LayerId, PageId};
 use crate::paper::Background;
 use crate::stroke::Stroke;
 use serde::{Deserialize, Serialize};
@@ -167,13 +167,128 @@ impl PageSize {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Item {
     Stroke(Stroke),
+    Image(ImageItem),
+}
+
+/// Eingefügtes Bild. Die Bilddaten liegen als Asset im Dokument.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageItem {
+    pub id: ItemId,
+    pub asset: AssetId,
+    /// Pixelgröße des Originals.
+    pub px: [u32; 2],
+    /// Sichtbarer Ausschnitt in Bildkoordinaten `0..=1`: `[u0, v0, u1, v1]`.
+    pub crop: [f32; 4],
+    /// Bildet das Einheitsquadrat (den sichtbaren Ausschnitt) auf die Seite ab.
+    pub placement: Affine,
+}
+
+impl ImageItem {
+    pub const FULL: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+    /// Bild mit der Breite `width` (Punkt), mittig bei `center`, Seitenverhältnis wie das Original.
+    #[must_use]
+    pub fn new(asset: AssetId, px: [u32; 2], center: Point, width: f32) -> Self {
+        let aspect = px[1].max(1) as f32 / px[0].max(1) as f32;
+        let height = width * aspect;
+        Self {
+            id: ItemId::new(),
+            asset,
+            px,
+            crop: Self::FULL,
+            placement: Affine {
+                a: width,
+                b: 0.0,
+                c: 0.0,
+                d: height,
+                tx: center.x - width * 0.5,
+                ty: center.y - height * 0.5,
+            },
+        }
+    }
+
+    /// Ecken des sichtbaren Ausschnitts auf der Seite (oben links, oben rechts,
+    /// unten rechts, unten links).
+    #[must_use]
+    pub fn corners(&self) -> [Point; 4] {
+        [
+            self.placement.apply(Point::new(0.0, 0.0)),
+            self.placement.apply(Point::new(1.0, 0.0)),
+            self.placement.apply(Point::new(1.0, 1.0)),
+            self.placement.apply(Point::new(0.0, 1.0)),
+        ]
+    }
+
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        let mut r = Rect::EMPTY;
+        for c in self.corners() {
+            r.include_point(c);
+        }
+        r
+    }
+
+    /// Liegt der Seitenpunkt `p` auf dem sichtbaren Bild?
+    #[must_use]
+    pub fn contains(&self, p: Point) -> bool {
+        self.placement.inverse().is_some_and(|inv| {
+            let q = inv.apply(p);
+            (0.0..=1.0).contains(&q.x) && (0.0..=1.0).contains(&q.y)
+        })
+    }
+
+    /// Neuer Ausschnitt `crop`; das Bild bleibt dabei an seiner Stelle auf der Seite
+    /// (nur der Rand wandert).
+    #[must_use]
+    pub fn with_crop(&self, crop: [f32; 4]) -> Self {
+        let [u0, v0, u1, v1] = self.crop;
+        let (cw, ch) = ((u1 - u0).max(1e-6), (v1 - v0).max(1e-6));
+        // Abbildung Bildkoordinaten → Seite für das unbeschnittene Bild.
+        let full = Affine {
+            a: 1.0 / cw,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0 / ch,
+            tx: -u0 / cw,
+            ty: -v0 / ch,
+        }
+        .then(self.placement);
+        let mut c = crop;
+        c[0] = c[0].clamp(0.0, 1.0);
+        c[1] = c[1].clamp(0.0, 1.0);
+        c[2] = c[2].clamp(c[0] + 0.01, 1.0);
+        c[3] = c[3].clamp(c[1] + 0.01, 1.0);
+        let unit_to_crop = Affine {
+            a: c[2] - c[0],
+            b: 0.0,
+            c: 0.0,
+            d: c[3] - c[1],
+            tx: c[0],
+            ty: c[1],
+        };
+        Self {
+            crop: c,
+            placement: unit_to_crop.then(full),
+            ..self.clone()
+        }
+    }
 }
 
 impl Item {
+    /// Der Strich, falls das Element einer ist.
+    #[must_use]
+    pub fn as_stroke(&self) -> Option<&Stroke> {
+        match self {
+            Self::Stroke(s) => Some(s),
+            _ => None,
+        }
+    }
+
     #[must_use]
     pub fn id(&self) -> crate::id::ItemId {
         match self {
             Self::Stroke(s) => s.id,
+            Self::Image(i) => i.id,
         }
     }
 
@@ -181,6 +296,7 @@ impl Item {
     pub fn bounds(&self) -> Rect {
         match self {
             Self::Stroke(s) => s.bounds(),
+            Self::Image(i) => i.bounds(),
         }
     }
 }
@@ -294,16 +410,25 @@ impl Document {
         id
     }
 
-    /// Assets, auf die mindestens eine Seite verweist.
+    /// Assets, auf die mindestens eine Seite (Hintergrund oder Bild) verweist.
     #[must_use]
     pub fn used_assets(&self) -> Vec<&crate::asset::Asset> {
+        let mut used = std::collections::HashSet::new();
+        for p in &self.pages {
+            if let Some((id, _)) = p.background.pdf() {
+                used.insert(id);
+            }
+            for l in &p.layers {
+                for it in &l.items {
+                    if let Item::Image(img) = it {
+                        used.insert(&img.asset);
+                    }
+                }
+            }
+        }
         self.assets
             .values()
-            .filter(|a| {
-                self.pages
-                    .iter()
-                    .any(|p| p.background.pdf().is_some_and(|(id, _)| *id == a.id))
-            })
+            .filter(|a| used.contains(&a.id))
             .collect()
     }
 }
@@ -351,5 +476,55 @@ mod tests {
             .push(Item::Stroke(Stroke::new(StrokeStyle::default())));
         p.layers[0].visible = false;
         assert_eq!(p.visible_items().count(), 0);
+    }
+
+    #[test]
+    fn image_crop_keeps_position_on_page() {
+        let img = ImageItem::new(
+            crate::asset::AssetId::of(b"x"),
+            [200, 100],
+            Point::new(100.0, 100.0),
+            200.0,
+        );
+        let b = img.bounds();
+        assert_eq!(
+            (b.min.x, b.min.y, b.max.x, b.max.y),
+            (0.0, 50.0, 200.0, 150.0)
+        );
+        // Rechte Hälfte abschneiden: linker Rand bleibt, Bild wird halb so breit.
+        let half = img.with_crop([0.0, 0.0, 0.5, 1.0]);
+        let b = half.bounds();
+        assert!(
+            (b.min.x - 0.0).abs() < 1e-3 && (b.max.x - 100.0).abs() < 1e-3,
+            "{b:?}"
+        );
+        // Wieder ganz: ursprüngliche Lage.
+        let full = half.with_crop(ImageItem::FULL);
+        let b = full.bounds();
+        assert!(
+            (b.max.x - 200.0).abs() < 1e-3 && (b.max.y - 150.0).abs() < 1e-3,
+            "{b:?}"
+        );
+        assert!(full.contains(Point::new(150.0, 100.0)));
+        assert!(!half.contains(Point::new(150.0, 100.0)));
+    }
+
+    #[test]
+    fn used_assets_include_images() {
+        use crate::asset::{Asset, AssetKind};
+        let mut doc = Document::default();
+        let id = doc.add_asset(Asset::new(AssetKind::Png, "a.png", b"\x89PNGxx".to_vec()));
+        let _unused = doc.add_asset(Asset::new(AssetKind::Png, "b.png", b"other".to_vec()));
+        doc.pages[0]
+            .active_layer_mut()
+            .items
+            .push(Item::Image(ImageItem::new(
+                id.clone(),
+                [10, 10],
+                Point::ZERO,
+                10.0,
+            )));
+        let used: Vec<_> = doc.used_assets().iter().map(|a| a.id.clone()).collect();
+        assert_eq!(used, vec![id]);
     }
 }

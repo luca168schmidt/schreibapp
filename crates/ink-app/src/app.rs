@@ -1,5 +1,6 @@
 //! Hauptfenster der Schreibapp.
 
+mod insert;
 mod lasso;
 
 use crate::canvas::{self, Camera, PageSlot};
@@ -219,10 +220,15 @@ pub struct SchreibApp {
     erasing: Option<EraseSession>,
     /// Laufende Lasso-Eingabe (Lasso zeichnen oder Auswahl ziehen).
     lasso: Option<lasso::LassoInput>,
-    /// Kopierte Elemente (Lasso).
+    /// Kopierte Elemente (Lasso) und die Bilddaten dazu.
     clipboard: Vec<Item>,
+    clipboard_assets: Vec<ink_core::asset::Asset>,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
+    /// Texturen eingefügter Bilder.
+    pub(crate) images: crate::images::ImageCache,
+    /// Zuschneiden des ausgewählten Bildes aktiv.
+    pub(crate) crop_mode: bool,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -314,7 +320,10 @@ impl SchreibApp {
             erasing: None,
             lasso: None,
             clipboard: Vec::new(),
+            clipboard_assets: Vec::new(),
             last_canvas: Rect::NOTHING,
+            images: crate::images::ImageCache::default(),
+            crop_mode: false,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -1265,12 +1274,7 @@ impl SchreibApp {
             ..PageMesh::default()
         });
         if entry.dirty {
-            let strokes: Vec<&Stroke> = page
-                .visible_items()
-                .map(|i| match i {
-                    Item::Stroke(s) => s,
-                })
-                .collect();
+            let strokes: Vec<&Stroke> = page.visible_items().filter_map(Item::as_stroke).collect();
             let started = Instant::now();
             let stats = entry.chunks.sync(&strokes, &mut self.mesh_counter);
             self.debug.last_sync = Some((stats, started.elapsed()));
@@ -1908,6 +1912,13 @@ impl SchreibApp {
                 screen,
                 ink_core::Rect::new(to_page(visible.min), to_page(visible.max)),
             );
+            {
+                let (origin, z) = (screen.min, self.tab.camera.zoom);
+                self.images
+                    .paint_page(&painter, &self.tab.doc, page, |p: Point| {
+                        Pos2::new(origin.x + p.x * z, origin.y + p.y * z)
+                    });
+            }
             for (active, r) in self.pdf.hits_on(slot.index) {
                 let z = self.tab.camera.zoom;
                 let rect = Rect::from_min_max(
@@ -2245,7 +2256,9 @@ impl eframe::App for SchreibApp {
             }
         }
         self.shortcuts(&ctx);
-        // Dateien ins Fenster ziehen: PDF importieren, Notiz öffnen.
+        self.images.poll(&ctx);
+        // Dateien ins Fenster ziehen: PDF importieren, Notiz öffnen, Bild einfügen.
+        let drop_pos = ctx.input(|i| i.pointer.hover_pos());
         let dropped: Vec<PathBuf> = ctx.input(|i| {
             i.raw
                 .dropped_files
@@ -2262,7 +2275,13 @@ impl eframe::App for SchreibApp {
             {
                 Some(e) if e == "pdf" => self.import_pdf(&path),
                 Some(e) if e == ink_format::EXTENSION => self.open_file(&path),
-                _ => self.set_status("Nur .pdf und .snote können hineingezogen werden", true),
+                Some(e) if crate::images::EXTENSIONS.contains(&e.as_str()) => {
+                    self.insert_image_file(&path, drop_pos);
+                }
+                _ => self.set_status(
+                    "Nur PDFs, Notizen (.snote) und Bilder können hineingezogen werden",
+                    true,
+                ),
             }
         }
 

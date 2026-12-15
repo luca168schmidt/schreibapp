@@ -9,6 +9,7 @@ use super::{InputSource, SchreibApp};
 use crate::canvas::PageSlot;
 use crate::settings::Tool;
 use egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
+use ink_core::document::ImageItem;
 use ink_core::edit;
 use ink_core::history::{Change, Transaction};
 use ink_core::selection::{self, Affine};
@@ -36,8 +37,17 @@ pub(crate) struct Selection {
 #[derive(Clone, Copy)]
 enum DragKind {
     Move,
-    Scale { anchor: Point },
-    Rotate { center: Point, start_angle: f32 },
+    Scale {
+        anchor: Point,
+    },
+    Rotate {
+        center: Point,
+        start_angle: f32,
+    },
+    /// Bildrand verschieben: welche Kanten (links, oben, rechts, unten).
+    Crop {
+        edges: [bool; 4],
+    },
 }
 
 enum LassoState {
@@ -82,6 +92,7 @@ impl SchreibApp {
         self.lasso_up();
         if tool != Tool::Lasso {
             self.tab.selection = None;
+            self.crop_mode = false;
         }
         if self.settings.tool != tool {
             self.settings.tool = tool;
@@ -165,6 +176,27 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+
+        if self.crop_mode {
+            if let Some(edges) = self.hit_crop_handle(canvas, slots, screen)
+                && let Some((page, ..)) = self.single_image()
+                && let Some(slot) = slots.get(page)
+            {
+                let pt = self.tab.camera.page_point(canvas, slot, screen);
+                let originals = self.selected_originals();
+                self.lasso = Some(LassoInput {
+                    source,
+                    pointer_id,
+                    state: LassoState::Dragging {
+                        kind: DragKind::Crop { edges },
+                        start: pt,
+                        originals,
+                    },
+                });
+                return;
+            }
+            self.crop_mode = false;
+        }
 
         if let Some(srect) = self.selection_screen_rect(canvas, slots)
             && let Some((page, prect)) = self.selection_page_rect()
@@ -253,6 +285,10 @@ impl SchreibApp {
                 }
             }
             LassoState::Dragging { kind, start, .. } => {
+                if let DragKind::Crop { edges } = *kind {
+                    self.apply_crop(edges, pt);
+                    return;
+                }
                 let t = match *kind {
                     DragKind::Move => Affine::translate(pt - *start),
                     DragKind::Scale { anchor } => {
@@ -279,6 +315,7 @@ impl SchreibApp {
                         }
                         Affine::rotate_about(center, a)
                     }
+                    DragKind::Crop { .. } => Affine::IDENTITY,
                 };
                 self.apply_drag(&t);
             }
@@ -287,6 +324,40 @@ impl SchreibApp {
 
     /// Ersetzt die gezogenen Elemente live durch ihre abgebildeten Kopien.
     fn apply_drag(&mut self, t: &Affine) {
+        self.apply_live(|orig| orig.transformed(t));
+    }
+
+    /// Zuschneiden: die gewählten Kanten folgen dem Stift (in Bildkoordinaten).
+    fn apply_crop(&mut self, edges: [bool; 4], pt: Point) {
+        self.apply_live(|orig| {
+            let Item::Image(img) = orig else {
+                return orig.clone();
+            };
+            let full = img.with_crop(ImageItem::FULL);
+            let Some(inv) = full.placement.inverse() else {
+                return orig.clone();
+            };
+            let q = inv.apply(pt);
+            let mut c = img.crop;
+            let min = 0.02;
+            if edges[0] {
+                c[0] = q.x.clamp(0.0, c[2] - min);
+            }
+            if edges[1] {
+                c[1] = q.y.clamp(0.0, c[3] - min);
+            }
+            if edges[2] {
+                c[2] = q.x.clamp(c[0] + min, 1.0);
+            }
+            if edges[3] {
+                c[3] = q.y.clamp(c[1] + min, 1.0);
+            }
+            Item::Image(img.with_crop(c))
+        });
+    }
+
+    /// Ersetzt die gezogenen Elemente live durch `f(Original)`.
+    fn apply_live(&mut self, f: impl Fn(&Item) -> Item) {
         let Some(LassoInput {
             state: LassoState::Dragging { originals, .. },
             ..
@@ -304,7 +375,7 @@ impl SchreibApp {
         for (li, at, orig) in originals {
             if let Some(slot) = page.layers.get_mut(*li).and_then(|l| l.items.get_mut(*at)) {
                 // Neue ID, damit der Netz-Cache die Änderung bemerkt.
-                *slot = orig.transformed(t).with_new_id();
+                *slot = f(orig).with_new_id();
                 ids.insert(slot.id());
             }
         }
@@ -357,6 +428,88 @@ impl SchreibApp {
                 }
             }
         }
+    }
+
+    /// Genau ein ausgewähltes Bild: (Seite, Ebene, Index, Bild).
+    pub(crate) fn single_image(&self) -> Option<(usize, usize, usize, ImageItem)> {
+        let sel = self.tab.selection.as_ref()?;
+        if sel.ids.len() != 1 {
+            return None;
+        }
+        let page = self.tab.doc.pages.get(sel.page)?;
+        for (li, layer) in page.layers.iter().enumerate() {
+            for (at, item) in layer.items.iter().enumerate() {
+                if let Item::Image(img) = item
+                    && sel.ids.contains(&img.id)
+                {
+                    return Some((sel.page, li, at, img.clone()));
+                }
+            }
+        }
+        None
+    }
+
+    /// Anfasser beim Zuschneiden: Ecken und Kantenmitten mit den Kanten, die sie bewegen.
+    fn crop_handles(&self, canvas: Rect, slots: &[PageSlot]) -> Vec<(Pos2, [bool; 4])> {
+        let Some((page, _, _, img)) = self.single_image() else {
+            return Vec::new();
+        };
+        let Some(slot) = slots.get(page) else {
+            return Vec::new();
+        };
+        let c = img.corners().map(|p| self.page_to_screen(canvas, slot, p));
+        let mid = |a: Pos2, b: Pos2| a + (b - a) * 0.5;
+        vec![
+            (c[0], [true, true, false, false]),
+            (c[1], [false, true, true, false]),
+            (c[2], [false, false, true, true]),
+            (c[3], [true, false, false, true]),
+            (mid(c[0], c[1]), [false, true, false, false]),
+            (mid(c[1], c[2]), [false, false, true, false]),
+            (mid(c[2], c[3]), [false, false, false, true]),
+            (mid(c[3], c[0]), [true, false, false, false]),
+        ]
+    }
+
+    fn hit_crop_handle(&self, canvas: Rect, slots: &[PageSlot], p: Pos2) -> Option<[bool; 4]> {
+        self.crop_handles(canvas, slots)
+            .into_iter()
+            .filter(|(h, _)| h.distance(p) <= HANDLE_HIT)
+            .min_by(|a, b| a.0.distance(p).total_cmp(&b.0.distance(p)))
+            .map(|(_, e)| e)
+    }
+
+    /// Zuschneiden ein-/ausschalten (nur bei genau einem ausgewählten Bild).
+    pub(crate) fn toggle_crop(&mut self) {
+        self.lasso_up();
+        self.crop_mode = !self.crop_mode && self.single_image().is_some();
+    }
+
+    /// Zuschnitt des ausgewählten Bildes aufheben (ein Undo-Schritt).
+    pub(crate) fn reset_crop(&mut self) {
+        self.lasso_up();
+        let Some((page_idx, li, at, img)) = self.single_image() else {
+            return;
+        };
+        if img.crop == ImageItem::FULL {
+            return;
+        }
+        let Some(page) = self.tab.doc.pages.get(page_idx) else {
+            return;
+        };
+        let Some(layer) = page.layers.get(li) else {
+            return;
+        };
+        let new = Item::Image(img.with_crop(ImageItem::FULL)).with_new_id();
+        let id = new.id();
+        let tx = Transaction::new(vec![Change::ReplaceItem {
+            page: page.id,
+            layer: layer.id,
+            at,
+            old: Item::Image(img),
+            new,
+        }]);
+        self.execute_with_selection(tx, page_idx, [id].into_iter().collect(), "Zuschnitt");
     }
 
     /// Färbt die Auswahl um (nur mit Lasso-Werkzeug). `false`: keine Auswahl.
@@ -419,6 +572,15 @@ impl SchreibApp {
             return;
         };
         self.clipboard = selection::collect_items(page, &sel.ids);
+        // Bilddaten mitnehmen, damit das Einfügen auch in anderen Notizen klappt.
+        self.clipboard_assets = self
+            .clipboard
+            .iter()
+            .filter_map(|it| match it {
+                Item::Image(img) => self.tab.doc.assets.get(&img.asset).cloned(),
+                _ => None,
+            })
+            .collect();
         // Markierung in die System-Zwischenablage, damit Strg+V hier ankommt.
         ctx.copy_text(CLIPBOARD_MARKER.to_owned());
         let n = self.clipboard.len();
@@ -456,6 +618,9 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+        for a in self.clipboard_assets.clone() {
+            self.tab.doc.add_asset(a);
+        }
         let page_idx = self
             .tab
             .current_page
@@ -517,6 +682,7 @@ impl SchreibApp {
                 egui::Event::Paste(text) if text.trim() == CLIPBOARD_MARKER => {
                     self.paste_clipboard();
                 }
+                egui::Event::PasteImage(img) => self.paste_image(&img),
                 egui::Event::Key {
                     key: egui::Key::Delete | egui::Key::Backspace,
                     pressed: true,
@@ -528,7 +694,11 @@ impl SchreibApp {
                     ..
                 } => {
                     self.lasso_up();
-                    self.tab.selection = None;
+                    if self.crop_mode {
+                        self.crop_mode = false;
+                    } else {
+                        self.tab.selection = None;
+                    }
                 }
                 egui::Event::Key {
                     key: egui::Key::D,
@@ -538,6 +708,42 @@ impl SchreibApp {
                 } if modifiers.command && self.has_selection() => self.duplicate_selection(),
                 _ => {}
             }
+        }
+    }
+
+    fn crop_overlay(&mut self, painter: &egui::Painter, canvas: Rect, slots: &[PageSlot]) {
+        let accent = crate::theme::ACCENT;
+        let Some((page, _, _, img)) = self.single_image() else {
+            return;
+        };
+        let Some(slot) = slots.get(page) else {
+            return;
+        };
+        let origin = slot.rect.min;
+        let cam = self.tab.camera;
+        let to_screen = |p: Point| cam.doc_to_screen(canvas, origin + vec2(p.x, p.y));
+        // Abgeschnittene Teile blass zeigen.
+        self.images
+            .paint_uncropped(painter, &self.tab.doc, &img, to_screen);
+        let c = img.corners().map(to_screen);
+        let mut border = c.to_vec();
+        border.push(c[0]);
+        painter.add(egui::Shape::line(border, egui::Stroke::new(2.0, accent)));
+        for (h, edges) in self.crop_handles(canvas, slots) {
+            let corner = edges.iter().filter(|e| **e).count() == 2;
+            let size = if corner {
+                vec2(12.0, 12.0)
+            } else {
+                vec2(10.0, 10.0)
+            };
+            let r = Rect::from_center_size(h, size);
+            painter.rect_filled(r, 2.0, Color32::WHITE);
+            painter.rect_stroke(
+                r,
+                2.0,
+                egui::Stroke::new(2.0, accent),
+                egui::StrokeKind::Middle,
+            );
         }
     }
 
@@ -566,6 +772,14 @@ impl SchreibApp {
                 painter.line_segment([*b, *a], egui::Stroke::new(1.0, accent.gamma_multiply(0.4)));
             }
             return;
+        }
+        if self.crop_mode {
+            if self.single_image().is_none() {
+                self.crop_mode = false;
+            } else {
+                self.crop_overlay(painter, canvas, slots);
+                return;
+            }
         }
         let Some(r) = self.selection_screen_rect(canvas, slots) else {
             // Auswahl leer geworden (z. B. durch Rückgängig).

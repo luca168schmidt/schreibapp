@@ -137,6 +137,125 @@ impl Default for Rect {
     }
 }
 
+/// Affine 2D-Abbildung: `x' = a·x + c·y + tx`, `y' = b·x + d·y + ty`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Affine {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Default for Affine {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Affine {
+    pub const IDENTITY: Self = Self {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        tx: 0.0,
+        ty: 0.0,
+    };
+
+    #[must_use]
+    pub fn translate(v: Point) -> Self {
+        Self {
+            tx: v.x,
+            ty: v.y,
+            ..Self::IDENTITY
+        }
+    }
+
+    /// Skalierung um den Punkt `center`.
+    #[must_use]
+    pub fn scale_about(center: Point, sx: f32, sy: f32) -> Self {
+        Self {
+            a: sx,
+            d: sy,
+            tx: center.x - sx * center.x,
+            ty: center.y - sy * center.y,
+            ..Self::IDENTITY
+        }
+    }
+
+    /// Drehung um `center` (Bogenmaß, im Uhrzeigersinn bei y nach unten).
+    #[must_use]
+    pub fn rotate_about(center: Point, angle: f32) -> Self {
+        let (s, c) = angle.sin_cos();
+        Self {
+            a: c,
+            b: s,
+            c: -s,
+            d: c,
+            tx: center.x - c * center.x + s * center.y,
+            ty: center.y - s * center.x - c * center.y,
+        }
+    }
+
+    /// Erst `self`, dann `next` anwenden.
+    #[must_use]
+    pub fn then(self, next: Self) -> Self {
+        Self {
+            a: next.a * self.a + next.c * self.b,
+            b: next.b * self.a + next.d * self.b,
+            c: next.a * self.c + next.c * self.d,
+            d: next.b * self.c + next.d * self.d,
+            tx: next.a * self.tx + next.c * self.ty + next.tx,
+            ty: next.b * self.tx + next.d * self.ty + next.ty,
+        }
+    }
+
+    #[must_use]
+    pub fn apply(&self, p: Point) -> Point {
+        Point::new(
+            self.a * p.x + self.c * p.y + self.tx,
+            self.b * p.x + self.d * p.y + self.ty,
+        )
+    }
+
+    /// Mittlerer Skalierungsfaktor (für Strichbreiten).
+    #[must_use]
+    pub fn mean_scale(&self) -> f32 {
+        (self.a * self.d - self.b * self.c).abs().sqrt()
+    }
+
+    /// Umkehrabbildung; `None`, wenn sie nicht existiert (Fläche null).
+    #[must_use]
+    pub fn inverse(&self) -> Option<Self> {
+        let det = self.a * self.d - self.b * self.c;
+        if det.abs() < 1e-12 || !det.is_finite() {
+            return None;
+        }
+        let (a, b, c, d) = (self.d / det, -self.b / det, -self.c / det, self.a / det);
+        Some(Self {
+            a,
+            b,
+            c,
+            d,
+            tx: -(a * self.tx + c * self.ty),
+            ty: -(b * self.tx + d * self.ty),
+        })
+    }
+
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        let e = 1e-6;
+        (self.a - 1.0).abs() < e
+            && self.b.abs() < e
+            && self.c.abs() < e
+            && (self.d - 1.0).abs() < e
+            && self.tx.abs() < e
+            && self.ty.abs() < e
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

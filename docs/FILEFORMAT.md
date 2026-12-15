@@ -1,4 +1,4 @@
-# Dateiformat `.snote` – Version 2
+# Dateiformat `.snote` – Version 3
 
 Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm öffnen.
 
@@ -11,9 +11,11 @@ Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm ö
 | `document.json` | Deflate | Titel und Seiten-Metadaten (Größe, Hintergrund, Ebenen) |
 | `pages/<page-id>.msgpack` | Deflate | Elemente einer Seite, MessagePack |
 | `assets/<sha256>.pdf` | keine | eingebettete Original-PDFs, unverändert (ab Version 2) |
+| `assets/<sha256>.png` / `.jpg` | keine | eingefügte Bilder, unverändert (ab Version 3) |
 
 Versionen: **1** Seiten, Ebenen, Striche, Vorlagen. **2** zusätzlich eingebettete PDFs und
-PDF-Hintergründe. Version-1-Dateien werden ohne Änderung gelesen.
+PDF-Hintergründe. **3** Bilder und Textfelder. Ältere Dateien werden ohne Änderung gelesen;
+ältere App-Versionen lehnen neuere Dateien ab.
 
 ### `manifest.json`
 
@@ -62,7 +64,8 @@ PDF-Hintergründe. Version-1-Dateien werden ohne Änderung gelesen.
 
 `page` zählt ab 0. `paper` ist ein optionales Muster über dem PDF. Der Asset-Name ist der
 SHA-256 des Inhalts; beim Laden wird er geprüft, eine Abweichung gilt als beschädigte Datei.
-Gespeichert werden nur Assets, auf die noch eine Seite verweist.
+Gespeichert werden nur Assets, auf die noch eine Seite (Hintergrund oder Bild) verweist.
+`kind`: `pdf`, `png` oder `jpeg` (Dateiendung `.jpg`).
 
 `size.type`: `a4`, `a5`, `letter`, `custom` (mit `width`/`height` in Punkt) oder `endless`
 (Endlos-Seite; `width`/`height` in Punkt, die Höhe wächst beim Schreiben).
@@ -74,9 +77,16 @@ MessagePack mit benannten Feldern (`rmp_serde::encode::write_named`):
 ```text
 { layers: [ [Item, …], … ] }      // gleiche Reihenfolge wie layers in document.json
 Item   = { type: "stroke", id, style, points }
+       | { type: "image", id, asset, px: [w, h], crop: [u0, v0, u1, v1], placement }
 style  = { pen: "fountain"|"ballpoint"|"pencil"|"highlighter", color: {r,g,b,a}, width, pressure_sensitivity }
 points = [ { x, y, pressure, tilt_x, tilt_y, t_ms }, … ]
+placement = { a, b, c, d, tx, ty }   // x' = a·x + c·y + tx, y' = b·x + d·y + ty
 ```
+
+Bilder: `crop` ist der sichtbare Ausschnitt in Bildkoordinaten (0…1, y nach unten).
+`placement` bildet das Einheitsquadrat (also den Ausschnitt) auf die Seite ab; damit sind
+Verschieben, Skalieren und Drehen ohne Neuberechnung des Bildes möglich. Bilder liegen in der
+Anzeige und im Export immer unter der Handschrift.
 
 ## Einheiten
 

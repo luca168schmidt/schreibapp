@@ -79,7 +79,7 @@ pub fn run_gesture_legacy(layer: &Layer, path: &[Point], r: f32, mode: EraserMod
             // Ganze Seite neu tessellieren (so lief es in der App).
             let mut mesh = LayeredMesh::default();
             for it in &items {
-                let Item::Stroke(s) = it;
+                let Some(s) = it.as_stroke() else { continue };
                 tessellate::tessellate_stroke(&mut mesh, s, TessOptions::default());
             }
             uploaded += mesh.ink.triangle_count() + mesh.highlight.triangle_count();
@@ -108,11 +108,7 @@ pub fn prepared_page(layer: &Layer) -> (Page, ChunkedMesh, Counter) {
 }
 
 pub fn strokes_of(page: &Page) -> Vec<&Stroke> {
-    page.visible_items()
-        .map(|i| match i {
-            Item::Stroke(s) => s,
-        })
-        .collect()
+    page.visible_items().filter_map(Item::as_stroke).collect()
 }
 
 /// Neuer Ablauf: Kapsel pro Ereignis mit Bounding-Box-Cache, Teilung in der Liste,

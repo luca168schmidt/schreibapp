@@ -6,111 +6,11 @@
 
 use crate::color::Rgba;
 use crate::document::{Item, Page};
+pub use crate::geom::Affine;
 use crate::geom::{Point, Rect};
 use crate::history::{Change, Transaction};
 use crate::id::ItemId;
 use std::collections::HashSet;
-
-/// Affine 2D-Abbildung: `x' = a·x + c·y + tx`, `y' = b·x + d·y + ty`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Affine {
-    pub a: f32,
-    pub b: f32,
-    pub c: f32,
-    pub d: f32,
-    pub tx: f32,
-    pub ty: f32,
-}
-
-impl Default for Affine {
-    fn default() -> Self {
-        Self::IDENTITY
-    }
-}
-
-impl Affine {
-    pub const IDENTITY: Self = Self {
-        a: 1.0,
-        b: 0.0,
-        c: 0.0,
-        d: 1.0,
-        tx: 0.0,
-        ty: 0.0,
-    };
-
-    #[must_use]
-    pub fn translate(v: Point) -> Self {
-        Self {
-            tx: v.x,
-            ty: v.y,
-            ..Self::IDENTITY
-        }
-    }
-
-    /// Skalierung um den Punkt `center`.
-    #[must_use]
-    pub fn scale_about(center: Point, sx: f32, sy: f32) -> Self {
-        Self {
-            a: sx,
-            d: sy,
-            tx: center.x - sx * center.x,
-            ty: center.y - sy * center.y,
-            ..Self::IDENTITY
-        }
-    }
-
-    /// Drehung um `center` (Bogenmaß, im Uhrzeigersinn bei y nach unten).
-    #[must_use]
-    pub fn rotate_about(center: Point, angle: f32) -> Self {
-        let (s, c) = angle.sin_cos();
-        Self {
-            a: c,
-            b: s,
-            c: -s,
-            d: c,
-            tx: center.x - c * center.x + s * center.y,
-            ty: center.y - s * center.x - c * center.y,
-        }
-    }
-
-    /// Erst `self`, dann `next` anwenden.
-    #[must_use]
-    pub fn then(self, next: Self) -> Self {
-        Self {
-            a: next.a * self.a + next.c * self.b,
-            b: next.b * self.a + next.d * self.b,
-            c: next.a * self.c + next.c * self.d,
-            d: next.b * self.c + next.d * self.d,
-            tx: next.a * self.tx + next.c * self.ty + next.tx,
-            ty: next.b * self.tx + next.d * self.ty + next.ty,
-        }
-    }
-
-    #[must_use]
-    pub fn apply(&self, p: Point) -> Point {
-        Point::new(
-            self.a * p.x + self.c * p.y + self.tx,
-            self.b * p.x + self.d * p.y + self.ty,
-        )
-    }
-
-    /// Mittlerer Skalierungsfaktor (für Strichbreiten).
-    #[must_use]
-    pub fn mean_scale(&self) -> f32 {
-        (self.a * self.d - self.b * self.c).abs().sqrt()
-    }
-
-    #[must_use]
-    pub fn is_identity(&self) -> bool {
-        let e = 1e-6;
-        (self.a - 1.0).abs() < e
-            && self.b.abs() < e
-            && self.c.abs() < e
-            && (self.d - 1.0).abs() < e
-            && self.tx.abs() < e
-            && self.ty.abs() < e
-    }
-}
 
 impl Item {
     /// Kopie des Elements, abgebildet mit `t`.
@@ -130,6 +30,11 @@ impl Item {
                 }
                 Self::Stroke(s)
             }
+            Self::Image(i) => {
+                let mut i = i.clone();
+                i.placement = i.placement.then(*t);
+                Self::Image(i)
+            }
         }
     }
 
@@ -145,6 +50,7 @@ impl Item {
                 };
                 Self::Stroke(s)
             }
+            Self::Image(_) => self.clone(),
         }
     }
 
@@ -156,6 +62,11 @@ impl Item {
                 let mut s = s.clone();
                 s.id = ItemId::new();
                 Self::Stroke(s)
+            }
+            Self::Image(i) => {
+                let mut i = i.clone();
+                i.id = ItemId::new();
+                Self::Image(i)
             }
         }
     }
@@ -177,6 +88,21 @@ impl Item {
                     .filter(|p| point_in_polygon(p.pos(), lasso))
                     .count();
                 inside as f32 >= LASSO_MIN_INSIDE * s.points.len() as f32
+            }
+            Self::Image(img) => {
+                // 3×3 Stichproben über die Bildfläche.
+                let mut inside = 0;
+                for gy in 0..3 {
+                    for gx in 0..3 {
+                        let q = img
+                            .placement
+                            .apply(Point::new(0.1 + 0.4 * gx as f32, 0.1 + 0.4 * gy as f32));
+                        if point_in_polygon(q, lasso) {
+                            inside += 1;
+                        }
+                    }
+                }
+                inside as f32 >= LASSO_MIN_INSIDE * 9.0
             }
         }
     }
@@ -432,7 +358,9 @@ mod tests {
         assert_eq!(tx.changes.len(), 1);
         assert!(!ids.contains(&ida), "neue ID nach Änderung");
         assert!(history.execute(&mut doc, tx).is_ok());
-        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0];
+        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0] else {
+            panic!("Strich erwartet")
+        };
         assert_eq!((s.points[1].x, s.points[1].y), (25.0, 7.0));
         assert!((s.style.width - StrokeStyle::default().width * 2.0).abs() < 1e-4);
         assert_eq!(
@@ -443,7 +371,9 @@ mod tests {
         let red = Rgba::rgb(200, 0, 0);
         let (tx, _) = recolor_items(&doc.pages[0], &ids, red);
         assert!(history.execute(&mut doc, tx).is_ok());
-        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0];
+        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0] else {
+            panic!("Strich erwartet")
+        };
         assert_eq!((s.style.color.r, s.style.color.g), (200, 0));
 
         assert!(matches!(history.undo(&mut doc), Some(Ok(_))));

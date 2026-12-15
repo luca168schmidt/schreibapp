@@ -5,6 +5,7 @@
 
 mod app;
 mod canvas;
+mod images;
 mod latency;
 mod library;
 mod pages_ui;

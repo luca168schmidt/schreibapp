@@ -369,6 +369,7 @@ mod tests {
             .iter()
             .map(|i| match i {
                 Item::Stroke(s) => s.points[0].x,
+                Item::Image(_) => f32::NAN,
             })
             .collect()
     }

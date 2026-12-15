@@ -1,4 +1,4 @@
-//! Dateiformat `.snote` (Version 1).
+//! Dateiformat `.snote` (Version 3).
 //!
 //! Ein `.snote` ist ein ZIP-Archiv:
 //!
@@ -8,6 +8,7 @@
 //! document.json              Titel, Seiten-Metadaten (Größe, Hintergrund, Ebenen ohne Inhalt)
 //! pages/<page-id>.msgpack    Elemente (Striche …) einer Seite als MessagePack
 //! assets/<sha256>.pdf        eingebettete Original-PDFs, unverändert (ab Version 2)
+//! assets/<sha256>.png|jpg    eingefügte Bilder, unverändert (ab Version 3)
 //! ```
 //!
 //! Siehe `docs/FILEFORMAT.md` für die vollständige Beschreibung.
@@ -38,7 +39,8 @@ pub const FORMAT_NAME: &str = "schreibapp";
 ///
 /// - 1: Seiten, Ebenen, Striche, Papiervorlagen
 /// - 2: eingebettete PDFs (`assets/`) und PDF-Seitenhintergründe
-pub const FORMAT_VERSION: u32 = 2;
+/// - 3: Bilder (Element `image`, Assets `png`/`jpg`) und Textfelder
+pub const FORMAT_VERSION: u32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
@@ -504,6 +506,28 @@ mod tests {
         let a = &back.assets[&used];
         assert_eq!(&*a.data, b"%PDF-1.7 A");
         assert_eq!(a.name, "skript.pdf");
+    }
+
+    #[test]
+    fn roundtrip_keeps_images() {
+        use ink_core::asset::{Asset, AssetKind};
+        use ink_core::document::ImageItem;
+        let mut doc = sample_doc();
+        let data = b"\x89PNG\r\n\x1a\nrest".to_vec();
+        assert_eq!(AssetKind::sniff_image(&data), Some(AssetKind::Png));
+        let id = doc.add_asset(Asset::new(AssetKind::Png, "foto.png", data));
+        let img = ImageItem::new(
+            id.clone(),
+            [640, 480],
+            ink_core::Point::new(200.0, 300.0),
+            160.0,
+        )
+        .with_crop([0.1, 0.0, 0.9, 1.0]);
+        doc.pages[0].active_layer_mut().items.push(Item::Image(img));
+        let back = roundtrip(&doc);
+        assert_eq!(back.pages, doc.pages);
+        assert_eq!(back.assets.len(), 1);
+        assert_eq!(back.assets[&id].kind, AssetKind::Png);
     }
 
     #[test]

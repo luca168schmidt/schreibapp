@@ -497,3 +497,13 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - Aktionen stehen in der Werkzeugleiste statt in einem schwebenden Menü: Auf dem Surface fängt die Zeichenfläche den Stift ab, Knöpfe über der Seite wären mit dem Stift nicht erreichbar. Die Farbpunkte färben im Lasso-Modus die Auswahl um (Deckkraft des Textmarkers bleibt).
 - Tastatur: Strg+C/X/V, Strg+D (duplizieren), Entf/Rücktaste, Esc. Weil egui Strg+V nur bei Text in der Zwischenablage meldet, legt Kopieren den Text „Schreibapp-Auswahl“ in die Windows-Zwischenablage. Einfügen setzt die Elemente in die Mitte der aktuellen Ansicht.
 - Geänderte Elemente bekommen eine neue ID (neue Änderungsart `ReplaceItem`), damit der Netz-Cache die Änderung erkennt. Ziehen wird live angewendet und beim Loslassen als ein Undo-Schritt gespeichert.
+
+**Bilder**
+- Einfügen über ⋯ → „Bild einfügen …“, per Ziehen ins Fenster (an der Zeigerposition) und mit Strg+V aus der Zwischenablage (Screenshots, Snipping Tool). PNG und JPEG werden unverändert eingebettet, GIF/BMP/WebP/Zwischenablage als PNG; höchstens 64 MB pro Bild.
+- Startgröße: natürliche Größe bei 96 dpi, höchstens 60 % der Seitenbreite bzw. der sichtbaren Höhe, mittig in der Ansicht und ganz auf der Seite. Das Bild ist danach gleich mit dem Lasso ausgewählt.
+- Bilder liegen immer unter der Handschrift (man kann darauf schreiben), auch im PDF-/PNG-Export. Der Radierer lässt Bilder in Ruhe; löschen über Lasso → Papierkorb.
+- Verschieben, Skalieren, Drehen, Kopieren, Duplizieren laufen über das Lasso. Beim Kopieren werden die Bilddaten mitgenommen, Einfügen klappt also auch in anderen Notizen.
+- Zuschneiden: Bei genau einem ausgewählten Bild erscheint das Zuschneiden-Symbol. Ecken und Kantenmitten verschieben die Ränder, der abgeschnittene Teil wird blass angezeigt, „Original“ hebt den Zuschnitt auf. Das Original bleibt immer vollständig in der Datei (verlustfrei, jederzeit rückgängig).
+- Anzeige: Dekodieren im Hintergrund, Textur höchstens 4096 px (Speicher/GPU). Die Datei enthält das Original in voller Auflösung.
+- Dateiformat Version 3 (Element `image`, Assets `png`/`jpg`). Alte App-Versionen lehnen Version-3-Dateien ab.
+- Die Lasso-Aktionen sind jetzt Symbole (Kopieren, Ausschneiden, Duplizieren, Löschen, Zuschneiden, Einfügen), damit die Leiste auch mit Auswahl auf den Surface-Bildschirm passt.

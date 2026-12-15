@@ -7,7 +7,7 @@
 use crate::engine::{Engine, geom_of};
 use crate::geom::PageGeom;
 use crate::{PdfError, Result};
-use ink_core::document::{Document, Item, Page};
+use ink_core::document::{Document, ImageItem, Item, Page};
 use ink_core::geom::{Point, Rect};
 use ink_core::outline::{Shape, circle_beziers, stroke_shapes};
 use ink_core::paper::PaperMark;
@@ -69,7 +69,7 @@ impl Engine {
                 let (w, h) = page.size.dimensions();
                 PageGeom::unrotated(w, h)
             };
-            write_page(&out, &mut target, page, &geom)?;
+            write_page(&out, &mut target, doc, page, &geom)?;
             target.regenerate_content()?;
         }
         Ok(out.save_to_bytes()?)
@@ -130,6 +130,7 @@ impl Engine {
 fn write_page<'a>(
     out: &PdfDocument<'a>,
     target: &mut PdfPage<'a>,
+    doc: &Document,
     page: &Page,
     geom: &PageGeom,
 ) -> Result<()> {
@@ -164,14 +165,58 @@ fn write_page<'a>(
         let marks = tpl.marks(w, h, full, 0.0);
         write_marks(out, target, &marks, geom)?;
     }
-    // Striche, Ebene für Ebene.
+    // Bilder liegen (wie in der App) unter der Handschrift.
     for layer in page.layers.iter().filter(|l| l.visible) {
         for item in &layer.items {
-            match item {
-                Item::Stroke(s) => write_stroke(out, target, s, geom)?,
+            if let Item::Image(img) = item {
+                write_image(out, target, doc, img, geom)?;
             }
         }
     }
+    // Striche, Ebene für Ebene.
+    for layer in page.layers.iter().filter(|l| l.visible) {
+        for item in &layer.items {
+            if let Item::Stroke(s) = item {
+                write_stroke(out, target, s, geom)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Bild (zugeschnitten) als Bildobjekt; die Matrix bildet das Einheitsquadrat
+/// des PDF-Bildraums (Ursprung unten links) auf die Seite ab.
+fn write_image<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    doc: &Document,
+    img: &ImageItem,
+    geom: &PageGeom,
+) -> Result<()> {
+    let Some(asset) = doc.assets.get(&img.asset) else {
+        // Fehlende Bilddaten überspringen statt den ganzen Export abzubrechen.
+        tracing::warn!(asset = %img.asset, "Bild fehlt im Dokument");
+        return Ok(());
+    };
+    let decoded = image::load_from_memory(&asset.data)
+        .map_err(|e| PdfError::Image(format!("Bild nicht lesbar: {e}")))?;
+    let (w, h) = (decoded.width(), decoded.height());
+    let [u0, v0, u1, v1] = img.crop;
+    let x0 = ((u0 * w as f32).floor() as u32).min(w.saturating_sub(1));
+    let y0 = ((v0 * h as f32).floor() as u32).min(h.saturating_sub(1));
+    let x1 = ((u1 * w as f32).ceil() as u32).clamp(x0 + 1, w);
+    let y1 = ((v1 * h as f32).ceil() as u32).clamp(y0 + 1, h);
+    let cropped = decoded.crop_imm(x0, y0, x1 - x0, y1 - y0);
+    let to_pdf = |x: f32, y: f32| {
+        let q = img.placement.apply(Point::new(x, y));
+        geom.app_to_pdf(q.x, q.y)
+    };
+    let o = to_pdf(0.0, 1.0);
+    let ex = to_pdf(1.0, 1.0);
+    let ey = to_pdf(0.0, 0.0);
+    let mut obj = PdfPageImageObject::new(out, &cropped)?;
+    obj.transform(ex.0 - o.0, ex.1 - o.1, ey.0 - o.0, ey.1 - o.1, o.0, o.1)?;
+    target.objects_mut().add_image_object(obj)?;
     Ok(())
 }
 

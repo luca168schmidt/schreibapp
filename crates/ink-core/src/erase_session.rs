@@ -335,7 +335,7 @@ mod tests {
         let path = [Point::new(10.0, -5.0), Point::new(90.0, 95.0)];
         gesture(&mut d, &path, 3.0, EraserMode::Partial).expect("Änderung");
         for item in &d.pages[0].layers[0].items {
-            let Item::Stroke(s) = item;
+            let Item::Stroke(s) = item else { continue };
             for w in s.points.windows(2) {
                 let dist =
                     eraser::segment_segment_distance(w[0].pos(), w[1].pos(), path[0], path[1]);

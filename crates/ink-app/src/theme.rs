@@ -96,6 +96,12 @@ pub(crate) enum Icon {
     Plus,
     Close,
     Page,
+    Copy,
+    Cut,
+    Paste,
+    Duplicate,
+    Trash,
+    Crop,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -268,6 +274,103 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                     a,
                     pos2(a.x - w * 0.06, a.y + w * 0.16),
                     pos2(a.x + w * 0.04, a.y + w * 0.3),
+                ],
+                s,
+            );
+        }
+        Icon::Copy | Icon::Duplicate => {
+            let back =
+                Rect::from_center_size(c + vec2(-w * 0.1, -w * 0.1), vec2(w * 0.5, w * 0.58));
+            let front = back.translate(vec2(w * 0.2, w * 0.2));
+            painter.rect_stroke(back, w * 0.07, s, egui::StrokeKind::Middle);
+            painter.rect_filled(front, w * 0.07, BAR);
+            painter.rect_stroke(front, w * 0.07, s, egui::StrokeKind::Middle);
+            if icon == Icon::Duplicate {
+                let m = front.center();
+                let a = w * 0.12;
+                line(painter, &[m - vec2(a, 0.0), m + vec2(a, 0.0)], s);
+                line(painter, &[m - vec2(0.0, a), m + vec2(0.0, a)], s);
+            }
+        }
+        Icon::Cut => {
+            let r = w * 0.11;
+            let l = c + vec2(-w * 0.17, w * 0.24);
+            let rr = c + vec2(w * 0.17, w * 0.24);
+            painter.circle_stroke(l, r, s);
+            painter.circle_stroke(rr, r, s);
+            line(
+                painter,
+                &[l + vec2(r * 0.6, -r * 0.8), c + vec2(w * 0.16, -w * 0.36)],
+                s,
+            );
+            line(
+                painter,
+                &[
+                    rr + vec2(-r * 0.6, -r * 0.8),
+                    c + vec2(-w * 0.16, -w * 0.36),
+                ],
+                s,
+            );
+        }
+        Icon::Paste => {
+            let b = Rect::from_center_size(c + vec2(0.0, w * 0.04), vec2(w * 0.6, w * 0.72));
+            painter.rect_stroke(b, w * 0.08, s, egui::StrokeKind::Middle);
+            let clip = Rect::from_center_size(pos2(c.x, b.top()), vec2(w * 0.3, w * 0.14));
+            painter.rect_filled(clip, w * 0.04, color);
+            for k in [0.0, 0.14] {
+                let y = c.y + w * (0.04 + k);
+                line(
+                    painter,
+                    &[pos2(c.x - w * 0.16, y), pos2(c.x + w * 0.16, y)],
+                    s,
+                );
+            }
+        }
+        Icon::Trash => {
+            let top = c.y - w * 0.24;
+            line(
+                painter,
+                &[pos2(c.x - w * 0.32, top), pos2(c.x + w * 0.32, top)],
+                s,
+            );
+            line(
+                painter,
+                &[
+                    pos2(c.x - w * 0.1, top),
+                    pos2(c.x - w * 0.1, top - w * 0.09),
+                    pos2(c.x + w * 0.1, top - w * 0.09),
+                    pos2(c.x + w * 0.1, top),
+                ],
+                s,
+            );
+            line(
+                painter,
+                &[
+                    pos2(c.x - w * 0.24, top),
+                    pos2(c.x - w * 0.19, c.y + w * 0.36),
+                    pos2(c.x + w * 0.19, c.y + w * 0.36),
+                    pos2(c.x + w * 0.24, top),
+                ],
+                s,
+            );
+        }
+        Icon::Crop => {
+            let a = w * 0.3;
+            line(
+                painter,
+                &[
+                    pos2(c.x - a, c.y - a - w * 0.12),
+                    pos2(c.x - a, c.y + a),
+                    pos2(c.x + a + w * 0.12, c.y + a),
+                ],
+                s,
+            );
+            line(
+                painter,
+                &[
+                    pos2(c.x - a - w * 0.12, c.y - a),
+                    pos2(c.x + a, c.y - a),
+                    pos2(c.x + a, c.y + a + w * 0.12),
                 ],
                 s,
             );
