@@ -12,8 +12,19 @@ use ink_render::{CanvasFrame, PageDraw, PageView};
 /// Breite der Seitenleiste in egui-Punkten.
 pub const SIDEBAR_WIDTH: f32 = 150.0;
 const THUMB_WIDTH: f32 = 112.0;
-/// Endlos-Seiten werden in der Miniatur oben abgeschnitten.
+/// Höchstes Seitenverhältnis normaler Miniaturen (Endlos-Seiten wachsen dagegen nach unten).
 const THUMB_MAX_ASPECT: f32 = 1.6;
+
+/// Maßstab einer Miniatur: normale Seiten passen ganz hinein, Endlos-Seiten behalten
+/// die volle Breite und werden mit ihrer Länge höher.
+fn thumb_scale(w: f32, h: f32, endless: bool) -> f32 {
+    let by_width = THUMB_WIDTH / w.max(1.0);
+    if endless {
+        by_width
+    } else {
+        by_width.min(THUMB_WIDTH * THUMB_MAX_ASPECT / h.max(1.0))
+    }
+}
 
 /// Kleinster Linienabstand auf dem Bildschirm, der noch gezeichnet wird (egui-Punkte).
 const MIN_SCREEN_PITCH: f32 = 4.0;
@@ -131,9 +142,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 };
                 let (w, h) = page.size.dimensions();
                 let endless = matches!(page.size, PageSize::Endless { .. });
-                // Ganze Seite einpassen; lange Endlos-Seiten werden schmaler statt abgeschnitten.
-                let scale =
-                    (THUMB_WIDTH / w.max(1.0)).min(THUMB_WIDTH * THUMB_MAX_ASPECT / h.max(1.0));
+                let scale = thumb_scale(w, h, endless);
                 let thumb_w = w * scale;
                 let thumb_h = h * scale;
                 let (outer, resp) = ui.allocate_exact_size(
@@ -157,23 +166,26 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     );
                     let surface =
                         u64::try_from(page.id.0.as_u128() & u128::from(u64::MAX)).unwrap_or(1) | 1;
-                    if app.renderer_ok {
+                    // Nur den sichtbaren Teil an die GPU geben: egui klemmt den Viewport an den
+                    // Bildschirmrand, eine lange Miniatur würde sonst gestaucht.
+                    let visible = rect.intersect(painter.clip_rect());
+                    if app.renderer_ok && visible.width() > 0.0 && visible.height() > 0.0 {
                         let chunks = app.page_chunks(i);
                         let frame = CanvasFrame {
                             surface,
                             frame_nr,
-                            canvas_size: [rect.width(), rect.height()],
+                            canvas_size: [visible.width(), visible.height()],
                             pages: vec![PageDraw {
                                 chunks,
                                 view: PageView {
-                                    origin: [0.0, 0.0],
+                                    origin: [rect.min.x - visible.min.x, rect.min.y - visible.min.y],
                                     zoom: scale,
                                 },
                             }],
                             wet: None,
                             prepared_at: None,
                         };
-                        painter.add(frame.into_paint_callback(rect));
+                        painter.add(frame.into_paint_callback(visible));
                     }
                     let selected = i == app.current_page;
                     let stroke = if selected {
@@ -401,5 +413,22 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         });
     if let Some(a) = action {
         run(app, a);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn endless_thumbnail_keeps_full_width() {
+        let (w, h) = (595.0, 842.0);
+        let short = thumb_scale(w, h, true);
+        let long = thumb_scale(w, h * 6.0, true);
+        assert_eq!(short, long);
+        assert!((w * long - THUMB_WIDTH).abs() < 1e-3);
+        // Normale Seiten im Hochformat werden weiterhin ganz eingepasst.
+        let normal = thumb_scale(w, h * 6.0, false);
+        assert!(h * 6.0 * normal <= THUMB_WIDTH * THUMB_MAX_ASPECT + 1e-3);
     }
 }
