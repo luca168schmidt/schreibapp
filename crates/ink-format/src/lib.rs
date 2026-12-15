@@ -334,6 +334,32 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_keeps_endless_format_and_length() {
+        let mut doc = sample_doc();
+        let mut page = Page::new(
+            PageSize::Endless {
+                width: 595.28,
+                height: 2526.0,
+            },
+            Background::Paper(PaperTemplate::of_kind(PaperKind::Lined)),
+        );
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(10.0, 2000.0, 0.5), 0.0);
+        s.push(StrokePoint::new(50.0, 2010.0, 0.5), 0.0);
+        page.active_layer_mut().items.push(Item::Stroke(s));
+        doc.pages.push(page);
+        let back = roundtrip(&doc);
+        assert_eq!(back, doc);
+        assert_eq!(
+            back.pages[2].size,
+            PageSize::Endless {
+                width: 595.28,
+                height: 2526.0
+            }
+        );
+    }
+
+    #[test]
     fn roundtrip_empty_document() {
         let mut doc = Document::new("leer");
         doc.pages.clear();

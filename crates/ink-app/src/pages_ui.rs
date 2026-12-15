@@ -130,15 +130,19 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     break;
                 };
                 let (w, h) = page.size.dimensions();
-                let scale = THUMB_WIDTH / w.max(1.0);
-                let thumb_h = (h * scale).min(THUMB_WIDTH * THUMB_MAX_ASPECT);
+                let endless = matches!(page.size, PageSize::Endless { .. });
+                // Ganze Seite einpassen; lange Endlos-Seiten werden schmaler statt abgeschnitten.
+                let scale =
+                    (THUMB_WIDTH / w.max(1.0)).min(THUMB_WIDTH * THUMB_MAX_ASPECT / h.max(1.0));
+                let thumb_w = w * scale;
+                let thumb_h = h * scale;
                 let (outer, resp) = ui.allocate_exact_size(
                     Vec2::new(ui.available_width(), thumb_h + 24.0),
                     Sense::click_and_drag(),
                 );
                 let rect = Rect::from_min_size(
-                    Pos2::new(outer.center().x - THUMB_WIDTH * 0.5, outer.min.y + 4.0),
-                    Vec2::new(THUMB_WIDTH, thumb_h),
+                    Pos2::new(outer.center().x - thumb_w * 0.5, outer.min.y + 4.0),
+                    Vec2::new(thumb_w, thumb_h),
                 );
                 if ui.is_rect_visible(outer) {
                     let painter = ui.painter_at(outer);
@@ -148,11 +152,8 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         &painter,
                         page.background.template(),
                         (w, h),
-                        Rect::from_min_size(rect.min, Vec2::new(THUMB_WIDTH, h * scale)),
-                        ink_core::Rect::new(
-                            ink_core::Point::ZERO,
-                            ink_core::Point::new(w, thumb_h / scale),
-                        ),
+                        rect,
+                        ink_core::Rect::new(ink_core::Point::ZERO, ink_core::Point::new(w, h)),
                     );
                     let surface =
                         u64::try_from(page.id.0.as_u128() & u128::from(u64::MAX)).unwrap_or(1) | 1;
@@ -188,10 +189,15 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             egui::Stroke::new(3.0, ui.visuals().selection.bg_fill),
                         );
                     }
+                    let label = if endless {
+                        format!("{} · endlos", i + 1)
+                    } else {
+                        format!("{}", i + 1)
+                    };
                     painter.text(
                         Pos2::new(outer.center().x, rect.max.y + 11.0),
                         egui::Align2::CENTER_CENTER,
-                        format!("{}", i + 1),
+                        label,
                         egui::FontId::proportional(12.0),
                         ui.visuals().text_color(),
                     );

@@ -9,6 +9,7 @@ use ink_core::erase_session::EraseStroke;
 use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
 use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
+use ink_core::pages;
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
 use ink_core::{Document, Point, Stroke, StrokePoint};
@@ -530,18 +531,14 @@ impl SchreibApp {
             at: layer.items.len(),
             items: vec![Item::Stroke(active.stroke.clone())],
         };
-        let mut changes = vec![change];
-        // Endlos-Seite: wächst mit, sobald ins letzte Viertel geschrieben wird (gleicher Undo-Schritt).
-        if let Some(grown) = page.size.grown_for(active.stroke.bounds().max.y) {
-            changes.push(Change::SetPageSize {
-                page: page_id,
-                old: page.size,
-                new: grown,
-            });
+        // Endlos-Seite: wächst mit, sobald ins letzte Viertel geschrieben wird.
+        let bottom = active.stroke.bounds().max.y;
+        if pages::grow_endless(page, bottom, None) {
+            self.dirty = true;
         }
         match self
             .history
-            .execute(&mut self.doc, Transaction::new(changes))
+            .execute(&mut self.doc, Transaction::new(vec![change]))
         {
             Ok(_) => {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
@@ -850,6 +847,25 @@ impl SchreibApp {
         {
             self.camera.offset.y =
                 canvas::PAGE_GAP * 0.5 * self.camera.zoom - slot.rect.min.y * self.camera.zoom;
+        }
+        // Endlos-Seiten wachsen, wenn die Ansicht ihr Ende erreicht (unendliches Scrollen).
+        let view_bottom = self.camera.screen_to_doc(canvas_rect, canvas_rect.max).y;
+        let mut grown = false;
+        for slot in &slots {
+            if slot.rect.max.y < view_bottom - slot.rect.height() || slot.rect.min.y > view_bottom {
+                continue;
+            }
+            if let Some(page) = self.doc.pages.get_mut(slot.index)
+                && matches!(page.size, ink_core::PageSize::Endless { .. })
+                && view_bottom - slot.rect.min.y >= page.size.dimensions().1 * 0.75
+            {
+                let bottom = pages::content_bottom(page);
+                grown |= pages::grow_endless(page, bottom, Some(view_bottom - slot.rect.min.y));
+            }
+        }
+        if grown {
+            self.dirty = true;
+            ctx.request_repaint();
         }
         self.camera.clamp(canvas_rect, doc_size);
         // Aktuelle Seite: die Seite in der Mitte der Ansicht (bzw. die nächstgelegene).

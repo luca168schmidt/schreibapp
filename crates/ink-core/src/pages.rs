@@ -109,13 +109,7 @@ pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction 
                     || (p.size != size && !matches!(size, PageSize::Endless { .. }))
             })
             .map(|p| {
-                let bottom = p
-                    .layers
-                    .iter()
-                    .flat_map(|l| l.items.iter())
-                    .map(|i| i.bounds().max.y)
-                    .fold(0.0_f32, f32::max);
-                let new = size.grown_for(bottom).unwrap_or(size);
+                let new = size.grown_for(content_bottom(p)).unwrap_or(size);
                 Change::SetPageSize {
                     page: p.id,
                     old: p.size,
@@ -124,6 +118,44 @@ pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction 
             })
             .collect(),
     )
+}
+
+/// Unterster Inhalt der Seite (Punkt), 0 bei leerer Seite.
+#[must_use]
+pub fn content_bottom(page: &Page) -> f32 {
+    page.layers
+        .iter()
+        .flat_map(|l| l.items.iter())
+        .map(|i| i.bounds().max.y)
+        .filter(|y| y.is_finite())
+        .fold(0.0_f32, f32::max)
+}
+
+/// Höchstens so viel leerer Platz (in A4-Höhen) entsteht unter dem Inhalt durch Scrollen.
+const MAX_EMPTY_PAGES: f32 = 2.0;
+
+/// Lässt eine Endlos-Seite wachsen, wenn Inhalt (`content_bottom`) oder die
+/// Ansicht (`view_bottom`, beides in Seitenkoordinaten) ihr unteres Viertel
+/// erreicht. Das Wachsen ist kein eigener Undo-Schritt: Die Seite wird nie
+/// automatisch kürzer, sodass Rückgängig keine Inhalte abschneidet.
+/// Gibt `true` zurück, wenn die Seite gewachsen ist.
+pub fn grow_endless(page: &mut Page, content_bottom: f32, view_bottom: Option<f32>) -> bool {
+    let PageSize::Endless { .. } = page.size else {
+        return false;
+    };
+    let step = PageSize::A4.dimensions().1;
+    let mut target = content_bottom;
+    if let Some(v) = view_bottom {
+        // Beim Scrollen höchstens MAX_EMPTY_PAGES leere A4-Höhen unter dem Inhalt anlegen.
+        target = target.max(v.min(content_bottom + step * MAX_EMPTY_PAGES));
+    }
+    match page.size.grown_for(target) {
+        Some(s) => {
+            page.size = s;
+            true
+        }
+        None => false,
+    }
 }
 
 #[cfg(test)]
@@ -215,5 +247,29 @@ mod tests {
         assert!(set_size(&d, &[0], PageSize::endless()).changes.is_empty());
         h.undo(&mut d).unwrap().unwrap();
         assert_eq!(d.pages[0].size, PageSize::A4);
+    }
+
+    #[test]
+    fn endless_grows_by_writing_and_scrolling_but_not_endlessly() {
+        let mut d = doc3();
+        let mut h = History::default();
+        run(&mut d, &mut h, |d| set_size(d, &[1], PageSize::endless()));
+        let page = &mut d.pages[1];
+        let a4 = PageSize::A4.dimensions().1;
+        // Leere Seite, Ansicht oben: kein Wachstum.
+        assert!(!grow_endless(page, 0.0, Some(300.0)));
+        // Schreiben ins letzte Viertel → eine A4-Höhe mehr.
+        assert!(grow_endless(page, a4 - 100.0, None));
+        assert!((page.size.dimensions().1 - 2.0 * a4).abs() < 0.01);
+        // Scrollen bis ans Ende → wächst weiter, aber höchstens 2 leere A4-Höhen unter dem Inhalt.
+        for _ in 0..20 {
+            let bottom = page.size.dimensions().1;
+            grow_endless(page, a4 - 100.0, Some(bottom));
+        }
+        let hgt = page.size.dimensions().1;
+        assert!(hgt <= a4 - 100.0 + 3.25 * a4 + 0.01, "{hgt}");
+        assert!(hgt >= 3.0 * a4 - 0.01, "{hgt}");
+        // Feste Formate wachsen nie.
+        assert!(!grow_endless(&mut d.pages[0], 5000.0, Some(5000.0)));
     }
 }
