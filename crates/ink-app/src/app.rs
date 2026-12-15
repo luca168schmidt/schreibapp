@@ -64,8 +64,88 @@ struct PageMesh {
 pub(crate) enum PendingAction {
     New,
     Open,
-    Close,
 }
+
+/// Verbindung eines Tabs zu seinem Absturz-Journal.
+struct JournalLink {
+    key: u64,
+    /// Laufende Nummer des letzten Journal-Eintrags.
+    seq: u64,
+    /// Bereits ins Journal geschriebene Assets.
+    known_assets: BTreeSet<ink_core::asset::AssetId>,
+}
+
+/// Ein geöffnetes Dokument (Tab) mit allem, was zu ihm gehört.
+pub(crate) struct DocTab {
+    pub(crate) doc: Document,
+    /// Datei der Notiz; `None` nur beim Platzhalter ohne geöffnete Notiz.
+    pub(crate) path: Option<PathBuf>,
+    /// Ungespeicherte Änderungen.
+    pub(crate) dirty: bool,
+    pub(crate) history: History,
+    pub(crate) camera: Camera,
+    pub(crate) needs_fit: bool,
+    meshes: HashMap<PageId, PageMesh>,
+    /// Seite in der Mitte der Ansicht (Ziel von Seiten-Menü und Vorlagenwechsel).
+    pub(crate) current_page: usize,
+    /// Mehrfachauswahl in der Seitenleiste.
+    pub(crate) page_selection: BTreeSet<PageId>,
+    /// Ausgangspunkt für Bereichsauswahl mit Umschalt.
+    pub(crate) select_anchor: Option<usize>,
+    /// Laufende Live-Vorschau des Hintergrunds (Farbwähler): Originale je Seite.
+    live_bg: pages::BackgroundPreview,
+    /// Beim nächsten Frame zu dieser Seite scrollen.
+    scroll_target: Option<usize>,
+    journal: Option<JournalLink>,
+    /// Zeitpunkt der letzten Änderung (für Autosave nach Leerlauf).
+    last_change: Instant,
+    /// Ein Speichern läuft im Hintergrund.
+    saving: bool,
+}
+
+impl DocTab {
+    fn new(doc: Document, path: Option<PathBuf>) -> Self {
+        Self {
+            doc,
+            path,
+            dirty: false,
+            history: History::default(),
+            camera: Camera::default(),
+            needs_fit: true,
+            meshes: HashMap::new(),
+            current_page: 0,
+            page_selection: BTreeSet::new(),
+            select_anchor: None,
+            live_bg: pages::BackgroundPreview::default(),
+            scroll_target: None,
+            journal: None,
+            last_change: Instant::now(),
+            saving: false,
+        }
+    }
+
+    /// Platzhalter, solange keine Notiz geöffnet ist (wird nie gespeichert).
+    fn placeholder() -> Self {
+        Self::new(Document::default(), None)
+    }
+
+    fn is_placeholder(&self) -> bool {
+        self.path.is_none()
+    }
+
+    fn title(&self) -> String {
+        self.path
+            .as_deref()
+            .and_then(|p| p.file_stem())
+            .and_then(|s| s.to_str())
+            .map_or_else(|| self.doc.title.clone(), str::to_owned)
+    }
+}
+
+/// Autosave: so lange nach der letzten Änderung warten.
+const AUTOSAVE_IDLE: Duration = Duration::from_secs(2);
+/// Autosave spätestens nach dieser Zeit, auch bei Dauerschreiben (zwischen Strichen).
+const AUTOSAVE_MAX: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub(crate) struct DebugInfo {
@@ -103,12 +183,18 @@ impl DebugInfo {
 }
 
 pub struct SchreibApp {
-    pub(crate) doc: Document,
-    path: Option<PathBuf>,
-    pub(crate) dirty: bool,
-    pub(crate) history: History,
-    pub(crate) camera: Camera,
-    pub(crate) needs_fit: bool,
+    /// Aktiver Tab (bzw. Platzhalter, wenn keine Notiz offen ist).
+    pub(crate) tab: DocTab,
+    /// Alle Tabs in Anzeigereihenfolge; an der Stelle des aktiven steht `None`.
+    tabs: Vec<Option<Box<DocTab>>>,
+    /// Index des aktiven Tabs in `tabs`.
+    active_tab: Option<usize>,
+    /// Bibliothek statt Notiz anzeigen.
+    pub(crate) show_library: bool,
+    pub(crate) library: crate::library::LibraryView,
+    storage: crate::storage::Storage,
+    /// Tab, der gerade gezogen wird (Umsortieren).
+    pub(crate) tab_drag: Option<usize>,
     pub(crate) settings: Settings,
     settings_path: Option<PathBuf>,
     settings_dirty: Option<Instant>,
@@ -118,26 +204,15 @@ pub struct SchreibApp {
     erasing: Option<EraseSession>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
-    meshes: HashMap<PageId, PageMesh>,
     mesh_counter: Counter,
-    /// Seite in der Mitte der Ansicht (Ziel von Seiten-Menü und Vorlagenwechsel).
-    pub(crate) current_page: usize,
     /// Vorlage/Format im Seiten-Menü auf alle Seiten anwenden.
     pub(crate) apply_to_all: bool,
     /// Eingabefelder „Eigenes Format“ (Breite, Höhe in mm).
     pub(crate) custom_size_mm: [f32; 2],
     /// Farbwähler im Seiten-Menü bearbeitet die Linienfarbe (sonst Papier).
     pub(crate) color_edit_lines: bool,
-    /// Mehrfachauswahl in der Seitenleiste.
-    pub(crate) page_selection: BTreeSet<PageId>,
     /// Auswahlmodus der Seitenleiste (Tippen wählt statt zu springen).
     pub(crate) select_mode: bool,
-    /// Ausgangspunkt für Bereichsauswahl mit Umschalt.
-    pub(crate) select_anchor: Option<usize>,
-    /// Laufende Live-Vorschau des Hintergrunds (Farbwähler): Originale je Seite.
-    live_bg: pages::BackgroundPreview,
-    /// Beim nächsten Frame zu dieser Seite scrollen.
-    scroll_target: Option<usize>,
     /// Eingangszeit des Stift-Events hinter `eraser_hover`.
     hover_recv: Option<Instant>,
     /// Letzte Stiftpositionen (Zeit in ms, physische Pixel) für die Vorhersage.
@@ -146,8 +221,6 @@ pub struct SchreibApp {
     latency: Option<crate::latency::LatencyLog>,
     pub(crate) renderer_ok: bool,
     touch_active: bool,
-    pending: Option<PendingAction>,
-    allow_close: bool,
     pub(crate) status: Option<(String, bool, Instant)>,
     window_title: String,
     pub(crate) debug: DebugInfo,
@@ -193,13 +266,22 @@ impl SchreibApp {
             .unwrap_or_default();
         tracing::info!(path = ?settings_path, "Einstellungen geladen");
 
+        let recovery_dir = crate::library::recovery_dir()
+            .unwrap_or_else(|| std::env::temp_dir().join("schreibapp-recovery"));
+        let repaint = cc.egui_ctx.clone();
+        let storage = crate::storage::Storage::start(
+            recovery_dir,
+            Box::new(move || repaint.request_repaint()),
+        );
+
         let mut app = Self {
-            doc: Document::default(),
-            path: None,
-            dirty: false,
-            history: History::default(),
-            camera: Camera::default(),
-            needs_fit: true,
+            tab: DocTab::placeholder(),
+            tabs: Vec::new(),
+            active_tab: None,
+            show_library: true,
+            library: crate::library::LibraryView::default(),
+            storage,
+            tab_drag: None,
             settings,
             settings_path,
             settings_dirty: None,
@@ -208,24 +290,16 @@ impl SchreibApp {
             active: None,
             erasing: None,
             eraser_hover: None,
-            meshes: HashMap::new(),
             mesh_counter: Counter::default(),
-            current_page: 0,
             apply_to_all: false,
             custom_size_mm: [210.0, 297.0],
             color_edit_lines: false,
-            page_selection: BTreeSet::new(),
             select_mode: false,
-            select_anchor: None,
-            live_bg: pages::BackgroundPreview::default(),
-            scroll_target: None,
             hover_recv: None,
             pen_track: VecDeque::new(),
             latency: crate::latency::LatencyLog::from_env(),
             renderer_ok,
             touch_active: false,
-            pending: None,
-            allow_close: false,
             status: None,
             window_title: String::new(),
             debug: DebugInfo::default(),
@@ -246,15 +320,19 @@ impl SchreibApp {
             let msg = format!("Latenz-Protokoll: {}", log.path.display());
             app.set_status(msg, false);
         }
+        app.restore_session();
         if let Some(path) = open_path {
             let is_pdf = path
                 .extension()
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
             if is_pdf {
-                app.import_pdf(&path);
+                if let Some(root) = app.library_root() {
+                    let dir = app.library_folder(&root);
+                    app.import_pdf_as_note(&path, &dir);
+                }
             } else {
-                app.load(&path);
+                app.open_file(&path);
             }
         }
         app
@@ -297,30 +375,13 @@ impl SchreibApp {
         self.status = Some((msg, error, Instant::now()));
     }
 
-    fn reset_document(&mut self, doc: Document, path: Option<PathBuf>) {
-        self.doc = doc;
-        self.path = path;
-        self.dirty = false;
-        self.active = None;
-        self.erasing = None;
-        self.history.clear();
-        self.meshes.clear();
-        self.needs_fit = true;
-        self.page_selection.clear();
-        self.current_page = 0;
-        self.pdf.document_changed();
-    }
-
-    /// Ist das Dokument leer und unverändert (eine leere Seite, nie gespeichert)?
+    /// Ist das Dokument leer und unverändert (eine leere Seite)?
     fn is_pristine(&self) -> bool {
-        self.path.is_none()
-            && !self.dirty
-            && self.doc.pages.len() == 1
-            && self.doc.pages.iter().all(|p| p.item_count() == 0)
+        self.tab.doc.pages.len() == 1 && self.tab.doc.pages.iter().all(|p| p.item_count() == 0)
     }
 
-    /// „PDF importieren“: leeres Dokument → wird zur PDF; sonst werden die
-    /// PDF-Seiten nach der aktuellen Seite eingefügt (ein Undo-Schritt).
+    /// „PDF importieren“ in der Werkzeugleiste: in eine leere Notiz bzw. nach
+    /// der aktuellen Seite (ein Undo-Schritt). Ohne offene Notiz entsteht eine neue.
     pub(crate) fn import_pdf_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("PDF", &["pdf"])
@@ -332,6 +393,13 @@ impl SchreibApp {
     }
 
     pub(crate) fn import_pdf(&mut self, path: &Path) {
+        if self.tab.is_placeholder() || self.show_library {
+            if let Some(root) = self.library_root() {
+                let dir = self.library_folder(&root);
+                self.import_pdf_as_note(path, &dir);
+            }
+            return;
+        }
         let bytes = match std::fs::read(path) {
             Ok(b) => b,
             Err(e) => {
@@ -339,18 +407,8 @@ impl SchreibApp {
                 return;
             }
         };
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Import.pdf")
-            .to_owned();
-        let stem = path
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .unwrap_or("Import")
-            .to_owned();
-        let pristine = self.is_pristine();
-        let new_pages = match crate::pdf_view::pages_for_pdf(&mut self.doc, &name, bytes) {
+        let name = file_name_of(path, "Import.pdf");
+        let new_pages = match crate::pdf_view::pages_for_pdf(&mut self.tab.doc, &name, bytes) {
             Ok(p) => p,
             Err(e) => {
                 self.set_status(format!("PDF-Import fehlgeschlagen: {e}"), true);
@@ -358,26 +416,58 @@ impl SchreibApp {
             }
         };
         let n = new_pages.len();
-        if pristine {
-            let mut doc = std::mem::take(&mut self.doc);
-            doc.pages = new_pages;
-            doc.title = stem;
-            self.reset_document(doc, None);
-            self.dirty = true;
+        // Leere Notiz: die leere Seite wird durch die PDF ersetzt.
+        let replace_blank = self.is_pristine();
+        let at = if replace_blank {
+            0
         } else {
-            let at = (self.current_page + 1).min(self.doc.pages.len());
-            let changes = new_pages
-                .into_iter()
-                .enumerate()
-                .map(|(k, page)| Change::InsertPage {
-                    at: at + k,
-                    page: Box::new(page),
-                })
-                .collect();
-            self.apply(Transaction::new(changes), "PDF importieren");
-            self.scroll_to_page(at);
+            (self.tab.current_page + 1).min(self.tab.doc.pages.len())
+        };
+        let mut changes: Vec<Change> = new_pages
+            .into_iter()
+            .enumerate()
+            .map(|(k, page)| Change::InsertPage {
+                at: at + k,
+                page: Box::new(page),
+            })
+            .collect();
+        if replace_blank && let Some(blank) = self.tab.doc.pages.first() {
+            changes.push(Change::RemovePage {
+                at: n,
+                page: Box::new(blank.clone()),
+            });
         }
+        self.apply(Transaction::new(changes), "PDF importieren");
+        self.scroll_to_page(at);
         self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+    }
+
+    /// Legt aus einer PDF eine neue Notiz im Ordner `dir` an und öffnet sie.
+    pub(crate) fn import_pdf_as_note(&mut self, pdf: &Path, dir: &Path) {
+        let bytes = match std::fs::read(pdf) {
+            Ok(b) => b,
+            Err(e) => {
+                self.set_status(format!("PDF konnte nicht gelesen werden: {e}"), true);
+                return;
+            }
+        };
+        let name = file_name_of(pdf, "Import.pdf");
+        let stem = pdf
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .and_then(crate::library::sanitize_name)
+            .unwrap_or_else(|| "Import".to_owned());
+        let mut doc = Document::new(stem.clone());
+        match crate::pdf_view::pages_for_pdf(&mut doc, &name, bytes) {
+            Ok(pages) => {
+                let n = pages.len();
+                doc.pages = pages;
+                if self.create_note(doc, dir, &stem) {
+                    self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+                }
+            }
+            Err(e) => self.set_status(format!("PDF-Import fehlgeschlagen: {e}"), true),
+        }
     }
 
     /// Export als PDF oder PNG im Hintergrund.
@@ -392,7 +482,7 @@ impl SchreibApp {
         };
         let Some(mut path) = rfd::FileDialog::new()
             .add_filter(filter, &[ext])
-            .set_file_name(format!("{}{suffix}.{ext}", self.doc.title))
+            .set_file_name(format!("{}{suffix}.{ext}", self.tab.doc.title))
             .save_file()
         else {
             return;
@@ -403,7 +493,7 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.finish_background_preview();
-        match self.pdf.export(self.doc.clone(), kind, path) {
+        match self.pdf.export(self.tab.doc.clone(), kind, path) {
             Ok(()) => self.set_status("Exportiere …", false),
             Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
         }
@@ -418,80 +508,611 @@ impl SchreibApp {
         }
     }
 
-    fn load(&mut self, path: &Path) {
-        match ink_format::load(path) {
-            Ok(doc) => {
-                let name = path.display().to_string();
-                self.reset_document(doc, Some(path.to_path_buf()));
-                self.set_status(format!("Geöffnet: {name}"), false);
+    /// Neue, leere Notiz im Ordner `dir`.
+    pub(crate) fn new_note(&mut self, dir: &Path) {
+        let name = crate::library::new_note_name();
+        self.create_note(Document::new(name.clone()), dir, &name);
+    }
+
+    /// Speichert ein neues Dokument unter einem freien Namen und öffnet es als Tab.
+    fn create_note(&mut self, mut doc: Document, dir: &Path, stem: &str) -> bool {
+        let path = crate::library::unique_path(dir, stem, ink_format::EXTENSION);
+        if let Some(s) = path.file_stem().and_then(|s| s.to_str()) {
+            s.clone_into(&mut doc.title);
+        }
+        let saved = std::fs::create_dir_all(dir)
+            .map_err(ink_format::FormatError::from)
+            .and_then(|()| ink_format::save(&doc, &path));
+        if let Err(e) = saved {
+            self.set_status(format!("Notiz konnte nicht angelegt werden: {e}"), true);
+            return false;
+        }
+        self.library.refresh();
+        self.add_tab(doc, path, None);
+        true
+    }
+
+    /// Öffnet eine Notiz als Tab (oder wechselt zu ihr, wenn sie schon offen ist).
+    pub(crate) fn open_file(&mut self, path: &Path) {
+        if let Some(i) = self.tab_index_of(path) {
+            self.activate(i);
+            return;
+        }
+        match ink_format::load_marked(path) {
+            Ok((doc, marker)) => {
+                self.add_tab(doc, path.to_path_buf(), marker);
             }
             Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
         }
     }
 
-    fn open_dialog(&mut self) {
-        let picked = rfd::FileDialog::new()
-            .add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION])
-            .pick_file();
-        if let Some(path) = picked {
-            self.load(&path);
+    pub(crate) fn open_dialog(&mut self) {
+        let mut dialog =
+            rfd::FileDialog::new().add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION]);
+        if let Some(root) = self.library_root() {
+            dialog = dialog.set_directory(root);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open_file(&path);
         }
     }
 
-    /// Speichert; fragt nach einem Pfad, wenn noch keiner bekannt ist oder `ask` gesetzt ist.
-    /// Gibt `true` zurück, wenn gespeichert wurde.
+    /// Speichert sofort (im Hintergrund). Mit `ask` an einem neuen Ort
+    /// („Speichern unter“); die Notiz wird danach dort weitergeführt.
     pub(crate) fn save(&mut self, ask: bool) -> bool {
-        let path = match (&self.path, ask) {
-            (Some(p), false) => p.clone(),
-            _ => {
-                let file_name = format!("{}.{}", self.doc.title, ink_format::EXTENSION);
-                let Some(mut p) = rfd::FileDialog::new()
-                    .add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION])
-                    .set_file_name(file_name)
-                    .save_file()
-                else {
-                    return false;
-                };
-                if p.extension().is_none() {
-                    p.set_extension(ink_format::EXTENSION);
-                }
-                p
-            }
-        };
-        if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-            self.doc.title = stem.to_owned();
+        if self.tab.is_placeholder() {
+            return false;
         }
-        match ink_format::save(&self.doc, &path) {
-            Ok(()) => {
-                self.set_status(format!("Gespeichert: {}", path.display()), false);
-                self.path = Some(path);
-                self.dirty = false;
-                true
+        if ask {
+            let file_name = format!("{}.{}", self.tab.title(), ink_format::EXTENSION);
+            let mut dialog = rfd::FileDialog::new()
+                .add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION])
+                .set_file_name(file_name);
+            if let Some(dir) = self.tab.path.as_deref().and_then(Path::parent) {
+                dialog = dialog.set_directory(dir);
             }
-            Err(e) => {
-                self.set_status(format!("Speichern fehlgeschlagen: {e}"), true);
-                false
+            let Some(mut p) = dialog.save_file() else {
+                return false;
+            };
+            if p.extension().is_none() {
+                p.set_extension(ink_format::EXTENSION);
             }
+            if self
+                .tab_index_of(&p)
+                .is_some_and(|i| Some(i) != self.active_tab)
+            {
+                self.set_status(
+                    "Diese Notiz ist bereits in einem anderen Tab geöffnet",
+                    true,
+                );
+                return false;
+            }
+            self.tab.path = Some(p);
+            self.remember_tabs();
         }
+        self.save_now();
+        true
     }
 
-    pub(crate) fn request(&mut self, ctx: &egui::Context, action: PendingAction) {
-        if self.dirty {
-            self.pending = Some(action);
-        } else {
-            self.perform(ctx, action);
-        }
-    }
-
-    fn perform(&mut self, ctx: &egui::Context, action: PendingAction) {
+    pub(crate) fn request(&mut self, _ctx: &egui::Context, action: PendingAction) {
         match action {
-            PendingAction::New => self.reset_document(Document::default(), None),
+            PendingAction::New => {
+                if let Some(root) = self.library_root() {
+                    let dir = self.current_dir(&root);
+                    self.new_note(&dir);
+                }
+            }
             PendingAction::Open => self.open_dialog(),
-            PendingAction::Close => {
-                self.allow_close = true;
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    // ---------------------------------------------------------------- Tabs und Speichern
+
+    /// Speicherordner der Bibliothek.
+    pub(crate) fn library_root(&self) -> Option<PathBuf> {
+        self.settings
+            .library_dir
+            .clone()
+            .or_else(crate::library::default_library_dir)
+    }
+
+    /// Gerade angezeigter Ordner der Bibliothek.
+    pub(crate) fn library_folder(&self, root: &Path) -> PathBuf {
+        self.settings
+            .library_folder
+            .as_ref()
+            .filter(|f| f.starts_with(root) && f.is_dir())
+            .cloned()
+            .unwrap_or_else(|| root.to_path_buf())
+    }
+
+    /// Ordner für „Neu“: der Ordner der offenen Notiz, sonst der Bibliotheksordner.
+    fn current_dir(&self, root: &Path) -> PathBuf {
+        if !self.show_library
+            && let Some(dir) = self.tab.path.as_deref().and_then(Path::parent)
+            && dir.starts_with(root)
+        {
+            return dir.to_path_buf();
+        }
+        self.library_folder(root)
+    }
+
+    fn tab_ref(&self, i: usize) -> Option<&DocTab> {
+        if Some(i) == self.active_tab {
+            Some(&self.tab)
+        } else {
+            self.tabs.get(i).and_then(|t| t.as_deref())
+        }
+    }
+
+    fn tab_mut(&mut self, i: usize) -> Option<&mut DocTab> {
+        if Some(i) == self.active_tab {
+            Some(&mut self.tab)
+        } else {
+            self.tabs.get_mut(i).and_then(|t| t.as_deref_mut())
+        }
+    }
+
+    pub(crate) fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    /// Titel, ungespeichert?, aktiv? – für die Tab-Leiste.
+    pub(crate) fn tab_info(&self, i: usize) -> Option<(String, bool, bool)> {
+        let t = self.tab_ref(i)?;
+        Some((
+            t.title(),
+            t.dirty || t.saving,
+            Some(i) == self.active_tab && !self.show_library,
+        ))
+    }
+
+    fn tab_index_of(&self, path: &Path) -> Option<usize> {
+        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let wanted = canon(path);
+        (0..self.tabs.len()).find(|&i| {
+            self.tab_ref(i)
+                .and_then(|t| t.path.as_deref())
+                .is_some_and(|p| p == path || canon(p) == wanted)
+        })
+    }
+
+    /// Öffnet ein Dokument als neuen Tab (hinter dem aktiven) und zeigt ihn.
+    fn add_tab(&mut self, doc: Document, path: PathBuf, marker: Option<ink_format::SaveMarker>) {
+        let mut tab = DocTab::new(doc, Some(path.clone()));
+        let key = self.storage.open(&tab.doc, &path, marker);
+        tab.journal = Some(JournalLink {
+            key,
+            seq: 0,
+            known_assets: tab.doc.assets.keys().cloned().collect(),
+        });
+        let at = self.active_tab.map_or(self.tabs.len(), |a| a + 1);
+        self.tabs.insert(at, Some(Box::new(tab)));
+        if let Some(a) = self.active_tab
+            && a >= at
+        {
+            self.active_tab = Some(a + 1);
+        }
+        self.activate(at);
+    }
+
+    /// Bringt den Tab `i` nach vorn.
+    pub(crate) fn activate(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        if Some(i) == self.active_tab {
+            self.show_library = false;
+            self.remember_tabs();
+            return;
+        }
+        self.leave_tab();
+        let Some(incoming) = self.tabs.get_mut(i).and_then(Option::take) else {
+            return;
+        };
+        let outgoing = std::mem::replace(&mut self.tab, *incoming);
+        if let Some(a) = self.active_tab
+            && let Some(slot) = self.tabs.get_mut(a)
+        {
+            *slot = Some(Box::new(outgoing));
+        }
+        self.active_tab = Some(i);
+        self.show_library = false;
+        self.pdf.document_changed();
+        self.remember_tabs();
+    }
+
+    /// Bibliothek anzeigen (der aktive Tab bleibt im Hintergrund offen).
+    pub(crate) fn open_library(&mut self) {
+        self.leave_tab();
+        self.show_library = true;
+        self.library.refresh();
+        self.remember_tabs();
+    }
+
+    /// Vor dem Wechsel weg vom aktiven Tab: alles abschließen und speichern.
+    fn leave_tab(&mut self) {
+        self.commit_stroke();
+        self.end_erase();
+        self.finish_background_preview();
+        if self.tab.dirty {
+            self.save_now();
+        } else {
+            self.pump_journal();
+        }
+    }
+
+    /// Schließt den Tab `i` (vorher wird gespeichert).
+    pub(crate) fn close_tab(&mut self, i: usize) {
+        if i >= self.tabs.len() {
+            return;
+        }
+        if Some(i) == self.active_tab {
+            self.leave_tab();
+            let key = self.tab.journal.as_ref().map(|j| j.key);
+            if let Some(k) = key {
+                self.storage.close(k);
+            }
+            self.tab = DocTab::placeholder();
+            self.tabs.remove(i);
+            self.active_tab = None;
+            self.pdf.document_changed();
+            if self.tabs.is_empty() {
+                self.show_library = true;
+                self.library.refresh();
+            } else {
+                // Ein Platzhalter ist aktiv; zum Nachbarn wechseln.
+                let next = i.min(self.tabs.len() - 1);
+                self.activate(next);
+            }
+        } else {
+            if let Some(Some(t)) = self.tabs.get(i)
+                && let Some(j) = &t.journal
+            {
+                self.storage.close(j.key);
+            }
+            self.tabs.remove(i);
+            if let Some(a) = self.active_tab
+                && a > i
+            {
+                self.active_tab = Some(a - 1);
             }
         }
+        self.remember_tabs();
+    }
+
+    /// Verschiebt einen Tab in der Leiste.
+    pub(crate) fn move_tab(&mut self, from: usize, to: usize) {
+        if from >= self.tabs.len() || to >= self.tabs.len() || from == to {
+            return;
+        }
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+        if let Some(a) = self.active_tab {
+            self.active_tab = Some(if a == from {
+                to
+            } else if from < a && a <= to {
+                a - 1
+            } else if to <= a && a < from {
+                a + 1
+            } else {
+                a
+            });
+        }
+        self.remember_tabs();
+    }
+
+    /// Schließt alle Tabs, deren Datei unter `path` liegt (Datei oder Ordner).
+    pub(crate) fn close_tabs_under(&mut self, path: &Path) {
+        while let Some(i) = (0..self.tabs.len()).find(|&i| {
+            self.tab_ref(i)
+                .and_then(|t| t.path.as_deref())
+                .is_some_and(|p| p.starts_with(path))
+        }) {
+            self.close_tab(i);
+        }
+    }
+
+    /// Eine Datei oder ein Ordner wurde umbenannt/verschoben: offene Tabs nachführen.
+    pub(crate) fn path_moved(&mut self, old: &Path, new: &Path) {
+        let mut retarget = Vec::new();
+        for i in 0..self.tabs.len() {
+            let Some(tab) = self.tab_mut(i) else { continue };
+            let Some(p) = tab.path.clone() else { continue };
+            let Ok(rel) = p.strip_prefix(old) else {
+                continue;
+            };
+            let moved = if rel.as_os_str().is_empty() {
+                new.to_path_buf()
+            } else {
+                new.join(rel)
+            };
+            tab.doc.title = moved
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Notiz")
+                .to_owned();
+            tab.path = Some(moved.clone());
+            // Neuer Titel steht erst nach dem nächsten Speichern in der Datei.
+            tab.dirty = true;
+            if let Some(j) = &tab.journal {
+                retarget.push((j.key, moved, tab.doc.title.clone()));
+            }
+        }
+        for (key, file, title) in retarget {
+            self.storage.retarget(key, &file, &title);
+        }
+        if let Some(f) = self.settings.library_folder.clone()
+            && let Ok(rel) = f.strip_prefix(old)
+        {
+            self.settings.library_folder = Some(new.join(rel));
+        }
+        self.remember_tabs();
+    }
+
+    /// Merkt sich offene Tabs für den nächsten Start.
+    fn remember_tabs(&mut self) {
+        let paths: Vec<PathBuf> = (0..self.tabs.len())
+            .filter_map(|i| self.tab_ref(i).and_then(|t| t.path.clone()))
+            .collect();
+        let active = if self.show_library {
+            None
+        } else {
+            self.active_tab
+        };
+        if self.settings.open_tabs != paths || self.settings.active_tab != active {
+            self.settings.open_tabs = paths;
+            self.settings.active_tab = active;
+            self.settings_changed();
+        }
+    }
+
+    /// Schreibt neue Änderungen des aktiven Tabs ins Absturz-Journal.
+    fn pump_journal(&mut self) {
+        let applied = self.tab.history.take_applied();
+        let Some(j) = &mut self.tab.journal else {
+            return;
+        };
+        let new_assets: Vec<ink_core::asset::Asset> = self
+            .tab
+            .doc
+            .assets
+            .values()
+            .filter(|a| !j.known_assets.contains(&a.id))
+            .cloned()
+            .collect();
+        for a in new_assets {
+            j.seq += 1;
+            j.known_assets.insert(a.id.clone());
+            self.storage
+                .append(j.key, ink_format::journal::JournalEntry::asset(j.seq, &a));
+        }
+        if applied.is_empty() {
+            return;
+        }
+        for tx in applied {
+            j.seq += 1;
+            self.storage.append(
+                j.key,
+                ink_format::journal::JournalEntry::Tx { seq: j.seq, tx },
+            );
+        }
+        self.tab.dirty = true;
+        self.tab.last_change = Instant::now();
+    }
+
+    /// Speichert den aktiven Tab im Hintergrund.
+    fn save_now(&mut self) {
+        if self.tab.is_placeholder() {
+            return;
+        }
+        self.finish_background_preview();
+        self.pump_journal();
+        let (Some(path), Some(j)) = (self.tab.path.clone(), &self.tab.journal) else {
+            return;
+        };
+        self.tab.doc.title = self.tab.title();
+        let backups = self
+            .settings
+            .backups
+            .then(|| self.library_root().map(|r| crate::library::backup_dir(&r)))
+            .flatten();
+        self.storage
+            .save(j.key, self.tab.doc.clone(), path, j.seq, backups);
+        self.tab.saving = true;
+        self.tab.dirty = false;
+    }
+
+    /// Autosave: nach kurzer Pause ohne Eingabe, bei Dauerschreiben spätestens alle 30 s.
+    fn autosave(&mut self, ctx: &egui::Context) {
+        self.pump_journal();
+        if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() {
+            return;
+        }
+        let busy = self.active.is_some()
+            || self.erasing.is_some()
+            || self.tab.live_bg.is_active()
+            || ctx.input(|i| i.pointer.any_down());
+        let idle = self.tab.last_change.elapsed();
+        let overdue = idle >= AUTOSAVE_MAX;
+        if (!busy && idle >= AUTOSAVE_IDLE) || (overdue && self.active.is_none()) {
+            self.save_now();
+        } else {
+            ctx.request_repaint_after(
+                AUTOSAVE_IDLE
+                    .saturating_sub(idle)
+                    .max(Duration::from_millis(100)),
+            );
+        }
+    }
+
+    fn handle_storage_events(&mut self) {
+        for ev in self.storage.poll() {
+            match ev {
+                crate::storage::StorageEvent::Saved {
+                    key,
+                    seq,
+                    file,
+                    result,
+                } => {
+                    let idx = (0..self.tabs.len()).find(|&i| {
+                        self.tab_ref(i)
+                            .and_then(|t| t.journal.as_ref())
+                            .is_some_and(|j| j.key == key)
+                    });
+                    let failed = result.as_ref().err().cloned();
+                    if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
+                        t.saving = false;
+                        if failed.is_some() {
+                            t.dirty = true;
+                        }
+                    }
+                    match failed {
+                        Some(e) => self.set_status(
+                            format!("Speichern fehlgeschlagen ({}): {e}", file.display()),
+                            true,
+                        ),
+                        None => {
+                            tracing::debug!(?file, seq, "gespeichert");
+                            self.library.refresh();
+                        }
+                    }
+                }
+                crate::storage::StorageEvent::Error(e) => self.set_status(e, true),
+            }
+        }
+    }
+
+    /// Start: abgestürzte Sitzungen wiederherstellen, dann die Tabs vom letzten Mal öffnen.
+    fn restore_session(&mut self) {
+        let wanted_active = self.settings.active_tab;
+        let open = self.settings.open_tabs.clone();
+        let mut active_path = None;
+        for (k, p) in open.iter().enumerate() {
+            if !p.exists() {
+                continue;
+            }
+            self.open_file(p);
+            if Some(k) == wanted_active {
+                active_path = Some(p.clone());
+            }
+        }
+
+        let mut recovered = Vec::new();
+        let leftovers =
+            crate::storage::leftovers(&self.storage.recovery_dir, &self.storage.session);
+        for l in leftovers {
+            let title = l.contents.header.title.clone();
+            match ink_format::journal::recover(&l.contents) {
+                Ok(r) if r.pending.is_empty() => self.storage.discard(l.path),
+                Ok(r) => {
+                    let file = l.contents.header.file.clone();
+                    let n = r.pending.len();
+                    match self.tab_index_of(&file) {
+                        Some(i) => {
+                            self.activate(i);
+                            self.tab.doc = r.doc;
+                            self.tab.history.clear();
+                            self.tab.meshes.clear();
+                        }
+                        None => self.add_tab(r.doc, file.clone(), r.marker),
+                    }
+                    if let Some(j) = &mut self.tab.journal {
+                        // Assets aus dem alten Journal stehen noch in keiner Datei.
+                        j.known_assets.clear();
+                    }
+                    let mut applied = 0;
+                    for tx in r.pending {
+                        match self.tab.history.execute(&mut self.tab.doc, tx) {
+                            Ok(_) => applied += 1,
+                            Err(e) => {
+                                tracing::error!("Wiederherstellen abgebrochen: {e}");
+                                break;
+                            }
+                        }
+                    }
+                    self.tab.dirty = true;
+                    self.pump_journal();
+                    self.storage.discard(l.path);
+                    active_path = Some(file);
+                    let changes = |k: usize| {
+                        if k == 1 {
+                            "1 Änderung".to_owned()
+                        } else {
+                            format!("{k} Änderungen")
+                        }
+                    };
+                    recovered.push(if applied == n {
+                        format!("„{title}“ ({})", changes(n))
+                    } else {
+                        format!("„{title}“ ({applied} von {})", changes(n))
+                    });
+                }
+                Err(e) => {
+                    let failed = self.storage.recovery_dir.join("nicht-wiederherstellbar");
+                    let moved = std::fs::create_dir_all(&failed).and_then(|()| {
+                        let name = l.path.file_name().unwrap_or_default();
+                        std::fs::rename(&l.path, failed.join(name))
+                    });
+                    if let Err(me) = moved {
+                        tracing::warn!("Journal konnte nicht beiseitegelegt werden: {me}");
+                    }
+                    self.set_status(
+                        format!("Wiederherstellung von „{title}“ nicht möglich: {e}"),
+                        true,
+                    );
+                }
+            }
+        }
+
+        match active_path.and_then(|p| self.tab_index_of(&p)) {
+            Some(i) => self.activate(i),
+            None => {
+                self.show_library = true;
+                self.remember_tabs();
+            }
+        }
+        if !recovered.is_empty() {
+            self.set_status(
+                format!(
+                    "Nach unerwartetem Beenden wiederhergestellt: {}",
+                    recovered.join(", ")
+                ),
+                false,
+            );
+        }
+    }
+
+    /// Beim Beenden: alles speichern und die Journale schließen.
+    fn shutdown(&mut self) {
+        self.leave_tab();
+        self.remember_tabs();
+        let backups = self
+            .settings
+            .backups
+            .then(|| self.library_root().map(|r| crate::library::backup_dir(&r)))
+            .flatten();
+        for i in 0..self.tabs.len() {
+            let Some(t) = self.tab_mut(i) else { continue };
+            let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
+                continue;
+            };
+            let key = j.key;
+            if t.dirty || t.saving {
+                t.doc.title = t.title();
+                let doc = t.doc.clone();
+                let seq = j.seq;
+                if let Err(e) =
+                    self.storage
+                        .save_blocking(key, doc, path.clone(), seq, backups.clone())
+                {
+                    tracing::error!(?path, "Speichern beim Beenden fehlgeschlagen: {e}");
+                }
+            }
+            self.storage.close(key);
+        }
+        self.storage.shutdown();
+        self.flush_settings(true);
     }
 
     // ---------------------------------------------------------------- Rückgängig
@@ -504,11 +1125,11 @@ impl SchreibApp {
         }
         self.commit_stroke();
         self.end_erase();
-        match self.history.execute(&mut self.doc, tx) {
+        match self.tab.history.execute(&mut self.tab.doc, tx) {
             Ok(pages) => {
                 self.invalidate(&pages);
                 self.after_structure_change();
-                self.dirty = true;
+                self.tab.dirty = true;
             }
             Err(e) => self.set_status(format!("{what} fehlgeschlagen: {e}"), true),
         }
@@ -516,11 +1137,12 @@ impl SchreibApp {
 
     /// Indizes der ausgewählten Seiten in Dokumentreihenfolge.
     pub(crate) fn selected_indices(&self) -> Vec<usize> {
-        self.doc
+        self.tab
+            .doc
             .pages
             .iter()
             .enumerate()
-            .filter(|(_, p)| self.page_selection.contains(&p.id))
+            .filter(|(_, p)| self.tab.page_selection.contains(&p.id))
             .map(|(i, _)| i)
             .collect()
     }
@@ -529,32 +1151,34 @@ impl SchreibApp {
     /// Zwischenschritt einen Undo-Eintrag anzulegen. Abschluss mit
     /// [`Self::finish_background_preview`].
     pub(crate) fn preview_background(&mut self, pages: &[usize], t: &ink_core::PaperTemplate) {
-        self.live_bg.set(&mut self.doc, pages, t);
-        self.dirty = true;
+        self.tab.live_bg.set(&mut self.tab.doc, pages, t);
+        self.tab.dirty = true;
     }
 
     /// Schließt eine Live-Vorschau ab: ein einziger Undo-Schritt für die ganze Änderung.
     pub(crate) fn finish_background_preview(&mut self) {
-        if self.live_bg.is_active() {
-            let tx = self.live_bg.finish(&self.doc);
-            self.history.record_applied(tx);
+        if self.tab.live_bg.is_active() {
+            let tx = self.tab.live_bg.finish(&self.tab.doc);
+            self.tab.history.record_applied(tx);
         }
     }
 
     /// Nach Einfügen/Löschen/Verschieben von Seiten: Zustände bereinigen.
     fn after_structure_change(&mut self) {
-        let ids: std::collections::HashSet<PageId> = self.doc.pages.iter().map(|p| p.id).collect();
-        self.meshes.retain(|id, _| ids.contains(id));
-        self.page_selection.retain(|id| ids.contains(id));
-        self.current_page = self
+        let ids: std::collections::HashSet<PageId> =
+            self.tab.doc.pages.iter().map(|p| p.id).collect();
+        self.tab.meshes.retain(|id, _| ids.contains(id));
+        self.tab.page_selection.retain(|id| ids.contains(id));
+        self.tab.current_page = self
+            .tab
             .current_page
-            .min(self.doc.pages.len().saturating_sub(1));
+            .min(self.tab.doc.pages.len().saturating_sub(1));
     }
 
     /// Scrollt so, dass die Seite oben in der Ansicht steht.
     pub(crate) fn scroll_to_page(&mut self, index: usize) {
-        self.current_page = index.min(self.doc.pages.len().saturating_sub(1));
-        self.scroll_target = Some(self.current_page);
+        self.tab.current_page = index.min(self.tab.doc.pages.len().saturating_sub(1));
+        self.tab.scroll_target = Some(self.tab.current_page);
     }
 
     /// Markiert Seiten zum Abgleich; neu aufgebaut werden dabei nur geänderte Blöcke.
@@ -565,7 +1189,7 @@ impl SchreibApp {
     }
 
     fn mark_dirty(&mut self, page: PageId) {
-        if let Some(m) = self.meshes.get_mut(&page) {
+        if let Some(m) = self.tab.meshes.get_mut(&page) {
             m.dirty = true;
         }
     }
@@ -574,11 +1198,11 @@ impl SchreibApp {
         self.finish_background_preview();
         self.commit_stroke();
         self.end_erase();
-        match self.history.undo(&mut self.doc) {
+        match self.tab.history.undo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
                 self.after_structure_change();
-                self.dirty = true;
+                self.tab.dirty = true;
             }
             Some(Err(e)) => self.set_status(format!("Rückgängig fehlgeschlagen: {e}"), true),
             None => {}
@@ -587,11 +1211,11 @@ impl SchreibApp {
 
     pub(crate) fn redo(&mut self) {
         self.finish_background_preview();
-        match self.history.redo(&mut self.doc) {
+        match self.tab.history.redo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
                 self.after_structure_change();
-                self.dirty = true;
+                self.tab.dirty = true;
             }
             Some(Err(e)) => self.set_status(format!("Wiederholen fehlgeschlagen: {e}"), true),
             None => {}
@@ -602,10 +1226,10 @@ impl SchreibApp {
 
     /// Blöcke der Seite für den Renderer; geänderte Blöcke werden hier (einmal pro Frame) neu aufgebaut.
     pub(crate) fn page_chunks(&mut self, index: usize) -> Vec<ChunkDraw> {
-        let Some(page) = self.doc.pages.get(index) else {
+        let Some(page) = self.tab.doc.pages.get(index) else {
             return Vec::new();
         };
-        let entry = self.meshes.entry(page.id).or_insert_with(|| PageMesh {
+        let entry = self.tab.meshes.entry(page.id).or_insert_with(|| PageMesh {
             dirty: true,
             ..PageMesh::default()
         });
@@ -634,7 +1258,7 @@ impl SchreibApp {
     }
 
     fn units_per_screen_pt(&self) -> f32 {
-        1.0 / self.camera.zoom.max(f32::EPSILON)
+        1.0 / self.tab.camera.zoom.max(f32::EPSILON)
     }
 
     fn begin_stroke(
@@ -695,15 +1319,15 @@ impl SchreibApp {
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
         if self.settings.scribble_enabled
             && active.stroke.style.pen != ink_core::PenKind::Highlighter
-            && let Some(page) = self.doc.pages.get(active.page)
+            && let Some(page) = self.tab.doc.pages.get(active.page)
             && let Some(tx) =
                 edit::scribble_delete(page, &active.raw, self.settings.scribble_sensitivity)
         {
             let removed = tx.changes.len();
-            match self.history.execute(&mut self.doc, tx) {
+            match self.tab.history.execute(&mut self.tab.doc, tx) {
                 Ok(pages) => {
                     self.invalidate(&pages);
-                    self.dirty = true;
+                    self.tab.dirty = true;
                     self.set_status(
                         format!("Durchstreichen: {removed} Strich(e) gelöscht"),
                         false,
@@ -714,7 +1338,7 @@ impl SchreibApp {
             return;
         }
 
-        let Some(page) = self.doc.pages.get_mut(active.page) else {
+        let Some(page) = self.tab.doc.pages.get_mut(active.page) else {
             return;
         };
         let page_id = page.id;
@@ -728,16 +1352,17 @@ impl SchreibApp {
         // Endlos-Seite: wächst mit, sobald ins letzte Viertel geschrieben wird.
         let bottom = active.stroke.bounds().max.y;
         if pages::grow_endless(page, bottom, None) {
-            self.dirty = true;
+            self.tab.dirty = true;
         }
         match self
+            .tab
             .history
-            .execute(&mut self.doc, Transaction::new(vec![change]))
+            .execute(&mut self.tab.doc, Transaction::new(vec![change]))
         {
             Ok(_) => {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
                 self.mark_dirty(page_id);
-                self.dirty = true;
+                self.tab.dirty = true;
             }
             Err(e) => self.set_status(format!("Strich konnte nicht übernommen werden: {e}"), true),
         }
@@ -748,7 +1373,7 @@ impl SchreibApp {
     fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
         self.commit_stroke();
         self.end_erase();
-        let Some(p) = self.doc.pages.get(page) else {
+        let Some(p) = self.tab.doc.pages.get(page) else {
             return;
         };
         let stroke = EraseStroke::begin(
@@ -773,7 +1398,7 @@ impl SchreibApp {
         let Some(session) = &mut self.erasing else {
             return;
         };
-        let Some(page) = self.doc.pages.get_mut(session.page) else {
+        let Some(page) = self.tab.doc.pages.get_mut(session.page) else {
             return;
         };
         let started = Instant::now();
@@ -789,12 +1414,12 @@ impl SchreibApp {
         let Some(session) = self.erasing.take() else {
             return;
         };
-        let Some(page) = self.doc.pages.get(session.page) else {
+        let Some(page) = self.tab.doc.pages.get(session.page) else {
             return;
         };
         if let Some(tx) = session.stroke.finish(page) {
-            self.history.record_applied(tx);
-            self.dirty = true;
+            self.tab.history.record_applied(tx);
+            self.tab.dirty = true;
         }
     }
 
@@ -809,7 +1434,7 @@ impl SchreibApp {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
         // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
-        let capture = (!ctx.any_popup_open() && self.pending.is_none()).then_some([
+        let capture = (!ctx.any_popup_open()).then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
@@ -834,7 +1459,8 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
-                    let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, screen) else {
+                    let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen)
+                    else {
                         continue;
                     };
                     if self.wants_erase(s.eraser) {
@@ -850,7 +1476,7 @@ impl SchreibApp {
                         && e.pointer_id == s.pointer_id
                     {
                         if let Some(slot) = slots.get(e.page) {
-                            let pt = self.camera.page_point(canvas_rect, slot, screen);
+                            let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
                             if s.phase != PenPhase::Cancel {
                                 self.erase_to(pt);
                             }
@@ -867,7 +1493,7 @@ impl SchreibApp {
                     if s.phase == PenPhase::Move
                         && let Some(slot) = slots.get(a.page)
                     {
-                        let pt = self.camera.page_point(canvas_rect, slot, screen);
+                        let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
                         let p = to_stroke_point(pt, &s, s.time_ms.wrapping_sub(a.start_ms));
                         self.extend_stroke(p);
                     }
@@ -893,7 +1519,7 @@ impl SchreibApp {
         response: &egui::Response,
     ) {
         // Klicks, die ein Popup schließen, sollen nicht schreiben.
-        let blocked = ctx.any_popup_open() || self.pending.is_some();
+        let blocked = ctx.any_popup_open();
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
@@ -916,7 +1542,8 @@ impl SchreibApp {
                         {
                             continue;
                         }
-                        if let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, pos) {
+                        if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
+                        {
                             if self.wants_erase(false) {
                                 self.begin_erase(page, InputSource::Pointer, 0, pt);
                             } else {
@@ -948,7 +1575,7 @@ impl SchreibApp {
                         && e.source == InputSource::Pointer
                     {
                         if let Some(slot) = slots.get(e.page) {
-                            let pt = self.camera.page_point(canvas_rect, slot, pos);
+                            let pt = self.tab.camera.page_point(canvas_rect, slot, pos);
                             self.erase_to(pt);
                         }
                         continue;
@@ -958,7 +1585,7 @@ impl SchreibApp {
                         continue;
                     }
                     if let Some(slot) = slots.get(a.page) {
-                        let pt = self.camera.page_point(canvas_rect, slot, pos);
+                        let pt = self.tab.camera.page_point(canvas_rect, slot, pos);
                         let mut p = StrokePoint::new(pt.x, pt.y, 1.0);
                         p.t_ms = u32::try_from(a.started.elapsed().as_millis()).unwrap_or(u32::MAX);
                         self.extend_stroke(p);
@@ -995,7 +1622,7 @@ impl SchreibApp {
 
         // Finger: verschieben statt schreiben.
         if self.touch_active && response.dragged() {
-            self.camera.offset += response.drag_delta();
+            self.tab.camera.offset += response.drag_delta();
         }
     }
 
@@ -1021,12 +1648,12 @@ impl SchreibApp {
                 .map(|m| m.center_pos)
                 .or(hover)
                 .unwrap_or(canvas_rect.center());
-            self.camera.zoom_around(canvas_rect, anchor, zoom);
+            self.tab.camera.zoom_around(canvas_rect, anchor, zoom);
         }
         if let Some(m) = multi {
-            self.camera.offset += m.translation_delta;
+            self.tab.camera.offset += m.translation_delta;
         }
-        self.camera.offset += scroll;
+        self.tab.camera.offset += scroll;
     }
 
     // ---------------------------------------------------------------- Darstellung
@@ -1035,31 +1662,35 @@ impl SchreibApp {
         let ctx = ui.ctx().clone();
         let canvas_rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(canvas_rect, Sense::click_and_drag());
-        let slots = canvas::layout_pages(&self.doc);
+        let slots = canvas::layout_pages(&self.tab.doc);
         let doc_size = canvas::document_size(&slots);
 
-        if self.needs_fit && canvas_rect.width() > 0.0 {
-            self.camera.fit_width(canvas_rect, doc_size);
-            self.needs_fit = false;
+        if self.tab.needs_fit && canvas_rect.width() > 0.0 {
+            self.tab.camera.fit_width(canvas_rect, doc_size);
+            self.tab.needs_fit = false;
         }
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
         self.handle_navigation(&ctx, canvas_rect, &response);
-        if let Some(target) = self.scroll_target.take()
+        if let Some(target) = self.tab.scroll_target.take()
             && let Some(slot) = slots.get(target)
         {
-            self.camera.offset.y =
-                canvas::PAGE_GAP * 0.5 * self.camera.zoom - slot.rect.min.y * self.camera.zoom;
+            self.tab.camera.offset.y = canvas::PAGE_GAP * 0.5 * self.tab.camera.zoom
+                - slot.rect.min.y * self.tab.camera.zoom;
         }
         // Endlos-Seiten wachsen, wenn die Ansicht ihr Ende erreicht (unendliches Scrollen).
-        let view_bottom = self.camera.screen_to_doc(canvas_rect, canvas_rect.max).y;
+        let view_bottom = self
+            .tab
+            .camera
+            .screen_to_doc(canvas_rect, canvas_rect.max)
+            .y;
         let mut grown = false;
         for slot in &slots {
             if slot.rect.max.y < view_bottom - slot.rect.height() || slot.rect.min.y > view_bottom {
                 continue;
             }
-            if let Some(page) = self.doc.pages.get_mut(slot.index)
+            if let Some(page) = self.tab.doc.pages.get_mut(slot.index)
                 && matches!(page.size, ink_core::PageSize::Endless { .. })
                 && view_bottom - slot.rect.min.y >= page.size.dimensions().1 * 0.75
             {
@@ -1068,18 +1699,21 @@ impl SchreibApp {
             }
         }
         if grown {
-            self.dirty = true;
+            self.tab.dirty = true;
             ctx.request_repaint();
         }
-        self.camera.clamp(canvas_rect, doc_size);
+        self.tab.camera.clamp(canvas_rect, doc_size);
         // Aktuelle Seite: die Seite in der Mitte der Ansicht (bzw. die nächstgelegene).
-        let center = self.camera.screen_to_doc(canvas_rect, canvas_rect.center());
+        let center = self
+            .tab
+            .camera
+            .screen_to_doc(canvas_rect, canvas_rect.center());
         if let Some(slot) = slots.iter().min_by(|a, b| {
             let da = (a.rect.center().y - center.y).abs() - a.rect.height() * 0.5;
             let db = (b.rect.center().y - center.y).abs() - b.rect.height() * 0.5;
             da.total_cmp(&db)
         }) {
-            self.current_page = slot.index;
+            self.tab.current_page = slot.index;
         }
 
         let painter = ui.painter_at(canvas_rect);
@@ -1092,13 +1726,13 @@ impl SchreibApp {
         let mut pages = Vec::new();
         for slot in &slots {
             let screen = Rect::from_min_max(
-                self.camera.doc_to_screen(canvas_rect, slot.rect.min),
-                self.camera.doc_to_screen(canvas_rect, slot.rect.max),
+                self.tab.camera.doc_to_screen(canvas_rect, slot.rect.min),
+                self.tab.camera.doc_to_screen(canvas_rect, slot.rect.max),
             );
             if !screen.intersects(canvas_rect) {
                 continue;
             }
-            let Some(page) = self.doc.pages.get(slot.index) else {
+            let Some(page) = self.tab.doc.pages.get(slot.index) else {
                 continue;
             };
             let paper = page.background.paper_color();
@@ -1110,12 +1744,12 @@ impl SchreibApp {
             painter.rect_filled(screen, 0.0, Color32::from_rgb(paper.r, paper.g, paper.b));
             self.pdf.paint_page(
                 &painter,
-                &self.doc,
+                &self.tab.doc,
                 page,
                 crate::pdf_view::OnScreen {
                     screen,
                     clip: canvas_rect,
-                    zoom: self.camera.zoom,
+                    zoom: self.tab.camera.zoom,
                     ppp: ctx.pixels_per_point(),
                     priority: 0,
                 },
@@ -1124,8 +1758,8 @@ impl SchreibApp {
             let (w, h) = page.size.dimensions();
             let to_page = |p: Pos2| {
                 Point::new(
-                    (p.x - screen.min.x) / self.camera.zoom,
-                    (p.y - screen.min.y) / self.camera.zoom,
+                    (p.x - screen.min.x) / self.tab.camera.zoom,
+                    (p.y - screen.min.y) / self.tab.camera.zoom,
                 )
             };
             crate::pages_ui::paint_paper(
@@ -1136,7 +1770,7 @@ impl SchreibApp {
                 ink_core::Rect::new(to_page(visible.min), to_page(visible.max)),
             );
             for (active, r) in self.pdf.hits_on(slot.index) {
-                let z = self.camera.zoom;
+                let z = self.tab.camera.zoom;
                 let rect = Rect::from_min_max(
                     Pos2::new(screen.min.x + r[0] * z, screen.min.y + r[1] * z),
                     Pos2::new(screen.min.x + r[2] * z, screen.min.y + r[3] * z),
@@ -1153,8 +1787,8 @@ impl SchreibApp {
             pages.push(PageDraw {
                 chunks,
                 view: PageView {
-                    origin: self.camera.page_origin_in_canvas(slot),
-                    zoom: self.camera.zoom,
+                    origin: self.tab.camera.page_origin_in_canvas(slot),
+                    zoom: self.tab.camera.zoom,
                 },
             });
         }
@@ -1175,8 +1809,8 @@ impl SchreibApp {
             Some((
                 Arc::new(mesh),
                 PageView {
-                    origin: self.camera.page_origin_in_canvas(slot),
-                    zoom: self.camera.zoom,
+                    origin: self.tab.camera.page_origin_in_canvas(slot),
+                    zoom: self.tab.camera.zoom,
                 },
             ))
         });
@@ -1250,7 +1884,7 @@ impl SchreibApp {
             }
             pos = Some(p + d).filter(|q| canvas_rect.contains(*q)).or(pos);
         }
-        let diameter_pt = (self.settings.eraser_size * self.camera.zoom).max(4.0);
+        let diameter_pt = (self.settings.eraser_size * self.tab.camera.zoom).max(4.0);
         let mut overlay = pos.is_some();
         if let Some(pen) = &self.pen {
             let cursor = match pos {
@@ -1379,53 +2013,44 @@ impl SchreibApp {
             self.request(ctx, PendingAction::New);
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Num0))) {
-            self.needs_fit = true;
+            self.tab.needs_fit = true;
         }
-    }
-
-    fn unsaved_dialog(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.pending else { return };
-        let title = self.doc.title.clone();
-        let mut choice = None;
-        egui::Modal::new(egui::Id::unique("schreibapp-unsaved")).show(ctx, |ui| {
-            ui.heading("Ungespeicherte Änderungen");
-            ui.label(format!("Änderungen an „{title}“ speichern?"));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Speichern").clicked() {
-                    choice = Some(0);
-                }
-                if ui.button("Nicht speichern").clicked() {
-                    choice = Some(1);
-                }
-                if ui.button("Abbrechen").clicked() {
-                    choice = Some(2);
-                }
-            });
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::W)))
+            && let Some(a) = self.active_tab
+            && !self.show_library
+        {
+            self.close_tab(a);
+        }
+        let next = ctx
+            .input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(Modifiers::CTRL, Key::Tab)));
+        let prev = ctx.input_mut(|i| {
+            i.consume_shortcut(&KeyboardShortcut::new(
+                Modifiers::CTRL | Modifiers::SHIFT,
+                Key::Tab,
+            ))
         });
-        match choice {
-            Some(0) => {
-                self.pending = None;
-                if self.save(false) {
-                    self.perform(ctx, action);
-                }
-            }
-            Some(1) => {
-                self.pending = None;
-                self.dirty = false;
-                self.perform(ctx, action);
-            }
-            Some(_) => self.pending = None,
-            None => {}
+        if (next || prev) && !self.tabs.is_empty() {
+            let n = self.tabs.len();
+            let cur = self.active_tab.unwrap_or(0);
+            let i = if prev {
+                (cur + n - 1) % n
+            } else {
+                (cur + 1) % n
+            };
+            self.activate(i);
         }
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = format!(
-            "{}{} – Schreibapp",
-            if self.dirty { "• " } else { "" },
-            self.doc.title
-        );
+        let title = if self.show_library || self.tab.is_placeholder() {
+            "Bibliothek – Schreibapp".to_owned()
+        } else {
+            format!(
+                "{}{} – Schreibapp",
+                if self.tab.dirty { "• " } else { "" },
+                self.tab.title()
+            )
+        };
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
@@ -1435,6 +2060,13 @@ impl SchreibApp {
     pub(crate) fn active_points(&self) -> usize {
         self.active.as_ref().map_or(0, |a| a.stroke.points.len())
     }
+}
+
+fn file_name_of(path: &Path, fallback: &str) -> String {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(fallback)
+        .to_owned()
 }
 
 fn to_stroke_point(pt: ink_core::Point, s: &PenSample, t_ms: u32) -> StrokePoint {
@@ -1456,23 +2088,17 @@ impl eframe::App for SchreibApp {
             self.debug.frame_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) {
-            self.commit_stroke();
-            self.end_erase();
-            self.flush_settings(true);
-            if self.dirty && !self.allow_close {
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                self.pending = Some(PendingAction::Close);
-            }
-        }
-
+        self.handle_storage_events();
         if !ctx.input(|i| i.pointer.any_down()) {
             self.finish_background_preview();
         }
-        for n in self.pdf.begin_frame(&ctx, &self.doc) {
+        for n in self.pdf.begin_frame(&ctx, &self.tab.doc) {
             match n {
                 crate::pdf_view::PdfNotice::Info(m) => self.set_status(m, false),
                 crate::pdf_view::PdfNotice::Error(m) => self.set_status(m, true),
+                crate::pdf_view::PdfNotice::Thumbnail(file, result) => {
+                    self.library.thumbnail_ready(&ctx, &file, result);
+                }
             }
         }
         self.shortcuts(&ctx);
@@ -1492,37 +2118,44 @@ impl eframe::App for SchreibApp {
                 .map(str::to_ascii_lowercase)
             {
                 Some(e) if e == "pdf" => self.import_pdf(&path),
-                Some(e) if e == ink_format::EXTENSION => {
-                    if self.dirty {
-                        self.set_status("Bitte erst speichern, dann die Notiz hineinziehen", true);
-                    } else {
-                        self.load(&path);
-                    }
-                }
+                Some(e) if e == ink_format::EXTENSION => self.open_file(&path),
                 _ => self.set_status("Nur .pdf und .snote können hineingezogen werden", true),
             }
         }
 
-        egui::Panel::top("toolbar").show(ui, |ui| {
-            ui.add_space(2.0);
-            crate::toolbar::file_row(self, ui);
-            ui.separator();
-            crate::toolbar::pen_row(self, ui);
-            ui.add_space(2.0);
-        });
-        egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
-        if self.settings.show_sidebar {
-            egui::Panel::left("seitenleiste")
-                .resizable(false)
-                .exact_size(crate::pages_ui::SIDEBAR_WIDTH)
-                .show(ui, |ui| crate::pages_ui::sidebar(self, ui));
+        egui::Panel::top("tabs").show(ui, |ui| crate::toolbar::tab_bar(self, ui));
+        if self.show_library || self.tab.is_placeholder() {
+            self.show_library = true;
+            // Stift wirkt in der Bibliothek wie eine Maus; nichts aufstauen.
+            if let Some(pen) = &self.pen {
+                pen.set_capture_rect(None);
+                pen.drain().for_each(drop);
+            }
+            self.eraser_hover = None;
+            egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
+            egui::CentralPanel::default().show(ui, |ui| crate::library::library_ui(self, ui));
+        } else {
+            egui::Panel::top("toolbar").show(ui, |ui| {
+                ui.add_space(2.0);
+                crate::toolbar::file_row(self, ui);
+                ui.separator();
+                crate::toolbar::pen_row(self, ui);
+                ui.add_space(2.0);
+            });
+            egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
+            if self.settings.show_sidebar {
+                egui::Panel::left("seitenleiste")
+                    .resizable(false)
+                    .exact_size(crate::pages_ui::SIDEBAR_WIDTH)
+                    .show(ui, |ui| crate::pages_ui::sidebar(self, ui));
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.canvas(ui));
         }
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.canvas(ui));
 
         self.pdf.end_frame();
-        self.unsaved_dialog(&ctx);
+        self.autosave(&ctx);
         self.update_title(&ctx);
         self.flush_settings(false);
 
@@ -1533,6 +2166,6 @@ impl eframe::App for SchreibApp {
     }
 
     fn on_exit(&mut self) {
-        self.flush_settings(true);
+        self.shutdown();
     }
 }

@@ -100,8 +100,8 @@ enum PageAction {
 fn run(app: &mut SchreibApp, action: PageAction) {
     match action {
         PageAction::Show(i) => {
-            app.page_selection.clear();
-            app.select_anchor = Some(i);
+            app.tab.page_selection.clear();
+            app.tab.select_anchor = Some(i);
             app.scroll_to_page(i);
         }
         PageAction::Select {
@@ -110,12 +110,12 @@ fn run(app: &mut SchreibApp, action: PageAction) {
             range,
         } => select(app, index, toggle, range),
         PageAction::ClearSelection => {
-            app.page_selection.clear();
+            app.tab.page_selection.clear();
             app.select_mode = false;
         }
         PageAction::DuplicateSelection => {
             let sel = app.selected_indices();
-            if let Some(tx) = pages::duplicate_many(&app.doc, &sel) {
+            if let Some(tx) = pages::duplicate_many(&app.tab.doc, &sel) {
                 let n = sel.len();
                 app.apply(tx, "Seiten duplizieren");
                 app.set_status(format!("{n} Seite(n) dupliziert"), false);
@@ -123,11 +123,11 @@ fn run(app: &mut SchreibApp, action: PageAction) {
         }
         PageAction::DeleteSelection => {
             let sel = app.selected_indices();
-            match pages::delete_many(&app.doc, &sel) {
+            match pages::delete_many(&app.tab.doc, &sel) {
                 Some(tx) => {
                     let n = sel.len();
                     app.apply(tx, "Seiten löschen");
-                    app.page_selection.clear();
+                    app.tab.page_selection.clear();
                     app.set_status(
                         format!("{n} Seite(n) gelöscht (Rückgängig mit Strg+Z)"),
                         false,
@@ -137,17 +137,17 @@ fn run(app: &mut SchreibApp, action: PageAction) {
             }
         }
         PageAction::InsertAt(at) => {
-            let tx = pages::insert_blank(&app.doc, at);
+            let tx = pages::insert_blank(&app.tab.doc, at);
             app.apply(tx, "Seite einfügen");
             app.scroll_to_page(at);
         }
         PageAction::Duplicate(i) => {
-            if let Some(tx) = pages::duplicate_at(&app.doc, i) {
+            if let Some(tx) = pages::duplicate_at(&app.tab.doc, i) {
                 app.apply(tx, "Seite duplizieren");
                 app.scroll_to_page(i + 1);
             }
         }
-        PageAction::Delete(i) => match pages::delete_at(&app.doc, i) {
+        PageAction::Delete(i) => match pages::delete_at(&app.tab.doc, i) {
             Some(tx) => {
                 app.apply(tx, "Seite löschen");
                 app.set_status("Seite gelöscht (Rückgängig mit Strg+Z)", false);
@@ -155,7 +155,7 @@ fn run(app: &mut SchreibApp, action: PageAction) {
             None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
         },
         PageAction::Move { from, to } => {
-            if let Some(tx) = pages::move_to(&app.doc, from, to) {
+            if let Some(tx) = pages::move_to(&app.tab.doc, from, to) {
                 app.apply(tx, "Seite verschieben");
                 app.scroll_to_page(to);
             }
@@ -164,19 +164,19 @@ fn run(app: &mut SchreibApp, action: PageAction) {
 }
 
 fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
-    let Some(id) = app.doc.pages.get(index).map(|p| p.id) else {
+    let Some(id) = app.tab.doc.pages.get(index).map(|p| p.id) else {
         return;
     };
-    if range && let Some(anchor) = app.select_anchor {
+    if range && let Some(anchor) = app.tab.select_anchor {
         let (a, b) = (anchor.min(index), anchor.max(index));
-        for p in app.doc.pages.iter().take(b + 1).skip(a) {
-            app.page_selection.insert(p.id);
+        for p in app.tab.doc.pages.iter().take(b + 1).skip(a) {
+            app.tab.page_selection.insert(p.id);
         }
     } else if toggle {
-        if !app.page_selection.remove(&id) {
-            app.page_selection.insert(id);
+        if !app.tab.page_selection.remove(&id) {
+            app.tab.page_selection.insert(id);
         }
-        app.select_anchor = Some(index);
+        app.tab.select_anchor = Some(index);
     }
 }
 
@@ -192,7 +192,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .on_hover_text("Neue Seite nach der aktuellen")
             .clicked()
         {
-            action = Some(PageAction::InsertAt(app.current_page + 1));
+            action = Some(PageAction::InsertAt(app.tab.current_page + 1));
         }
     });
     ui.horizontal(|ui| {
@@ -203,11 +203,11 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         {
             app.select_mode = !app.select_mode;
             if !app.select_mode {
-                app.page_selection.clear();
+                app.tab.page_selection.clear();
             }
         }
     });
-    let selected = app.page_selection.len();
+    let selected = app.tab.page_selection.len();
     if selected > 0 {
         ui.label(format!("{selected} ausgewählt"));
         ui.horizontal_wrapped(|ui| {
@@ -225,17 +225,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
     ui.separator();
     let frame_nr = ui.ctx().cumulative_pass_nr();
-    let n = app.doc.pages.len();
+    let n = app.tab.doc.pages.len();
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             for i in 0..n {
-                let Some(page) = app.doc.pages.get(i) else {
+                let Some(page) = app.tab.doc.pages.get(i) else {
                     break;
                 };
                 let (w, h) = page.size.dimensions();
                 let endless = matches!(page.size, PageSize::Endless { .. });
-                let in_selection = app.page_selection.contains(&page.id);
+                let in_selection = app.tab.page_selection.contains(&page.id);
                 let scale = thumb_scale(w, h, endless);
                 let thumb_w = w * scale;
                 let thumb_h = h * scale;
@@ -261,7 +261,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     let ppp = ui.ctx().pixels_per_point();
                     app.pdf.paint_page(
                         &painter,
-                        &app.doc,
+                        &app.tab.doc,
                         page,
                         crate::pdf_view::OnScreen {
                             screen: rect,
@@ -304,7 +304,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         };
                         painter.add(frame.into_paint_callback(visible));
                     }
-                    let is_current = i == app.current_page;
+                    let is_current = i == app.tab.current_page;
                     let stroke = if is_current || in_selection {
                         egui::Stroke::new(2.5, ui.visuals().selection.bg_fill)
                     } else {
@@ -419,18 +419,18 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 /// Seiten, auf die das Seiten-Menü wirkt: alle, die Auswahl oder die aktuelle Seite.
 fn targets(app: &SchreibApp) -> Vec<usize> {
     if app.apply_to_all {
-        return (0..app.doc.pages.len()).collect();
+        return (0..app.tab.doc.pages.len()).collect();
     }
     let sel = app.selected_indices();
     if sel.is_empty() {
-        vec![app.current_page]
+        vec![app.tab.current_page]
     } else {
         sel
     }
 }
 
 fn set_template(app: &mut SchreibApp, t: PaperTemplate) {
-    let tx = pages::set_template(&app.doc, &targets(app), &t);
+    let tx = pages::set_template(&app.tab.doc, &targets(app), &t);
     app.apply(tx, "Vorlage ändern");
 }
 
@@ -439,7 +439,7 @@ const CUSTOM_MM_MIN: f32 = 50.0;
 const CUSTOM_MM_MAX: f32 = 2000.0;
 
 fn set_size(app: &mut SchreibApp, size: PageSize) {
-    let tx = pages::set_size(&app.doc, &targets(app), size);
+    let tx = pages::set_size(&app.tab.doc, &targets(app), size);
     app.apply(tx, "Format ändern");
 }
 
@@ -455,18 +455,21 @@ fn spacing_choices(kind: PaperKind) -> &'static [f32] {
 /// Menü „Seite“: Vorlage, Abstand, Farben, Format (für die aktuelle oder alle
 /// Seiten, jederzeit änderbar) und Seitenaktionen.
 pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let cur = app.current_page.min(app.doc.pages.len().saturating_sub(1));
-    let Some(page) = app.doc.pages.get(cur) else {
+    let cur = app
+        .tab
+        .current_page
+        .min(app.tab.doc.pages.len().saturating_sub(1));
+    let Some(page) = app.tab.doc.pages.get(cur) else {
         return;
     };
     let tpl = page.background.template().clone();
     let size = page.size;
-    let n = app.doc.pages.len();
+    let n = app.tab.doc.pages.len();
     let mut action: Option<PageAction> = None;
     MenuButton::new("Seite …")
         .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
-            let selected = app.page_selection.len();
+            let selected = app.tab.page_selection.len();
             if selected > 0 {
                 ui.label(format!("Auswahl: {selected} Seite(n)"));
             } else {

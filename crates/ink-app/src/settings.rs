@@ -45,6 +45,16 @@ pub struct Settings {
     /// die gemessenen Werte gehoben, danach gilt die Wahl des Nutzers.
     #[serde(default)]
     pub preview_rev: u32,
+    /// Speicherordner der Bibliothek (`None` = Dokumente\Schreibapp-Notizen).
+    pub library_dir: Option<PathBuf>,
+    /// Beim Beenden geöffnete Notizen (Reihenfolge der Tabs).
+    pub open_tabs: Vec<PathBuf>,
+    /// Index des aktiven Tabs in `open_tabs` (`None` = Bibliothek).
+    pub active_tab: Option<usize>,
+    /// Zuletzt angezeigter Ordner der Bibliothek.
+    pub library_folder: Option<PathBuf>,
+    /// Rotierende Backups beim Speichern anlegen.
+    pub backups: bool,
 }
 
 /// Vorhersage-Vorlauf, aus Lucas Latenz-Messung abgeleitet (Anzeige-Weg ≈ 25 ms).
@@ -104,6 +114,11 @@ impl Default for Settings {
             preview: PreviewMode::default(),
             predict_ms: DEFAULT_PREDICT_MS,
             preview_rev: PREVIEW_REV,
+            library_dir: None,
+            open_tabs: Vec::new(),
+            active_tab: None,
+            library_folder: None,
+            backups: true,
         }
     }
 }

@@ -54,14 +54,14 @@ pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
         ui.separator();
         if ui
-            .add_enabled(app.history.can_undo(), egui::Button::new("Rückgängig"))
+            .add_enabled(app.tab.history.can_undo(), egui::Button::new("Rückgängig"))
             .on_hover_text("Strg+Z")
             .clicked()
         {
             app.undo();
         }
         if ui
-            .add_enabled(app.history.can_redo(), egui::Button::new("Wiederholen"))
+            .add_enabled(app.tab.history.can_redo(), egui::Button::new("Wiederholen"))
             .on_hover_text("Strg+Y / Strg+Umschalt+Z")
             .clicked()
         {
@@ -69,14 +69,14 @@ pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
         ui.separator();
         if ui.button("−").on_hover_text("Verkleinern").clicked() {
-            app.camera.zoom = (app.camera.zoom / 1.25).max(canvas::MIN_ZOOM);
+            app.tab.camera.zoom = (app.tab.camera.zoom / 1.25).max(canvas::MIN_ZOOM);
         }
-        ui.label(format!("{:.0} %", app.camera.zoom * 100.0));
+        ui.label(format!("{:.0} %", app.tab.camera.zoom * 100.0));
         if ui.button("+").on_hover_text("Vergrößern").clicked() {
-            app.camera.zoom = (app.camera.zoom * 1.25).min(canvas::MAX_ZOOM);
+            app.tab.camera.zoom = (app.tab.camera.zoom * 1.25).min(canvas::MAX_ZOOM);
         }
         if ui.button("Seitenbreite").on_hover_text("Strg+0").clicked() {
-            app.needs_fit = true;
+            app.tab.needs_fit = true;
         }
         ui.separator();
         if ui
@@ -115,7 +115,7 @@ fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         app.import_pdf_dialog();
     }
-    let cur = app.current_page;
+    let cur = app.tab.current_page;
     let sel = app.selected_indices();
     ui.add_enabled_ui(ok, |ui| {
         MenuButton::new("Exportieren …")
@@ -148,7 +148,7 @@ fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 }
             });
     });
-    if ok && !app.doc.used_assets().is_empty() {
+    if ok && !app.tab.doc.used_assets().is_empty() {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.search_input)
                 .hint_text("Im PDF suchen")
@@ -157,7 +157,7 @@ fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if enter || ui.button("Suchen").clicked() {
             let q = app.search_input.clone();
-            if let Err(e) = app.pdf.search(&app.doc, &q) {
+            if let Err(e) = app.pdf.search(&app.tab.doc, &q) {
                 app.set_status(e, true);
             }
         }
@@ -460,10 +460,10 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.colored_label(color, msg);
             ui.separator();
         }
-        let strokes: usize = app.doc.pages.iter().map(ink_core::Page::item_count).sum();
+        let strokes: usize = app.tab.doc.pages.iter().map(ink_core::Page::item_count).sum();
         ui.label(format!(
             "{} Seite(n), {strokes} Striche",
-            app.doc.pages.len()
+            app.tab.doc.pages.len()
         ));
         if !app.settings.show_diagnostics {
             return;
@@ -527,4 +527,109 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.settings_changed();
         }
     });
+}
+
+/// Tab-Leiste: Bibliothek, offene Notizen (umsortierbar per Ziehen, schließbar), „+“.
+pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let mut activate = None;
+    let mut close = None;
+    let mut new_note = false;
+    let mut library = false;
+    let mut rects = Vec::with_capacity(app.tab_count());
+    let pointer = ui.ctx().pointer_interact_pos();
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        if ui
+            .selectable_label(app.show_library, "Bibliothek")
+            .on_hover_text("Alle Notizen und Ordner")
+            .clicked()
+        {
+            library = true;
+        }
+        ui.separator();
+        egui::ScrollArea::horizontal()
+            .auto_shrink([true, true])
+            .max_width(ui.available_width() - 40.0)
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for i in 0..app.tab_count() {
+                        let Some((title, dirty, active)) = app.tab_info(i) else {
+                            continue;
+                        };
+                        let label = format!("{}{title}", if dirty { "• " } else { "" });
+                        let frame = egui::Frame::new()
+                            .inner_margin(egui::Margin::symmetric(6, 2))
+                            .corner_radius(4.0)
+                            .fill(if active {
+                                ui.visuals().selection.bg_fill.gamma_multiply(0.5)
+                            } else {
+                                ui.visuals().faint_bg_color
+                            });
+                        let inner = frame.show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let r = ui.add(
+                                    egui::Label::new(egui::RichText::new(label).strong())
+                                        .truncate()
+                                        .selectable(false)
+                                        .sense(Sense::click_and_drag()),
+                                );
+                                let x = ui
+                                    .add(egui::Button::new("×").frame(false).small())
+                                    .on_hover_text("Schließen (Strg+W)");
+                                (r, x)
+                            })
+                            .inner
+                        });
+                        let (label_resp, close_resp) = inner.inner;
+                        let rect = inner.response.rect;
+                        rects.push((i, rect));
+                        if close_resp.clicked() || label_resp.middle_clicked() {
+                            close = Some(i);
+                        } else if label_resp.clicked() {
+                            activate = Some(i);
+                        }
+                        if label_resp.drag_started() {
+                            app.tab_drag = Some(i);
+                            activate = Some(i);
+                        }
+                    }
+                });
+            });
+        if ui
+            .button("+")
+            .on_hover_text("Neue Notiz (Strg+N)")
+            .clicked()
+        {
+            new_note = true;
+        }
+    });
+
+    // Umsortieren: gezogenen Tab an die Stelle des Tabs unter dem Zeiger setzen.
+    if let Some(from) = app.tab_drag {
+        if ui.input(|i| i.pointer.any_down()) {
+            if let Some(p) = pointer
+                && let Some(&(to, _)) = rects.iter().find(|(_, r)| r.x_range().contains(p.x))
+                && to != from
+            {
+                app.move_tab(from, to);
+                app.tab_drag = Some(to);
+            }
+        } else {
+            app.tab_drag = None;
+        }
+    }
+
+    if library {
+        app.open_library();
+    }
+    if let Some(i) = activate {
+        app.activate(i);
+    }
+    if let Some(i) = close {
+        app.close_tab(i);
+    }
+    if new_note {
+        let ctx = ui.ctx().clone();
+        app.request(&ctx, PendingAction::New);
+    }
 }

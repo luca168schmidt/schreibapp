@@ -15,7 +15,7 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Maus/Touchpad als Fallback (konstanter Druck); Finger verschiebt die Ansicht | ✅ |
 | Druckabhängige Strichbreite, Farbe, Breite, Drucksensitivität | ✅ |
 | Zoom (Strg+Mausrad, Pinch) und Scrollen | ✅ |
-| Speichern/Öffnen im eigenen Format `.snote` (atomar), Nachfrage bei ungespeicherten Änderungen | ✅ |
+| Eigenes Dateiformat `.snote` (atomar gespeichert) | ✅ |
 | Stift-Diagnose in der Statusleiste (Druck, Neigung, Radierer, Abtastrate) | ✅ |
 | Stifte: Füller (Federwinkel), Kugelschreiber, Bleistift (Körnung), Textmarker (hinter der Schrift, ohne Nachdunkeln) | ✅ |
 | Farbwähler mit Hex-Eingabe, Favoriten-Farben, Stift-Presets (werden gespeichert) | ✅ |
@@ -32,7 +32,9 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | PDF importieren (auch per Ziehen), scharf bei jedem Zoom, leere Seiten dazwischen | ✅ |
 | Export als PDF (Striche als Vektoren, Originaltext bleibt erhalten) und PNG | ✅ |
 | Textsuche im PDF mit Hervorhebung | ✅ |
-| Tabs, Bibliothek, Autosave | Meilenstein 6 |
+| Tabs (umsortierbar, beim Start wieder geöffnet) | ✅ |
+| Bibliothek mit Ordnern und Vorschaubildern, Umbenennen/Verschieben/Papierkorb, Speicherordner wählbar | ✅ |
+| Autosave, Absturz-Wiederherstellung (Journal), rotierende Backups | ✅ |
 | Formerkennung, Lasso, Bilder, Text | Meilenstein 7 |
 | Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
 
@@ -44,7 +46,8 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Ansicht verschieben | Mausrad / Touchpad / ein Finger |
 | Zoomen | Strg + Mausrad, Pinch-Geste, Buttons „−“/„+“ |
 | Seitenbreite einpassen | Strg+0 |
-| Neu / Öffnen / Speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
+| Neue Notiz / Öffnen / Sofort speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
+| Tab schließen / nächster / vorheriger Tab | Strg+W / Strg+Tab / Strg+Umschalt+Tab |
 | Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
 | Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
 | Radieren | Stift umdrehen (Radierer-Rückseite) oder Werkzeug „Radierer“ |
@@ -52,6 +55,11 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 
 Einstellungen (Stifte, Favoriten, Presets, Glättung) liegen unter Windows in
 `%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.
+
+Notizen liegen standardmäßig in `Dokumente\Schreibapp-Notizen` (änderbar in der Bibliothek) und
+werden automatisch gespeichert. Absturz-Journale liegen unter
+`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\`, Backups und Papierkorb unter
+`<Speicherordner>\.schreibapp\`.
 
 Eine `.snote`- oder `.pdf`-Datei kann auch direkt beim Start übergeben werden:
 `schreibapp.exe datei.snote` bzw. `schreibapp.exe skript.pdf`. Beides lässt sich auch ins

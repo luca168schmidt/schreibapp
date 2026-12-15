@@ -6,9 +6,11 @@
 mod app;
 mod canvas;
 mod latency;
+mod library;
 mod pages_ui;
 mod pdf_view;
 mod settings;
+mod storage;
 mod toolbar;
 
 use egui_wgpu::wgpu;

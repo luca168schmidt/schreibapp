@@ -401,6 +401,47 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - **Nicht in M5**: passwortgeschützte PDFs (klare Meldung), Formularfelder ausfüllen,
   PDF-Anmerkungen anderer Programme bearbeiten.
 
+### 8.4 Eigene Entscheidungen zu M6 (15.12.2026, Luca: „kannst du M6 schon starten?“)
+
+- **Jede offene Notiz ist eine Datei.** „+ Neue Notiz“ legt sofort `Notiz <Datum Uhrzeit>.snote`
+  im aktuellen Bibliotheksordner an; PDF-Import aus der Bibliothek legt eine neue Notiz mit dem
+  PDF-Namen an. Es gibt keine „Unbenannt“-Dokumente und keine Nachfrage „Speichern?“ mehr.
+- **Autosave** schreibt die echte Datei: 2 s nach der letzten Änderung, wenn kein Stift/Finger
+  aufliegt; bei Dauerschreiben spätestens alle 30 s (zwischen zwei Strichen). Außerdem beim
+  Tab-Wechsel, Schließen und Beenden. Gespeichert wird in einem eigenen Thread, die Oberfläche
+  wartet nie. „Speichern“ (Strg+S) bleibt und speichert sofort; „Speichern unter“ führt die
+  Notiz am neuen Ort weiter.
+- **Absturz-Journal** statt häufiger Vollspeicherung (PDFs können groß sein): Jede Änderung
+  (Strich, Radieren, Seitenaktion, Rückgängig …) wird sofort als Eintrag angehängt
+  (Länge + CRC32 + MessagePack, nach spätestens 1 s auf die Platte durchgeschrieben). Nach
+  jedem Speichern wird das Journal auf die noch nicht gespeicherten Einträge gekürzt. Die Datei
+  trägt im Manifest eine Kennung (`saved_by`: Sitzung + laufende Nummer), damit beim
+  Wiederherstellen nichts doppelt angewendet wird. Abweichung vom Plan: Journale liegen **lokal**
+  unter `%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\` statt im Speicherordner
+  (der kann per OneDrive synchronisiert sein; dort würde jeder Strich eine Synchronisierung auslösen).
+- **Wiederherstellung** geschieht beim Start automatisch ohne Rückfrage (es geht nichts verloren):
+  betroffene Notizen öffnen sich als Tab, die Änderungen sind wieder da und per Rückgängig
+  einzeln zurücknehmbar; die Statusleiste meldet „Nach unerwartetem Beenden wiederhergestellt …“.
+  Eine zweite gleichzeitig laufende App wird über eine Sperrdatei pro Sitzung erkannt und nicht
+  „wiederhergestellt“. Wurde die Datei inzwischen anderweitig geändert, wird nichts überschrieben;
+  das Journal wandert nach `recovery\nicht-wiederherstellbar\`.
+- **Backups** (abschaltbar in der Bibliothek): vor dem Überschreiben höchstens alle 10 min je Notiz
+  eine Kopie nach `<Speicherordner>\.schreibapp\backups\<Notiz>\<Notiz> <Zeitstempel>.snote`,
+  die letzten 10 bleiben.
+- **Speicherordner**: Standard `Dokumente\Schreibapp-Notizen` (nicht `Dokumente\Schreibapp`, dort
+  liegt der Quellcode). Änderbar in der Bibliothek („Ändern …“); vorhandene Notizen werden dabei
+  nicht verschoben.
+- **Bibliothek** = echter Ordnerbaum: Ordner und Notizen als Kacheln mit Vorschaubild der ersten
+  Seite (gerendert wie der Export über pdfium, zwischengespeichert in `%LOCALAPPDATA%`, erneuert bei
+  Dateiänderung). Rechtsklick (bzw. Stift lange drücken): Umbenennen, Verschieben nach,
+  In den Papierkorb. **Löschen ist nie endgültig**: Der Papierkorb ist der Ordner
+  `<Speicherordner>\.schreibapp\papierkorb\`. Offene Tabs folgen Umbenennen/Verschieben.
+- **Tabs**: Bibliothek links fest, dann die offenen Notizen; Ziehen sortiert um, „×“, mittlere
+  Maustaste oder Strg+W schließt, Strg+Tab / Strg+Umschalt+Tab wechselt. Offene Tabs und der aktive
+  Tab werden in den Einstellungen gemerkt und beim Start wieder geöffnet.
+- **Nicht in M6**: Papierkorb leeren/wiederherstellen in der App (Ordner im Explorer öffnen genügt
+  vorerst), Suche/Sortierung in der Bibliothek, Notizen per Ziehen in Ordner verschieben.
+
 ---
 
 ## 9. Qualität & Arbeitsweise

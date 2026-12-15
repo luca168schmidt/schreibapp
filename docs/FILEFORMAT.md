@@ -29,6 +29,9 @@ PDF-Hintergründe. Version-1-Dateien werden ohne Änderung gelesen.
 - `version` ist eine Ganzzahl. Ältere Versionen werden beim Laden migriert, neuere werden mit einer
   verständlichen Meldung abgelehnt.
 - Unbekannte Felder werden ignoriert (Vorwärtskompatibilität innerhalb einer Version).
+- Optional `"saved_by": { "session": "…", "seq": 17 }`: welcher Stand des Absturz-Journals in der
+  Datei steckt (App-Sitzung und Nummer des letzten enthaltenen Eintrags). Wird nur für die
+  Wiederherstellung gebraucht; ältere App-Versionen ignorieren das Feld.
 
 ### `document.json`
 
@@ -85,3 +88,20 @@ points = [ { x, y, pressure, tilt_x, tilt_y, t_ms }, … ]
 
 Es wird immer zuerst `<datei>.snote.tmp` geschrieben und mit `fsync` gesichert, dann umbenannt.
 Ein Absturz während des Speicherns beschädigt die vorhandene Datei daher nicht.
+
+## Absturz-Journal (`*.journal`)
+
+Solange eine Notiz offen ist, hält die App jede Änderung zusätzlich in einem Journal fest
+(`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\<sitzung>-<n>.journal`):
+
+```text
+"SNJ1"                          Kennung
+Rahmen 0: Kopf                  Sitzung, Dokument-ID, Pfad der .snote, Titel, Stand der Datei (saved_by)
+Rahmen 1…: Eintrag              Tx { seq, tx } (Änderung) oder Asset { seq, kind, name, data }
+Rahmen = [Länge u32 LE][CRC32 u32 LE][MessagePack]
+```
+
+Ein unvollständiger letzter Rahmen (App mitten im Schreiben beendet) wird beim Lesen erkannt und
+verworfen. Beim Start werden Journale abgestürzter Sitzungen auf die Datei angewendet: bei gleicher
+Sitzung alle Einträge mit `seq` > `saved_by.seq`, sonst alle, sofern die Datei noch den Stand aus dem
+Kopf hat. Nach jedem Speichern wird das Journal gekürzt, beim regulären Schließen gelöscht.

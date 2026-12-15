@@ -51,6 +51,8 @@ pub struct OnScreen {
 pub enum PdfNotice {
     Info(String),
     Error(String),
+    /// Vorschaubild für die Bibliothek.
+    Thumbnail(std::path::PathBuf, Result<ink_pdf::Thumbnail, String>),
 }
 
 struct TileCtx {
@@ -113,6 +115,18 @@ impl PdfView {
     #[must_use]
     pub fn available(&self) -> bool {
         self.service.is_some()
+    }
+
+    /// Fordert ein Vorschaubild an; `false`, wenn PDF nicht verfügbar ist.
+    pub fn request_thumbnail(
+        &self,
+        file: std::path::PathBuf,
+        cache: Option<std::path::PathBuf>,
+        width: u32,
+    ) -> bool {
+        self.service
+            .as_ref()
+            .is_some_and(|s| s.thumbnail(file, cache, width).is_ok())
     }
 
     /// Beim Wechsel des Dokuments: Kacheln bleiben (Assets sind per Hash
@@ -193,6 +207,9 @@ impl PdfView {
                         0 => format!("„{query}“ nicht gefunden"),
                         n => format!("„{query}“: {n} Treffer"),
                     }));
+                }
+                ServiceEvent::Thumbnail { file, result } => {
+                    notices.push(PdfNotice::Thumbnail(file, result));
                 }
             }
         }

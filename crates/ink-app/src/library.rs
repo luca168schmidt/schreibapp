@@ -1,0 +1,833 @@
+//! Bibliothek: Notizen und Ordner im Speicherordner.
+//!
+//! Die Bibliothek ist ein normaler Ordnerbaum auf der Festplatte; Ordner der
+//! App sind echte Ordner. Versteckt (Name beginnt mit `.`) bleiben u. a.
+//! `.schreibapp/backups` und `.schreibapp/papierkorb`.
+
+use crate::app::SchreibApp;
+use egui::{Color32, Rect, Sense, Vec2};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Breite der Vorschaubilder in Pixeln.
+pub(crate) const THUMB_PX: u32 = 240;
+const TILE_W: f32 = 150.0;
+const TILE_H: f32 = 210.0;
+const REFRESH: Duration = Duration::from_secs(3);
+
+/// Ordnername unter „Dokumente“, wenn kein Speicherordner gewählt ist.
+pub(crate) const DEFAULT_FOLDER: &str = "Schreibapp-Notizen";
+
+fn project_dirs() -> Option<directories::ProjectDirs> {
+    directories::ProjectDirs::from("de", "Schreibapp", "Schreibapp")
+}
+
+/// Standard-Speicherordner: `Dokumente\Schreibapp-Notizen`.
+pub(crate) fn default_library_dir() -> Option<PathBuf> {
+    directories::UserDirs::new()
+        .and_then(|u| u.document_dir().map(Path::to_path_buf))
+        .or_else(|| directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()))
+        .map(|d| d.join(DEFAULT_FOLDER))
+}
+
+/// Absturz-Journale (lokal, nicht im evtl. synchronisierten Speicherordner).
+pub(crate) fn recovery_dir() -> Option<PathBuf> {
+    project_dirs().map(|d| d.data_local_dir().join("recovery"))
+}
+
+/// Zwischengespeicherte Vorschaubilder.
+pub(crate) fn thumb_cache_dir() -> Option<PathBuf> {
+    project_dirs().map(|d| d.cache_dir().join("vorschau"))
+}
+
+pub(crate) fn app_dir(library: &Path) -> PathBuf {
+    library.join(".schreibapp")
+}
+
+pub(crate) fn backup_dir(library: &Path) -> PathBuf {
+    app_dir(library).join("backups")
+}
+
+pub(crate) fn trash_dir(library: &Path) -> PathBuf {
+    app_dir(library).join("papierkorb")
+}
+
+/// Macht aus einer Eingabe einen gültigen Datei-/Ordnernamen (Windows-tauglich).
+pub(crate) fn sanitize_name(name: &str) -> Option<String> {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '-'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_end_matches('.').trim().to_owned();
+    if cleaned.is_empty() || cleaned.starts_with('.') {
+        return None;
+    }
+    // Reservierte Gerätenamen unter Windows.
+    let upper = cleaned.to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
+        || ((upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.len() == 4
+            && upper.as_bytes()[3].is_ascii_digit());
+    if reserved {
+        return Some(format!("{cleaned}-"));
+    }
+    Some(cleaned.chars().take(120).collect())
+}
+
+/// Freier Pfad `<dir>/<stem>.<ext>` bzw. `<stem> (2).<ext>` …; `ext` leer = Ordner.
+pub(crate) fn unique_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let make = |s: &str| {
+        if ext.is_empty() {
+            dir.join(s)
+        } else {
+            dir.join(format!("{s}.{ext}"))
+        }
+    };
+    let first = make(stem);
+    if !first.exists() {
+        return first;
+    }
+    (2..)
+        .map(|n| make(&format!("{stem} ({n})")))
+        .find(|p| !p.exists())
+        .unwrap_or(first)
+}
+
+/// Name einer neuen Notiz, z. B. „Notiz 15.12.2026 22-50“.
+pub(crate) fn new_note_name() -> String {
+    chrono::Local::now()
+        .format("Notiz %d.%m.%Y %H-%M")
+        .to_string()
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Entry {
+    pub(crate) path: PathBuf,
+    pub(crate) name: String,
+    pub(crate) is_dir: bool,
+    pub(crate) modified: Option<SystemTime>,
+}
+
+fn is_note(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case(ink_format::EXTENSION))
+}
+
+/// Ordner zuerst, dann Notizen; jeweils nach Name. Versteckte Einträge fehlen.
+pub(crate) fn list(dir: &Path) -> std::io::Result<Vec<Entry>> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir)? {
+        let Ok(e) = e else { continue };
+        let path = e.path();
+        let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if file_name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else { continue };
+        let is_dir = meta.is_dir();
+        if !is_dir && !is_note(&path) {
+            continue;
+        }
+        let name = if is_dir {
+            file_name.to_owned()
+        } else {
+            path.file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or(file_name)
+                .to_owned()
+        };
+        out.push(Entry {
+            path,
+            name,
+            is_dir,
+            modified: meta.modified().ok(),
+        });
+    }
+    out.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
+
+/// Benennt eine Notiz oder einen Ordner um (gleicher Ordner).
+pub(crate) fn rename(path: &Path, new_name: &str) -> std::io::Result<PathBuf> {
+    let name = sanitize_name(new_name).ok_or_else(|| std::io::Error::other("Ungültiger Name"))?;
+    let dir = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("Kein übergeordneter Ordner"))?;
+    let ext = if path.is_dir() {
+        ""
+    } else {
+        ink_format::EXTENSION
+    };
+    let target = if ext.is_empty() {
+        dir.join(&name)
+    } else {
+        dir.join(format!("{name}.{ext}"))
+    };
+    if target == path {
+        return Ok(target);
+    }
+    // Nur Groß-/Kleinschreibung geändert: unter Windows derselbe Pfad.
+    let same_ignoring_case =
+        target.to_string_lossy().to_lowercase() == path.to_string_lossy().to_lowercase();
+    if target.exists() && !same_ignoring_case {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("„{name}“ gibt es hier schon"),
+        ));
+    }
+    std::fs::rename(path, &target)?;
+    Ok(target)
+}
+
+/// Verschiebt in einen anderen Ordner (bei Namensgleichheit mit „(2)“ usw.).
+pub(crate) fn move_into(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
+    if path.is_dir() && dir.starts_with(path) {
+        return Err(std::io::Error::other(
+            "Ein Ordner kann nicht in sich selbst verschoben werden",
+        ));
+    }
+    let (stem, ext) = if path.is_dir() {
+        (
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Ordner"),
+            "",
+        )
+    } else {
+        (
+            path.file_stem().and_then(|n| n.to_str()).unwrap_or("Notiz"),
+            ink_format::EXTENSION,
+        )
+    };
+    let target = unique_path(dir, stem, ext);
+    std::fs::rename(path, &target)?;
+    Ok(target)
+}
+
+/// Legt Notiz oder Ordner in den Papierkorb der Bibliothek (nichts wird endgültig gelöscht).
+pub(crate) fn move_to_trash(library: &Path, path: &Path) -> std::io::Result<PathBuf> {
+    let trash = trash_dir(library);
+    std::fs::create_dir_all(&trash)?;
+    move_into(path, &trash)
+}
+
+/// Name eines Ordners relativ zur Bibliothek, für die Anzeige.
+pub(crate) fn folder_label(library: &Path, dir: &Path) -> String {
+    dir.strip_prefix(library)
+        .ok()
+        .filter(|r| !r.as_os_str().is_empty())
+        .map_or_else(|| "Bibliothek".to_owned(), |r| r.display().to_string())
+}
+
+/// Alle sichtbaren Ordner der Bibliothek (für „Verschieben nach“).
+pub(crate) fn all_folders(library: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+        if depth > 8 {
+            return;
+        }
+        let Ok(entries) = list(dir) else { return };
+        for e in entries.into_iter().filter(|e| e.is_dir) {
+            out.push(e.path.clone());
+            walk(&e.path, out, depth + 1);
+        }
+    }
+    let mut out = vec![library.to_path_buf()];
+    walk(library, &mut out, 0);
+    out
+}
+
+/// Cache-Datei des Vorschaubilds; ändert sich mit Pfad und Änderungszeit.
+pub(crate) fn thumb_cache_file(path: &Path, modified: Option<SystemTime>) -> Option<PathBuf> {
+    use sha2::Digest;
+    let stamp = modified
+        .and_then(|m| m.duration_since(SystemTime::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_nanos());
+    let mut h = sha2::Sha256::new();
+    h.update(path.to_string_lossy().as_bytes());
+    h.update(stamp.to_le_bytes());
+    let hex: String = h.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    thumb_cache_dir().map(|d| d.join(format!("{hex}.png")))
+}
+
+enum Thumb {
+    Loading,
+    Ready(egui::TextureHandle),
+    Failed,
+}
+
+/// Laufender Dialog der Bibliothek.
+enum Dialog {
+    Rename { path: PathBuf, name: String },
+    NewFolder { name: String },
+}
+
+/// Zustand der Bibliotheksansicht.
+#[derive(Default)]
+pub(crate) struct LibraryView {
+    entries: Vec<Entry>,
+    listed: Option<(PathBuf, Instant)>,
+    thumbs: HashMap<PathBuf, (Option<SystemTime>, Thumb)>,
+    dialog: Option<Dialog>,
+    error: Option<String>,
+}
+
+impl LibraryView {
+    /// Inhalt beim nächsten Zeichnen neu einlesen.
+    pub(crate) fn refresh(&mut self) {
+        self.listed = None;
+    }
+
+    /// Ergebnis eines Vorschaubilds vom PDF-Dienst.
+    pub(crate) fn thumbnail_ready(
+        &mut self,
+        ctx: &egui::Context,
+        file: &Path,
+        result: Result<ink_pdf::Thumbnail, String>,
+    ) {
+        let Some((_, slot)) = self.thumbs.get_mut(file) else {
+            return;
+        };
+        *slot = match result {
+            Ok(t) => {
+                let size = [t.width as usize, t.height as usize];
+                if t.rgba.len() == size[0] * size[1] * 4 {
+                    let img = egui::ColorImage::from_rgba_unmultiplied(size, &t.rgba);
+                    Thumb::Ready(ctx.load_texture(
+                        format!("vorschau:{}", file.display()),
+                        img,
+                        egui::TextureOptions::LINEAR,
+                    ))
+                } else {
+                    Thumb::Failed
+                }
+            }
+            Err(e) => {
+                tracing::warn!(?file, "Vorschaubild fehlgeschlagen: {e}");
+                Thumb::Failed
+            }
+        };
+    }
+
+    fn ensure_listed(&mut self, dir: &Path) {
+        let fresh = self
+            .listed
+            .as_ref()
+            .is_some_and(|(d, t)| d == dir && t.elapsed() < REFRESH);
+        if fresh {
+            return;
+        }
+        if !dir.exists()
+            && let Err(e) = std::fs::create_dir_all(dir)
+        {
+            tracing::warn!(?dir, "Speicherordner konnte nicht angelegt werden: {e}");
+        }
+        match list(dir) {
+            Ok(e) => {
+                self.entries = e;
+                self.error = None;
+            }
+            Err(e) => {
+                self.entries.clear();
+                self.error = Some(format!("Ordner nicht lesbar: {e}"));
+            }
+        }
+        self.listed = Some((dir.to_path_buf(), Instant::now()));
+    }
+}
+
+/// Aktion aus der Bibliothek, ausgeführt nach dem Zeichnen.
+enum Action {
+    Open(PathBuf),
+    Enter(PathBuf),
+    NewNote,
+    NewFolder(String),
+    ImportPdf,
+    Rename(PathBuf, String),
+    Move(PathBuf, PathBuf),
+    Trash(PathBuf),
+    ChooseLibrary,
+}
+
+pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let Some(root) = app.library_root() else {
+        ui.label("Kein Speicherordner verfügbar. Bitte einen Ordner wählen.");
+        if ui.button("Speicherordner wählen …").clicked() {
+            choose_library(app);
+        }
+        return;
+    };
+    let dir = app.library_folder(&root);
+    app.library.ensure_listed(&dir);
+    let mut action = None;
+
+    egui::Frame::NONE
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            // Kopfzeile: Pfad (anklickbar) und Aktionen.
+            ui.horizontal_wrapped(|ui| {
+                ui.heading("Bibliothek");
+                ui.separator();
+                let mut crumbs = vec![root.clone()];
+                if let Ok(rel) = dir.strip_prefix(&root) {
+                    let mut acc = root.clone();
+                    for c in rel.components() {
+                        acc = acc.join(c);
+                        crumbs.push(acc.clone());
+                    }
+                }
+                for (i, c) in crumbs.iter().enumerate() {
+                    if i > 0 {
+                        ui.label("›");
+                    }
+                    let name = if i == 0 {
+                        "Alle Notizen".to_owned()
+                    } else {
+                        c.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                    };
+                    if ui
+                        .selectable_label(*c == dir, name)
+                        .clicked()
+                    {
+                        action = Some(Action::Enter(c.clone()));
+                    }
+                }
+            });
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("+ Neue Notiz").clicked() {
+                    action = Some(Action::NewNote);
+                }
+                if ui.button("+ Neuer Ordner").clicked() {
+                    app.library.dialog = Some(Dialog::NewFolder {
+                        name: "Neuer Ordner".into(),
+                    });
+                }
+                if ui
+                    .add_enabled(app.pdf.available(), egui::Button::new("PDF importieren …"))
+                    .on_hover_text("Legt aus der PDF eine neue Notiz in diesem Ordner an")
+                    .clicked()
+                {
+                    action = Some(Action::ImportPdf);
+                }
+                if ui.button("Öffnen …").on_hover_text("Notiz von woanders öffnen").clicked() {
+                    app.open_dialog();
+                }
+                ui.separator();
+                ui.label("Speicherordner:")
+                    .on_hover_text(root.display().to_string());
+                ui.monospace(root.display().to_string());
+                if ui.button("Ändern …").clicked() {
+                    action = Some(Action::ChooseLibrary);
+                }
+                if ui
+                    .checkbox(&mut app.settings.backups, "Backups")
+                    .on_hover_text(format!(
+                        "Beim Speichern alle {} min eine Kopie in {} (die letzten {})",
+                        crate::storage::BACKUP_INTERVAL.as_secs() / 60,
+                        backup_dir(&root).display(),
+                        crate::storage::BACKUPS_KEEP
+                    ))
+                    .changed()
+                {
+                    app.settings_changed();
+                }
+            });
+            if let Some(e) = &app.library.error {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            ui.separator();
+
+            let entries = app.library.entries.clone();
+            if entries.is_empty() {
+                ui.add_space(20.0);
+                ui.label("Hier ist noch nichts. „+ Neue Notiz“ legt eine an, oder zieh eine PDF ins Fenster.");
+            }
+            let folders = all_folders(&root);
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::splat(14.0);
+                        for e in &entries {
+                            if let Some(a) = tile(app, ui, e, &folders) {
+                                action = Some(a);
+                            }
+                        }
+                    });
+                });
+        });
+
+    dialogs(app, ui.ctx(), &dir, &mut action);
+
+    if let Some(a) = action {
+        perform(app, &root, &dir, a);
+    }
+}
+
+fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf]) -> Option<Action> {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(TILE_W, TILE_H), Sense::click());
+    let visuals = ui.visuals().clone();
+    let painter = ui.painter_at(rect.expand(2.0));
+    if resp.hovered() {
+        painter.rect_filled(rect.expand(2.0), 6.0, visuals.widgets.hovered.weak_bg_fill);
+    }
+    let img_rect = Rect::from_min_size(
+        rect.min + Vec2::new(6.0, 6.0),
+        Vec2::new(TILE_W - 12.0, TILE_H - 52.0),
+    );
+    if e.is_dir {
+        draw_folder(&painter, img_rect, &visuals);
+    } else {
+        let tex = thumbnail(app, ui.ctx(), e);
+        draw_note(&painter, img_rect, tex.as_ref());
+    }
+    let text_pos = rect.left_top() + Vec2::new(6.0, TILE_H - 42.0);
+    let galley = painter.layout(
+        e.name.clone(),
+        egui::FontId::proportional(13.0),
+        visuals.text_color(),
+        TILE_W - 12.0,
+    );
+    painter.galley(text_pos, galley, visuals.text_color());
+    if let Some(m) = e.modified {
+        let when: chrono::DateTime<chrono::Local> = m.into();
+        painter.text(
+            rect.left_bottom() + Vec2::new(6.0, -4.0),
+            egui::Align2::LEFT_BOTTOM,
+            when.format("%d.%m.%Y %H:%M").to_string(),
+            egui::FontId::proportional(11.0),
+            visuals.weak_text_color(),
+        );
+    }
+
+    let mut action = None;
+    if resp.clicked() {
+        action = Some(if e.is_dir {
+            Action::Enter(e.path.clone())
+        } else {
+            Action::Open(e.path.clone())
+        });
+    }
+    resp.context_menu(|ui| {
+        if ui.button("Umbenennen …").clicked() {
+            app.library.dialog = Some(Dialog::Rename {
+                path: e.path.clone(),
+                name: e.name.clone(),
+            });
+            ui.close();
+        }
+        ui.menu_button("Verschieben nach", |ui| {
+            let root = folders.first().cloned().unwrap_or_default();
+            let here = e.path.parent().map(Path::to_path_buf);
+            for f in folders {
+                let invalid = Some(f) == here.as_ref() || (e.is_dir && f.starts_with(&e.path));
+                if ui
+                    .add_enabled(!invalid, egui::Button::new(folder_label(&root, f)))
+                    .clicked()
+                {
+                    action = Some(Action::Move(e.path.clone(), f.clone()));
+                    ui.close();
+                }
+            }
+        });
+        ui.separator();
+        if ui.button("In den Papierkorb").clicked() {
+            action = Some(Action::Trash(e.path.clone()));
+            ui.close();
+        }
+    });
+    action
+}
+
+fn thumbnail(app: &mut SchreibApp, ctx: &egui::Context, e: &Entry) -> Option<egui::TextureHandle> {
+    let entry = app.library.thumbs.get(&e.path);
+    let stale = entry.is_none_or(|(m, _)| *m != e.modified);
+    if stale {
+        let requested = app.pdf.request_thumbnail(
+            e.path.clone(),
+            thumb_cache_file(&e.path, e.modified),
+            THUMB_PX,
+        );
+        let state = if requested {
+            Thumb::Loading
+        } else {
+            Thumb::Failed
+        };
+        // Bisheriges Bild bis zum neuen weiter anzeigen.
+        let keep = match app.library.thumbs.remove(&e.path) {
+            Some((_, Thumb::Ready(t))) if requested => Some(t),
+            _ => None,
+        };
+        app.library.thumbs.insert(
+            e.path.clone(),
+            (e.modified, keep.map_or(state, Thumb::Ready)),
+        );
+        ctx.request_repaint_after(Duration::from_millis(200));
+    }
+    match app.library.thumbs.get(&e.path) {
+        Some((_, Thumb::Ready(t))) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+fn draw_folder(painter: &egui::Painter, r: Rect, v: &egui::Visuals) {
+    let body = Rect::from_min_max(r.min + Vec2::new(4.0, 30.0), r.max - Vec2::new(4.0, 20.0));
+    let tab = Rect::from_min_size(
+        body.min - Vec2::new(0.0, 12.0),
+        Vec2::new(body.width() * 0.4, 16.0),
+    );
+    let color = Color32::from_rgb(0xF2, 0xC1, 0x4E);
+    painter.rect_filled(tab, 4.0, color.gamma_multiply(0.85));
+    painter.rect_filled(body, 6.0, color);
+    painter.rect_stroke(
+        body,
+        6.0,
+        egui::Stroke::new(1.0, v.widgets.noninteractive.bg_stroke.color),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn draw_note(painter: &egui::Painter, r: Rect, tex: Option<&egui::TextureHandle>) {
+    let (rect, uv) = match tex {
+        Some(t) => {
+            let [w, h] = t.resolution_vec2().into();
+            let scale = (r.width() / w).min(r.height() / h);
+            let size = Vec2::new(w, h) * scale;
+            (
+                Rect::from_center_size(r.center_top() + Vec2::new(0.0, size.y * 0.5), size),
+                Some(t.id()),
+            )
+        }
+        None => {
+            let size = Vec2::new(r.height() / 1.414, r.height());
+            (Rect::from_center_size(r.center(), size.min(r.size())), None)
+        }
+    };
+    painter.rect_filled(
+        rect.translate(Vec2::new(2.0, 3.0)),
+        2.0,
+        Color32::from_black_alpha(50),
+    );
+    painter.rect_filled(rect, 2.0, Color32::WHITE);
+    if let Some(id) = uv {
+        painter.image(
+            id,
+            rect,
+            Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        // Platzhalter: angedeutete Linien.
+        for i in 1..8 {
+            let y = rect.top() + rect.height() * i as f32 / 8.0;
+            painter.line_segment(
+                [
+                    egui::pos2(rect.left() + 8.0, y),
+                    egui::pos2(rect.right() - 8.0, y),
+                ],
+                egui::Stroke::new(1.0, Color32::from_gray(225)),
+            );
+        }
+    }
+    painter.rect_stroke(
+        rect,
+        2.0,
+        egui::Stroke::new(1.0, Color32::from_gray(170)),
+        egui::StrokeKind::Outside,
+    );
+}
+
+fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut Option<Action>) {
+    let Some(dialog) = &mut app.library.dialog else {
+        return;
+    };
+    let mut close = false;
+    let mut result = None;
+    egui::Modal::new(egui::Id::unique("bibliothek-dialog")).show(ctx, |ui| {
+        let (title, name) = match dialog {
+            Dialog::Rename { name, .. } => ("Umbenennen", name),
+            Dialog::NewFolder { name } => ("Neuer Ordner", name),
+        };
+        ui.heading(title);
+        let edit = ui.text_edit_singleline(name);
+        if !edit.has_focus() && !edit.lost_focus() {
+            edit.request_focus();
+        }
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let valid = sanitize_name(name).is_some();
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui.add_enabled(valid, egui::Button::new("OK")).clicked() || (enter && valid) {
+                result = Some(name.clone());
+            }
+            if ui.button("Abbrechen").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
+    });
+    if let Some(name) = result {
+        *action = Some(match app.library.dialog.take() {
+            Some(Dialog::Rename { path, .. }) => Action::Rename(path, name),
+            _ => Action::NewFolder(name),
+        });
+    } else if close {
+        app.library.dialog = None;
+    }
+}
+
+fn choose_library(app: &mut SchreibApp) {
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(root) = app.library_root() {
+        dialog = dialog.set_directory(root);
+    }
+    if let Some(dir) = dialog.pick_folder() {
+        app.settings.library_dir = Some(dir);
+        app.settings.library_folder = None;
+        app.settings_changed();
+        app.library.refresh();
+        app.set_status(
+            "Speicherordner geändert. Vorhandene Notizen bleiben, wo sie sind.",
+            false,
+        );
+    }
+}
+
+fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
+    let result: std::io::Result<()> = match a {
+        Action::Open(path) => {
+            app.open_file(&path);
+            Ok(())
+        }
+        Action::Enter(path) => {
+            app.settings.library_folder = (path != root).then_some(path);
+            app.settings_changed();
+            app.library.refresh();
+            Ok(())
+        }
+        Action::NewNote => {
+            app.new_note(dir);
+            Ok(())
+        }
+        Action::NewFolder(name) => match sanitize_name(&name) {
+            Some(n) => std::fs::create_dir(unique_path(dir, &n, "")),
+            None => Err(std::io::Error::other("Ungültiger Name")),
+        },
+        Action::ImportPdf => {
+            if let Some(pdf) = rfd::FileDialog::new()
+                .add_filter("PDF", &["pdf"])
+                .pick_file()
+            {
+                app.import_pdf_as_note(&pdf, dir);
+            }
+            Ok(())
+        }
+        Action::Rename(path, name) => rename(&path, &name).map(|new| app.path_moved(&path, &new)),
+        Action::Move(path, to) => move_into(&path, &to).map(|new| app.path_moved(&path, &new)),
+        Action::Trash(path) => {
+            app.close_tabs_under(&path);
+            move_to_trash(root, &path).map(|_| {
+                app.set_status(
+                    format!(
+                        "In den Papierkorb gelegt (wiederherstellbar in {})",
+                        trash_dir(root).display()
+                    ),
+                    false,
+                );
+            })
+        }
+        Action::ChooseLibrary => {
+            choose_library(app);
+            Ok(())
+        }
+    };
+    if let Err(e) = result {
+        app.set_status(format!("Bibliothek: {e}"), true);
+    }
+    app.library.refresh();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_sanitized() {
+        assert_eq!(
+            sanitize_name("  Mathe: Übung 3? "),
+            Some("Mathe- Übung 3-".into())
+        );
+        assert_eq!(sanitize_name("a/b\\c"), Some("a-b-c".into()));
+        assert_eq!(sanitize_name("   "), None);
+        assert_eq!(sanitize_name(".versteckt"), None);
+        assert_eq!(sanitize_name("Ende..."), Some("Ende".into()));
+        assert_eq!(sanitize_name("con"), Some("con-".into()));
+        assert_eq!(sanitize_name("COM1"), Some("COM1-".into()));
+        assert_eq!(sanitize_name("Comic"), Some("Comic".into()));
+    }
+
+    #[test]
+    fn listing_renaming_moving_and_trash() {
+        let tmp = tempfile::tempdir().unwrap();
+        let lib = tmp.path();
+        std::fs::create_dir(lib.join("Schule")).unwrap();
+        std::fs::create_dir_all(lib.join(".schreibapp")).unwrap();
+        std::fs::write(lib.join("b.snote"), b"x").unwrap();
+        std::fs::write(lib.join("A.snote"), b"x").unwrap();
+        std::fs::write(lib.join("notizen.txt"), b"x").unwrap();
+        let names: Vec<String> = list(lib).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["Schule", "A", "b"]);
+
+        let p = unique_path(lib, "A", "snote");
+        assert_eq!(p, lib.join("A (2).snote"));
+
+        let renamed = rename(&lib.join("b.snote"), "Bio: Zelle").unwrap();
+        assert_eq!(renamed, lib.join("Bio- Zelle.snote"));
+        assert!(rename(&renamed, "A").is_err(), "Ziel existiert");
+
+        let moved = move_into(&renamed, &lib.join("Schule")).unwrap();
+        assert_eq!(moved, lib.join("Schule").join("Bio- Zelle.snote"));
+        assert!(move_into(&lib.join("Schule"), &lib.join("Schule")).is_err());
+
+        let trashed = move_to_trash(lib, &lib.join("A.snote")).unwrap();
+        assert!(trashed.starts_with(trash_dir(lib)));
+        assert!(!lib.join("A.snote").exists());
+        // Gleicher Name nochmal in den Papierkorb → „(2)“.
+        std::fs::write(lib.join("A.snote"), b"y").unwrap();
+        let again = move_to_trash(lib, &lib.join("A.snote")).unwrap();
+        assert_eq!(again, trash_dir(lib).join("A (2).snote"));
+
+        let folders = all_folders(lib);
+        assert_eq!(folders, vec![lib.to_path_buf(), lib.join("Schule")]);
+        assert_eq!(folder_label(lib, &lib.join("Schule")), "Schule");
+        assert_eq!(folder_label(lib, lib), "Bibliothek");
+    }
+
+    #[test]
+    fn thumb_cache_name_changes_with_mtime() {
+        let p = Path::new("/x/y.snote");
+        let t0 = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+        let t1 = SystemTime::UNIX_EPOCH + Duration::from_secs(11);
+        if let (Some(a), Some(b)) = (thumb_cache_file(p, Some(t0)), thumb_cache_file(p, Some(t1))) {
+            assert_ne!(a, b);
+            assert_eq!(thumb_cache_file(p, Some(t0)), Some(a));
+        }
+    }
+}
