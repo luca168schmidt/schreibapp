@@ -267,7 +267,7 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 |---|---|---|
 | **M1** | Workspace, Lints, CI-Skript; Fenster mit eframe/wgpu; Canvas mit einer Seite; Windows-Pointer-Backend (Druck, Neigung, Radierer-Flag erkannt + im Debug-Overlay angezeigt); Strich-Tessellierung mit Druck; `.snote` v1 Speichern/Laden; Tests fürs Format | Auf dem Surface schreiben, Druck sichtbar, Datei speichern/öffnen |
 | **M2** | Stifttypen (Füller, Kugelschreiber, Bleistift, Textmarker), Farbwähler + Hex, Favoriten, Presets, Breite/Drucksensitivität, Glättungsregler, Undo/Redo, Zoom/Scroll | Unterschiedliche Stifte vergleichen, Strg+Z/Y |
-| **M3** | Radierer (ganzer Strich + pixelgenau mit Teilung), Größe, automatische Aktivierung über Stift-Rückseite, Durchstreichen-Löschen (ein/aus, Empfindlichkeit); R-Baum | Mit Stift-Rückseite radieren, Kritzeln löscht |
+| **M3** | Radierer (punktuell mit Teilung als Standard, „ganzer Strich“ umschaltbar, Details siehe 8.1), Größe, automatische Aktivierung über Stift-Rückseite, Durchstreichen-Löschen (ein/aus, Empfindlichkeit); R-Baum | Mit Stift-Rückseite radieren, Kritzeln löscht |
 | **M4** | Mehrere Seiten, Papiervorlagen (alle inkl. Noten + Cornell), nachträglich änderbar, Formate inkl. endlos, Seiten hinzufügen/löschen/duplizieren/umsortieren, Seitenleiste mit Miniaturen | Vorlage auf beschriebener Seite wechseln |
 | **M5** | PDF-Import, Tile-Rendering im Worker, leere Seiten dazwischen, Export als PDF (Vektor-Annotationen) und PNG, Textsuche (Zusatz) | PDF annotieren und exportiert in Acrobat/Browser prüfen |
 | **M6** | Tabs (umsortieren, Wiederherstellen beim Start), Bibliothek mit Ordnern + Vorschaubildern, Speicherordner in Einstellungen, Autosave + Journal-Wiederherstellung, Backups (Zusatz) | App während des Schreibens beenden (Taskmanager) → Wiederherstellung |
@@ -276,6 +276,36 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 | später | OCR/Handschrifterkennung (z. B. Windows.Media.Ocr / Windows Ink Analysis), Suche in Handschrift | – |
 
 ---
+
+### 8.1 Verbindliche Anforderungen für Meilenstein 3 (ergänzt am 15.12.2026 nach Lucas Test)
+
+**Radierer**
+- Standard-Radiermodus ist **punktuell**: Gelöscht wird nur der Teil eines Strichs, den der
+  Radierer tatsächlich berührt. Der Strich wird dabei in Teilstriche aufgeteilt, der Rest bleibt
+  unverändert (Stil, Druck- und Neigungswerte der verbleibenden Punkte bleiben erhalten; an den
+  Schnittkanten werden Punkte interpoliert).
+- „Ganzen Strich löschen“ gibt es nur als **zusätzlichen, umschaltbaren Modus**.
+- Die **Radierer-Rückseite** des Stifts nutzt automatisch den **zuletzt gewählten Radiermodus**
+  (der Modus wird in den Einstellungen gespeichert).
+- Radierergröße einstellbar.
+
+**Durchstreichen-Löschen**
+- Schnelles Hin-und-her-Kritzeln über Geschriebenes wird als Löschgeste erkannt und löscht die
+  überdeckten Striche.
+- Die Geste selbst bleibt **nicht** als Strich stehen.
+- Ein- und ausschaltbar, Empfindlichkeit einstellbar.
+
+**Gemeinsam**
+- Beides funktioniert vollständig mit Rückgängig/Wiederholen (eine Radier- bzw. Löschaktion =
+  ein Undo-Schritt).
+
+**Unit-Tests (Pflicht)**
+- Strich wird beim punktuellen Radieren korrekt geteilt (Mitte → zwei Teile, Rand → ein Teil,
+  vollständig überdeckt → kein Teil, nicht berührt → unverändert).
+- Kritzel-Geste wird erkannt.
+- Normale Schrift (z. B. Buchstaben, Wörter, Linien, Wellen, „m“/„w“) wird nicht fälschlich als
+  Löschgeste erkannt.
+- Undo/Redo stellt nach Radieren und Durchstreichen den exakten Ausgangszustand wieder her.
 
 ## 9. Qualität & Arbeitsweise
 

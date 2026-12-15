@@ -16,11 +16,14 @@ struct View {
 struct VsIn {
     @location(0) pos: vec2<f32>,
     @location(1) color: vec4<f32>,
+    @location(2) grain: f32,
 };
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) color: vec4<f32>,
+    @location(1) page_pos: vec2<f32>,
+    @location(2) grain: f32,
 };
 
 fn to_linear(c: vec3<f32>) -> vec3<f32> {
@@ -41,10 +44,42 @@ fn vs_main(in: VsIn) -> VsOut {
         c = vec4<f32>(to_linear(c.rgb / c.a) * c.a, c.a);
     }
     out.color = c;
+    out.page_pos = in.pos;
+    out.grain = in.grain;
     return out;
+}
+
+// Ganzzahliger Hash → [0, 1).
+fn hash(p: vec2<f32>) -> f32 {
+    let q = vec2<u32>(vec2<i32>(floor(p)) + vec2<i32>(65536));
+    var h = q.x * 1664525u + q.y * 1013904223u;
+    h = (h ^ (h >> 16u)) * 2246822519u;
+    h = (h ^ (h >> 13u)) * 3266489917u;
+    h = h ^ (h >> 16u);
+    return f32(h & 0xFFFFFFu) / 16777216.0;
+}
+
+fn value_noise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash(i);
+    let b = hash(i + vec2<f32>(1.0, 0.0));
+    let c = hash(i + vec2<f32>(0.0, 1.0));
+    let d = hash(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    if (in.grain > 0.0) {
+        // Bleistift: Papierkörnung in Seitenkoordinaten, daher ohne Überlappungsartefakte.
+        let raw = 0.65 * value_noise(in.page_pos * 1.3) + 0.35 * value_noise(in.page_pos * 4.1);
+        // Kontrast anheben, damit die Dichte über den ganzen Druckbereich sichtbar variiert.
+        let n = clamp((raw - 0.5) * 2.2 + 0.5, 0.0, 1.0);
+        if (n > in.grain) {
+            discard;
+        }
+    }
     return in.color;
 }

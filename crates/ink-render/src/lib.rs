@@ -3,13 +3,15 @@
 //! Der Renderer hängt sich als `egui_wgpu`-Callback in den Renderpass von
 //! egui. Fertige Striche einer Seite liegen als ein gemeinsamer Vertex-/
 //! Indexbuffer auf der GPU und werden nur neu hochgeladen, wenn sich die
-//! Revision der Seite ändert. Der gerade entstehende Strich („wet ink“) wird
+//! Revision der Seite ändert. Textmarker liegen in einem eigenen Netz und
+//! werden zuerst mit Minimum-Blending gezeichnet (Überlappungen dunkeln nicht
+//! nach, die Schrift bleibt darüber sichtbar). Der gerade entstehende Strich („wet ink“) wird
 //! jedes Frame separat hochgeladen und als Letztes gezeichnet.
 
 use egui_wgpu::wgpu;
 use egui_wgpu::wgpu::util::DeviceExt;
 use egui_wgpu::{CallbackResources, CallbackTrait, ScreenDescriptor};
-use ink_core::tessellate::Mesh;
+use ink_core::tessellate::{LayeredMesh, Mesh};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -21,6 +23,7 @@ pub const MSAA_SAMPLES: u32 = 4;
 struct Vertex {
     pos: [f32; 2],
     color: [f32; 4],
+    grain: f32,
 }
 
 #[repr(C)]
@@ -52,7 +55,7 @@ pub struct PageDraw {
     pub key: u128,
     /// Ändert sich, sobald sich der Inhalt ändert; steuert den Upload.
     pub revision: u64,
-    pub mesh: Arc<Mesh>,
+    pub mesh: Arc<LayeredMesh>,
     pub view: PageView,
 }
 
@@ -62,7 +65,7 @@ pub struct CanvasFrame {
     pub canvas_size: [f32; 2],
     pub pages: Vec<PageDraw>,
     /// Aktiver Strich (Mesh in Seitenkoordinaten) und die Seite, auf der er liegt.
-    pub wet: Option<(Arc<Mesh>, PageView)>,
+    pub wet: Option<(Arc<LayeredMesh>, PageView)>,
 }
 
 impl CanvasFrame {
@@ -88,7 +91,8 @@ impl GpuMesh {
             .positions
             .iter()
             .zip(&mesh.colors)
-            .map(|(&pos, &color)| Vertex { pos, color })
+            .zip(mesh.grain.iter().copied().chain(std::iter::repeat(0.0)))
+            .map(|((&pos, &color), grain)| Vertex { pos, color, grain })
             .collect();
         let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
@@ -105,21 +109,34 @@ impl GpuMesh {
     }
 }
 
+#[derive(Default)]
+struct GpuLayers {
+    highlight: Option<GpuMesh>,
+    ink: Option<GpuMesh>,
+}
+
+impl GpuLayers {
+    fn upload(device: &wgpu::Device, mesh: &LayeredMesh, label: &str) -> Self {
+        Self { highlight: GpuMesh::upload(device, &mesh.highlight, label), ink: GpuMesh::upload(device, &mesh.ink, label) }
+    }
+}
+
 struct GpuPage {
     revision: u64,
-    mesh: Option<GpuMesh>,
+    layers: GpuLayers,
 }
 
 /// GPU-Ressourcen, die eframe für uns aufbewahrt.
 pub struct CanvasRenderer {
     pipeline: wgpu::RenderPipeline,
+    highlight_pipeline: wgpu::RenderPipeline,
     bind_group_layout: wgpu::BindGroupLayout,
     uniforms: wgpu::Buffer,
     uniform_capacity: u64,
     bind_group: wgpu::BindGroup,
     srgb_target: bool,
     pages: HashMap<u128, GpuPage>,
-    wet: Option<GpuMesh>,
+    wet: GpuLayers,
     /// Reihenfolge der Seiten im aktuellen Frame (Schlüssel, Uniform-Index).
     draw_list: Vec<(u128, u32)>,
     wet_uniform: Option<u32>,
@@ -155,46 +172,58 @@ impl CanvasRenderer {
             bind_group_layouts: &[Some(&bind_group_layout)],
             immediate_size: 0,
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("ink-pipeline"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some("vs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<Vertex>() as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4],
-                })],
-            },
-            fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some("fs_main"),
-                compilation_options: wgpu::PipelineCompilationOptions::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: target_format,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState { count: MSAA_SAMPLES, ..Default::default() },
-            multiview_mask: None,
-            cache: None,
-        });
+        let make_pipeline = |label: &str, blend: wgpu::BlendState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32],
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_main"),
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: target_format,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState { count: MSAA_SAMPLES, ..Default::default() },
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make_pipeline("ink-pipeline", wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        // Minimum je Farbkanal: wie ein echter Textmarker, ohne Nachdunkeln bei Überlappung.
+        let min = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Min,
+        };
+        let max = wgpu::BlendComponent { operation: wgpu::BlendOperation::Max, ..min };
+        let highlight_pipeline = make_pipeline("ink-highlight-pipeline", wgpu::BlendState { color: min, alpha: max });
         let uniform_capacity = 16;
         let (uniforms, bind_group) = Self::create_uniforms(device, &bind_group_layout, uniform_capacity);
         Self {
             pipeline,
+            highlight_pipeline,
             bind_group_layout,
             uniforms,
             uniform_capacity,
             bind_group,
             srgb_target: target_format.is_srgb(),
             pages: HashMap::new(),
-            wet: None,
+            wet: GpuLayers::default(),
             draw_list: Vec::new(),
             wet_uniform: None,
         }
@@ -243,11 +272,11 @@ impl CanvasRenderer {
         for page in &frame.pages {
             let stale = self.pages.get(&page.key).is_none_or(|g| g.revision != page.revision);
             if stale {
-                let mesh = GpuMesh::upload(device, &page.mesh, "ink-page");
-                self.pages.insert(page.key, GpuPage { revision: page.revision, mesh });
+                let layers = GpuLayers::upload(device, &page.mesh, "ink-page");
+                self.pages.insert(page.key, GpuPage { revision: page.revision, layers });
             }
         }
-        self.wet = frame.wet.as_ref().and_then(|(m, _)| GpuMesh::upload(device, m, "ink-wet"));
+        self.wet = frame.wet.as_ref().map(|(m, _)| GpuLayers::upload(device, m, "ink-wet")).unwrap_or_default();
 
         let needed = frame.pages.len() as u64 + 1;
         if needed > self.uniform_capacity {
@@ -310,13 +339,23 @@ impl CallbackTrait for CanvasFrame {
         resources: &CallbackResources,
     ) {
         let Some(r) = resources.get::<CanvasRenderer>() else { return };
-        pass.set_pipeline(&r.pipeline);
+        // 1. Textmarker (unter der Schrift), 2. Tinte, 3. aktiver Strich.
+        pass.set_pipeline(&r.highlight_pipeline);
         for (key, slot) in &r.draw_list {
-            if let Some(mesh) = r.pages.get(key).and_then(|p| p.mesh.as_ref()) {
+            if let Some(mesh) = r.pages.get(key).and_then(|p| p.layers.highlight.as_ref()) {
                 r.draw(pass, mesh, *slot);
             }
         }
-        if let (Some(mesh), Some(slot)) = (&r.wet, r.wet_uniform) {
+        if let (Some(mesh), Some(slot)) = (&r.wet.highlight, r.wet_uniform) {
+            r.draw(pass, mesh, slot);
+        }
+        pass.set_pipeline(&r.pipeline);
+        for (key, slot) in &r.draw_list {
+            if let Some(mesh) = r.pages.get(key).and_then(|p| p.layers.ink.as_ref()) {
+                r.draw(pass, mesh, *slot);
+            }
+        }
+        if let (Some(mesh), Some(slot)) = (&r.wet.ink, r.wet_uniform) {
             r.draw(pass, mesh, slot);
         }
     }

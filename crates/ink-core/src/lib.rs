@@ -6,8 +6,10 @@
 pub mod color;
 pub mod document;
 pub mod geom;
+pub mod history;
 pub mod id;
 pub mod paper;
+pub mod smoothing;
 pub mod stroke;
 pub mod tessellate;
 

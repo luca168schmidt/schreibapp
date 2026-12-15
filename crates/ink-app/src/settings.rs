@@ -1,0 +1,178 @@
+//! App-Einstellungen: Stifte, Favoriten-Farben, Presets, Glättung.
+//!
+//! Gespeichert als JSON im Konfigurationsordner des Systems
+//! (Windows: `%APPDATA%\Schreibapp\config\settings.json`).
+
+use ink_core::{PenKind, Rgba, StrokeStyle};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// Ein gespeicherter Stift (Typ, Farbe, Breite, Drucksensitivität).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub style: StrokeStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Zuletzt benutzte Einstellung je Stifttyp.
+    pub pens: Vec<StrokeStyle>,
+    pub active_pen: PenKind,
+    /// Glättung `0..=1` (Anzeige 0–100 %).
+    pub smoothing: f32,
+    pub favorites: Vec<Rgba>,
+    pub presets: Vec<Preset>,
+    pub show_diagnostics: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            pens: PenKind::ALL.iter().map(|&p| StrokeStyle::default_for(p)).collect(),
+            active_pen: PenKind::Fountain,
+            smoothing: 0.4,
+            favorites: vec![
+                Rgba::rgb(0x1B, 0x2A, 0x49),
+                Rgba::rgb(0x12, 0x3E, 0x9C),
+                Rgba::rgb(0xC6, 0x28, 0x28),
+                Rgba::rgb(0x2E, 0x7D, 0x32),
+                Rgba::BLACK,
+            ],
+            presets: Vec::new(),
+            show_diagnostics: true,
+        }
+    }
+}
+
+impl Settings {
+    /// Einstellung des Stifttyps; fehlt sie (ältere Datei), wird die Grundeinstellung angelegt.
+    pub fn pen_mut(&mut self, pen: PenKind) -> &mut StrokeStyle {
+        let idx = match self.pens.iter().position(|s| s.pen == pen) {
+            Some(i) => i,
+            None => {
+                self.pens.push(StrokeStyle::default_for(pen));
+                self.pens.len() - 1
+            }
+        };
+        &mut self.pens[idx]
+    }
+
+    pub fn active_style_mut(&mut self) -> &mut StrokeStyle {
+        let pen = self.active_pen;
+        self.pen_mut(pen)
+    }
+
+    #[must_use]
+    pub fn active_style(&self) -> StrokeStyle {
+        self.pens
+            .iter()
+            .find(|s| s.pen == self.active_pen)
+            .cloned()
+            .unwrap_or_else(|| StrokeStyle::default_for(self.active_pen))
+    }
+
+    /// Fügt eine Favoriten-Farbe hinzu (ohne Duplikate). Gibt `true` zurück, wenn sie neu war.
+    pub fn add_favorite(&mut self, c: Rgba) -> bool {
+        if self.favorites.contains(&c) {
+            return false;
+        }
+        self.favorites.push(c);
+        true
+    }
+
+    /// Übernimmt ein Preset: Stifttyp wechseln und dessen Einstellung überschreiben.
+    pub fn apply_preset(&mut self, preset: &Preset) {
+        self.active_pen = preset.style.pen;
+        *self.pen_mut(preset.style.pen) = preset.style.clone();
+    }
+
+    /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
+    fn sanitize(&mut self) {
+        self.smoothing = if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 1.0) } else { 0.4 };
+        for s in &mut self.pens {
+            if !s.width.is_finite() || s.width <= 0.0 {
+                s.width = StrokeStyle::default_for(s.pen).width;
+            }
+            s.pressure_sensitivity =
+                if s.pressure_sensitivity.is_finite() { s.pressure_sensitivity.clamp(0.0, 1.0) } else { 0.5 };
+        }
+    }
+
+    #[must_use]
+    pub fn default_path() -> Option<PathBuf> {
+        directories::ProjectDirs::from("de", "Schreibapp", "Schreibapp").map(|d| d.config_dir().join("settings.json"))
+    }
+
+    /// Lädt die Einstellungen; bei fehlender oder defekter Datei die Grundeinstellung.
+    #[must_use]
+    pub fn load(path: &Path) -> Self {
+        let mut s = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+                tracing::warn!("Einstellungen unlesbar ({e}), verwende Standard");
+                Self::default()
+            }),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(e) => {
+                tracing::warn!("Einstellungen konnten nicht gelesen werden: {e}");
+                Self::default()
+            }
+        };
+        s.sanitize();
+        s
+    }
+
+    /// Speichert atomar (temporäre Datei + Umbenennen).
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, json)?;
+        std::fs::rename(&tmp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrip_and_missing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("sub").join("settings.json");
+        assert_eq!(Settings::load(&path), Settings::default());
+        let mut s = Settings { active_pen: PenKind::Pencil, smoothing: 0.9, ..Default::default() };
+        assert!(s.add_favorite(Rgba::rgb(1, 2, 3)));
+        assert!(!s.add_favorite(Rgba::rgb(1, 2, 3)));
+        s.presets.push(Preset { name: "Rot fein".into(), style: StrokeStyle::default_for(PenKind::Ballpoint) });
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path), s);
+    }
+
+    #[test]
+    fn corrupt_or_partial_files_fall_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, b"{ kaputt").unwrap();
+        assert_eq!(Settings::load(&path), Settings::default());
+        // Fehlende Felder bekommen Standardwerte, ungültige Werte werden korrigiert.
+        std::fs::write(&path, br#"{"smoothing": 7.0, "pens": []}"#).unwrap();
+        let mut s = Settings::load(&path);
+        assert!((s.smoothing - 1.0).abs() < 1e-6);
+        assert_eq!(s.active_style().pen, PenKind::Fountain);
+        s.active_style_mut().width = 3.0;
+        assert!((s.active_style().width - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn preset_switches_pen() {
+        let mut s = Settings::default();
+        let style = StrokeStyle { width: 9.0, ..StrokeStyle::default_for(PenKind::Highlighter) };
+        s.apply_preset(&Preset { name: "x".into(), style: style.clone() });
+        assert_eq!(s.active_pen, PenKind::Highlighter);
+        assert_eq!(s.active_style(), style);
+    }
+}

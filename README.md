@@ -3,8 +3,8 @@
 Handschrift-Notiz-App in Rust für Stifteingabe (Surface Pen, Wacom, Touch-Displays mit Stift),
 inspiriert von GoodNotes. Alle Daten bleiben lokal.
 
-> Stand: **Meilenstein 1** – Fenster, GPU-Schreibfläche, Stifteingabe mit Druck/Neigung/Radierer-Erkennung,
-> Speichern und Laden. Den vollständigen Plan findest du in [docs/PLAN.md](docs/PLAN.md).
+> Stand: **Meilenstein 2** – Stifttypen, Farben/Favoriten/Presets, Handschriftglättung, Rückgängig/Wiederholen
+> (auf Basis von M1: GPU-Schreibfläche, Stifteingabe mit Druck/Neigung/Radierer-Erkennung, Speichern/Laden). Den vollständigen Plan findest du in [docs/PLAN.md](docs/PLAN.md).
 
 ## Funktionen (aktueller Stand)
 
@@ -17,7 +17,10 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Zoom (Strg+Mausrad, Pinch) und Scrollen | ✅ |
 | Speichern/Öffnen im eigenen Format `.snote` (atomar), Nachfrage bei ungespeicherten Änderungen | ✅ |
 | Stift-Diagnose in der Statusleiste (Druck, Neigung, Radierer, Abtastrate) | ✅ |
-| Stifttypen, Glättung, Rückgängig/Wiederholen | Meilenstein 2 |
+| Stifte: Füller (Federwinkel), Kugelschreiber, Bleistift (Körnung), Textmarker (hinter der Schrift, ohne Nachdunkeln) | ✅ |
+| Farbwähler mit Hex-Eingabe, Favoriten-Farben, Stift-Presets (werden gespeichert) | ✅ |
+| Handschriftglättung 0–100 % (Live-Stabilisierung + Catmull-Rom) | ✅ |
+| Rückgängig/Wiederholen, unbegrenzt pro Dokument | ✅ |
 | Radierer, Durchstreichen-Löschen | Meilenstein 3 |
 | Seiten, Papiervorlagen, Seitenleiste | Meilenstein 4 |
 | PDF-Import/-Export | Meilenstein 5 |
@@ -34,6 +37,11 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Zoomen | Strg + Mausrad, Pinch-Geste, Buttons „−“/„+“ |
 | Seitenbreite einpassen | Strg+0 |
 | Neu / Öffnen / Speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
+| Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
+| Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
+
+Einstellungen (Stifte, Favoriten, Presets, Glättung) liegen unter Windows in
+`%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.
 
 Eine `.snote`-Datei kann auch direkt beim Start übergeben werden: `schreibapp.exe datei.snote`.
 

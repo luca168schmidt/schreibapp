@@ -42,7 +42,35 @@ impl Default for StrokeStyle {
     }
 }
 
+impl PenKind {
+    pub const ALL: [Self; 4] = [Self::Fountain, Self::Ballpoint, Self::Pencil, Self::Highlighter];
+
+    /// Deutscher Anzeigename.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Fountain => "Füller",
+            Self::Ballpoint => "Kugelschreiber",
+            Self::Pencil => "Bleistift",
+            Self::Highlighter => "Textmarker",
+        }
+    }
+}
+
 impl StrokeStyle {
+    /// Sinnvolle Grundeinstellung je Stifttyp.
+    #[must_use]
+    pub fn default_for(pen: PenKind) -> Self {
+        match pen {
+            PenKind::Fountain => Self { pen, color: Rgba::rgb(0x1B, 0x2A, 0x49), width: 2.2, pressure_sensitivity: 0.8 },
+            PenKind::Ballpoint => Self { pen, color: Rgba::rgb(0x12, 0x3E, 0x9C), width: 1.4, pressure_sensitivity: 0.2 },
+            PenKind::Pencil => Self { pen, color: Rgba::rgb(0x3A, 0x3A, 0x3A), width: 1.6, pressure_sensitivity: 0.4 },
+            PenKind::Highlighter => {
+                Self { pen, color: Rgba::with_alpha(0xFF, 0xE0, 0x1A, 0x80), width: 12.0, pressure_sensitivity: 0.0 }
+            }
+        }
+    }
+
     /// Mindestbreite als Anteil der Nennbreite, damit auch leichte Striche sichtbar bleiben.
     const MIN_WIDTH_FACTOR: f32 = 0.15;
 

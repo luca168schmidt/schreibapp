@@ -5,6 +5,8 @@
 
 mod app;
 mod canvas;
+mod settings;
+mod toolbar;
 
 use egui_wgpu::wgpu;
 

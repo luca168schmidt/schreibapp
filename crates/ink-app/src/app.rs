@@ -1,14 +1,17 @@
-//! Hauptfenster der Schreibapp (Meilenstein 1: eine Schreibfläche, Stift, Speichern/Laden).
+//! Hauptfenster der Schreibapp.
 
 use crate::canvas::{self, Camera, PageSlot};
+use crate::settings::Settings;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
+use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
-use ink_core::tessellate::{self, Mesh, TessOptions};
-use ink_core::{Document, Rgba, Stroke, StrokePoint, StrokeStyle};
+use ink_core::smoothing::{self, Stabilizer};
+use ink_core::tessellate::{self, LayeredMesh, TessOptions};
+use ink_core::{Document, Stroke, StrokePoint};
 use ink_input::{PenInput, PenPhase, PenSample};
 use ink_render::{CanvasFrame, CanvasRenderer, PageDraw, PageView};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +30,8 @@ enum InputSource {
 struct ActiveStroke {
     page: usize,
     stroke: Stroke,
+    stabilizer: Stabilizer,
+    last_raw: StrokePoint,
     source: InputSource,
     pointer_id: u32,
     start_ms: u32,
@@ -35,23 +40,22 @@ struct ActiveStroke {
 
 struct PageMesh {
     revision: u64,
-    mesh: Arc<Mesh>,
+    mesh: Arc<LayeredMesh>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum PendingAction {
+pub(crate) enum PendingAction {
     New,
     Open,
     Close,
 }
 
 #[derive(Default)]
-struct DebugInfo {
-    show: bool,
-    last_sample: Option<PenSample>,
-    sample_times: VecDeque<Instant>,
+pub(crate) struct DebugInfo {
+    pub(crate) last_sample: Option<PenSample>,
+    pub(crate) sample_times: VecDeque<Instant>,
     last_frame: Option<Instant>,
-    frame_ms: f32,
+    pub(crate) frame_ms: f32,
 }
 
 impl DebugInfo {
@@ -66,14 +70,17 @@ impl DebugInfo {
 }
 
 pub struct SchreibApp {
-    doc: Document,
+    pub(crate) doc: Document,
     path: Option<PathBuf>,
-    dirty: bool,
-    camera: Camera,
-    needs_fit: bool,
-    style: StrokeStyle,
+    pub(crate) dirty: bool,
+    pub(crate) history: History,
+    pub(crate) camera: Camera,
+    pub(crate) needs_fit: bool,
+    pub(crate) settings: Settings,
+    settings_path: Option<PathBuf>,
+    settings_dirty: Option<Instant>,
     pen: Option<PenInput>,
-    pen_backend: String,
+    pub(crate) pen_backend: String,
     active: Option<ActiveStroke>,
     meshes: HashMap<PageId, PageMesh>,
     next_revision: u64,
@@ -81,9 +88,12 @@ pub struct SchreibApp {
     touch_active: bool,
     pending: Option<PendingAction>,
     allow_close: bool,
-    status: Option<(String, bool, Instant)>,
+    pub(crate) status: Option<(String, bool, Instant)>,
     window_title: String,
-    debug: DebugInfo,
+    pub(crate) debug: DebugInfo,
+    /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
+    pub(crate) hex_input: String,
+    pub(crate) preset_name: String,
 }
 
 impl SchreibApp {
@@ -109,13 +119,20 @@ impl SchreibApp {
             }
         };
 
+        let settings_path = Settings::default_path();
+        let settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
+        tracing::info!(path = ?settings_path, "Einstellungen geladen");
+
         let mut app = Self {
             doc: Document::default(),
             path: None,
             dirty: false,
+            history: History::default(),
             camera: Camera::default(),
             needs_fit: true,
-            style: StrokeStyle::default(),
+            settings,
+            settings_path,
+            settings_dirty: None,
             pen,
             pen_backend,
             active: None,
@@ -127,7 +144,9 @@ impl SchreibApp {
             allow_close: false,
             status: None,
             window_title: String::new(),
-            debug: DebugInfo { show: true, ..Default::default() },
+            debug: DebugInfo::default(),
+            hex_input: String::new(),
+            preset_name: String::new(),
         };
         if let Some(path) = open_path {
             app.load(&path);
@@ -135,9 +154,29 @@ impl SchreibApp {
         app
     }
 
+    // ---------------------------------------------------------------- Einstellungen
+
+    /// Markiert die Einstellungen als geändert; gespeichert wird kurz danach gebündelt.
+    pub(crate) fn settings_changed(&mut self) {
+        self.settings_dirty.get_or_insert_with(Instant::now);
+    }
+
+    fn flush_settings(&mut self, force: bool) {
+        let Some(since) = self.settings_dirty else { return };
+        if !force && since.elapsed() < Duration::from_millis(800) {
+            return;
+        }
+        self.settings_dirty = None;
+        if let Some(path) = &self.settings_path
+            && let Err(e) = self.settings.save(path)
+        {
+            self.set_status(format!("Einstellungen konnten nicht gespeichert werden: {e}"), true);
+        }
+    }
+
     // ---------------------------------------------------------------- Dateien
 
-    fn set_status(&mut self, msg: impl Into<String>, error: bool) {
+    pub(crate) fn set_status(&mut self, msg: impl Into<String>, error: bool) {
         let msg = msg.into();
         if error {
             tracing::error!("{msg}");
@@ -152,6 +191,7 @@ impl SchreibApp {
         self.path = path;
         self.dirty = false;
         self.active = None;
+        self.history.clear();
         self.meshes.clear();
         self.needs_fit = true;
     }
@@ -178,7 +218,7 @@ impl SchreibApp {
 
     /// Speichert; fragt nach einem Pfad, wenn noch keiner bekannt ist oder `ask` gesetzt ist.
     /// Gibt `true` zurück, wenn gespeichert wurde.
-    fn save(&mut self, ask: bool) -> bool {
+    pub(crate) fn save(&mut self, ask: bool) -> bool {
         let path = match (&self.path, ask) {
             (Some(p), false) => p.clone(),
             _ => {
@@ -213,7 +253,7 @@ impl SchreibApp {
         }
     }
 
-    fn request(&mut self, ctx: &egui::Context, action: PendingAction) {
+    pub(crate) fn request(&mut self, ctx: &egui::Context, action: PendingAction) {
         if self.dirty {
             self.pending = Some(action);
         } else {
@@ -232,12 +272,43 @@ impl SchreibApp {
         }
     }
 
+    // ---------------------------------------------------------------- Rückgängig
+
+    fn invalidate(&mut self, pages: &BTreeSet<PageId>) {
+        for id in pages {
+            self.meshes.remove(id);
+        }
+    }
+
+    pub(crate) fn undo(&mut self) {
+        self.commit_stroke();
+        match self.history.undo(&mut self.doc) {
+            Some(Ok(pages)) => {
+                self.invalidate(&pages);
+                self.dirty = true;
+            }
+            Some(Err(e)) => self.set_status(format!("Rückgängig fehlgeschlagen: {e}"), true),
+            None => {}
+        }
+    }
+
+    pub(crate) fn redo(&mut self) {
+        match self.history.redo(&mut self.doc) {
+            Some(Ok(pages)) => {
+                self.invalidate(&pages);
+                self.dirty = true;
+            }
+            Some(Err(e)) => self.set_status(format!("Wiederholen fehlgeschlagen: {e}"), true),
+            None => {}
+        }
+    }
+
     // ---------------------------------------------------------------- Striche
 
-    fn page_mesh(&mut self, index: usize) -> Option<(u64, Arc<Mesh>)> {
+    fn page_mesh(&mut self, index: usize) -> Option<(u64, Arc<LayeredMesh>)> {
         let page = self.doc.pages.get(index)?;
         let entry = self.meshes.entry(page.id).or_insert_with(|| {
-            let mut mesh = Mesh::default();
+            let mut mesh = LayeredMesh::default();
             for item in page.visible_items() {
                 let Item::Stroke(s) = item;
                 tessellate::tessellate_stroke(&mut mesh, s, TessOptions::default());
@@ -249,33 +320,75 @@ impl SchreibApp {
         Some((entry.revision, Arc::clone(&entry.mesh)))
     }
 
+    fn units_per_screen_pt(&self) -> f32 {
+        1.0 / self.camera.zoom.max(f32::EPSILON)
+    }
+
     fn begin_stroke(&mut self, page: usize, source: InputSource, pointer_id: u32, start_ms: u32, p: StrokePoint) {
-        let mut stroke = Stroke::new(self.style.clone());
-        stroke.push(p, 0.0);
-        self.active = Some(ActiveStroke { page, stroke, source, pointer_id, start_ms, started: Instant::now() });
+        self.commit_stroke();
+        let mut stabilizer = Stabilizer::new(self.settings.smoothing, self.units_per_screen_pt());
+        let mut stroke = Stroke::new(self.settings.active_style());
+        if let Some(first) = stabilizer.push(p) {
+            stroke.push(first, 0.0);
+        }
+        self.active = Some(ActiveStroke {
+            page,
+            stroke,
+            stabilizer,
+            last_raw: p,
+            source,
+            pointer_id,
+            start_ms,
+            started: Instant::now(),
+        });
     }
 
     fn extend_stroke(&mut self, p: StrokePoint) {
-        let min = MIN_POINT_DISTANCE_SCREEN / self.camera.zoom.max(f32::EPSILON);
+        let min = MIN_POINT_DISTANCE_SCREEN * self.units_per_screen_pt();
         if let Some(a) = &mut self.active {
-            a.stroke.push(p, min);
+            a.last_raw = p;
+            if let Some(q) = a.stabilizer.push(p) {
+                a.stroke.push(q, min);
+            }
         }
     }
 
     fn commit_stroke(&mut self) {
-        let Some(active) = self.active.take() else { return };
+        let Some(mut active) = self.active.take() else { return };
+        if let Some(end) = active.stabilizer.finish(active.last_raw) {
+            active.stroke.push(end, 0.0);
+        }
         if active.stroke.points.is_empty() {
             return;
         }
+        active.stroke.points =
+            smoothing::smooth_points(&active.stroke.points, self.settings.smoothing, self.units_per_screen_pt());
+
         let Some(page) = self.doc.pages.get_mut(active.page) else { return };
-        // Mesh inkrementell erweitern statt die ganze Seite neu zu tessellieren.
-        if let Some(entry) = self.meshes.get_mut(&page.id) {
-            tessellate::tessellate_stroke(Arc::make_mut(&mut entry.mesh), &active.stroke, TessOptions::default());
-            entry.revision = self.next_revision;
-            self.next_revision += 1;
+        let page_id = page.id;
+        let layer = page.active_layer_mut();
+        let change = Change::InsertItems {
+            page: page_id,
+            layer: layer.id,
+            at: layer.items.len(),
+            items: vec![Item::Stroke(active.stroke.clone())],
+        };
+        match self.history.execute(&mut self.doc, Transaction::new(vec![change])) {
+            Ok(_) => {
+                // Netz inkrementell erweitern statt die ganze Seite neu zu tessellieren.
+                if let Some(entry) = self.meshes.get_mut(&page_id) {
+                    tessellate::tessellate_stroke(
+                        Arc::make_mut(&mut entry.mesh),
+                        &active.stroke,
+                        TessOptions::default(),
+                    );
+                    entry.revision = self.next_revision;
+                    self.next_revision += 1;
+                }
+                self.dirty = true;
+            }
+            Err(e) => self.set_status(format!("Strich konnte nicht übernommen werden: {e}"), true),
         }
-        page.active_layer_mut().items.push(Item::Stroke(active.stroke));
-        self.dirty = true;
     }
 
     // ---------------------------------------------------------------- Eingabe
@@ -283,12 +396,14 @@ impl SchreibApp {
     fn handle_native_pen(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot]) {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
-        pen.set_capture_rect(Some([
+        // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
+        let capture = (!ctx.any_popup_open() && self.pending.is_none()).then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
             canvas_rect.max.y * ppp,
-        ]));
+        ]);
+        pen.set_capture_rect(capture);
         let samples: Vec<PenSample> = pen.drain().collect();
         for s in samples {
             self.debug.record(s);
@@ -328,6 +443,8 @@ impl SchreibApp {
 
     /// Maus, Touchpad und (auf anderen Systemen) Stift über egui.
     fn handle_pointer(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot], response: &egui::Response) {
+        // Klicks, die ein Popup schließen, sollen nicht schreiben.
+        let blocked = ctx.any_popup_open() || self.pending.is_some();
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
@@ -337,7 +454,7 @@ impl SchreibApp {
                 },
                 egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } => {
                     if pressed {
-                        if self.touch_active || self.active.is_some() || !canvas_rect.contains(pos) {
+                        if blocked || self.touch_active || self.active.is_some() || !response.hovered() {
                             continue;
                         }
                         if let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, pos) {
@@ -378,7 +495,8 @@ impl SchreibApp {
         if !response.contains_pointer() && !self.touch_active {
             return;
         }
-        let (zoom, scroll, hover, multi) = ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos(), i.multi_touch()));
+        let (zoom, scroll, hover, multi) =
+            ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos(), i.multi_touch()));
         if (zoom - 1.0).abs() > f32::EPSILON {
             let anchor = multi.map(|m| m.center_pos).or(hover).unwrap_or(canvas_rect.center());
             self.camera.zoom_around(canvas_rect, anchor, zoom);
@@ -390,95 +508,6 @@ impl SchreibApp {
     }
 
     // ---------------------------------------------------------------- Darstellung
-
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
-        ui.horizontal_wrapped(|ui| {
-            if ui.button("Neu").on_hover_text("Strg+N").clicked() {
-                self.request(&ctx, PendingAction::New);
-            }
-            if ui.button("Öffnen …").on_hover_text("Strg+O").clicked() {
-                self.request(&ctx, PendingAction::Open);
-            }
-            if ui.button("Speichern").on_hover_text("Strg+S").clicked() {
-                self.save(false);
-            }
-            if ui.button("Speichern unter …").on_hover_text("Strg+Umschalt+S").clicked() {
-                self.save(true);
-            }
-            ui.separator();
-
-            let mut c = Color32::from_rgba_unmultiplied(
-                self.style.color.r,
-                self.style.color.g,
-                self.style.color.b,
-                self.style.color.a,
-            );
-            if ui.color_edit_button_srgba(&mut c).changed() {
-                let [r, g, b, a] = c.to_srgba_unmultiplied();
-                self.style.color = Rgba::with_alpha(r, g, b, a);
-            }
-            ui.label("Breite");
-            ui.add(egui::Slider::new(&mut self.style.width, 0.3..=12.0).suffix(" pt").max_decimals(1));
-            ui.label("Druck");
-            ui.add(egui::Slider::new(&mut self.style.pressure_sensitivity, 0.0..=1.0).max_decimals(2));
-            ui.separator();
-
-            if ui.button("−").on_hover_text("Verkleinern").clicked() {
-                self.camera.zoom = (self.camera.zoom / 1.25).max(canvas::MIN_ZOOM);
-            }
-            ui.label(format!("{:.0} %", self.camera.zoom * 100.0));
-            if ui.button("+").on_hover_text("Vergrößern").clicked() {
-                self.camera.zoom = (self.camera.zoom * 1.25).min(canvas::MAX_ZOOM);
-            }
-            if ui.button("Seitenbreite").on_hover_text("Strg+0").clicked() {
-                self.needs_fit = true;
-            }
-            ui.separator();
-            ui.toggle_value(&mut self.debug.show, "Stift-Diagnose");
-        });
-    }
-
-    fn status_bar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if let Some((msg, err, at)) = &self.status
-                && at.elapsed() < Duration::from_secs(8)
-            {
-                let color = if *err { ui.visuals().error_fg_color } else { ui.visuals().text_color() };
-                ui.colored_label(color, msg);
-                ui.separator();
-            }
-            let strokes: usize = self.doc.pages.iter().map(ink_core::Page::item_count).sum();
-            ui.label(format!("{} Seite(n), {strokes} Striche", self.doc.pages.len()));
-            if !self.debug.show {
-                return;
-            }
-            ui.separator();
-            ui.label(format!("Eingabe: {}", self.pen_backend));
-            ui.separator();
-            match &self.debug.last_sample {
-                Some(s) => {
-                    ui.label(format!(
-                        "{:?} · Druck {:.3}{} · Neigung {:+}°/{:+}° · {}{}· {} Hz",
-                        s.phase,
-                        s.pressure,
-                        if s.has_pressure { "" } else { " (geschätzt)" },
-                        s.tilt_x,
-                        s.tilt_y,
-                        if s.eraser { "RADIERER " } else { "" },
-                        if s.barrel { "Seitentaste " } else { "" },
-                        self.debug.sample_times.len(),
-                    ));
-                }
-                None => {
-                    ui.label("noch keine Stiftdaten");
-                }
-            }
-            ui.separator();
-            let pts = self.active.as_ref().map_or(0, |a| a.stroke.points.len());
-            ui.label(format!("Punkte aktiv: {pts} · Frame {:.1} ms", self.debug.frame_ms));
-        });
-    }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
@@ -526,8 +555,12 @@ impl SchreibApp {
 
         let wet = self.active.as_ref().and_then(|a| {
             let slot = slots.get(a.page)?;
-            let mut mesh = Mesh::default();
+            let mut mesh = LayeredMesh::default();
             tessellate::tessellate_stroke(&mut mesh, &a.stroke, TessOptions::default());
+            // Abstand zwischen geglättetem Punkt und Stiftspitze sichtbar überbrücken.
+            if let Some(last) = a.stroke.points.last() {
+                tessellate::tessellate_points(&mut mesh, &[*last, a.last_raw], &a.stroke.style, TessOptions::default());
+            }
             Some((
                 Arc::new(mesh),
                 PageView { origin: self.camera.page_origin_in_canvas(slot), zoom: self.camera.zoom },
@@ -551,9 +584,16 @@ impl SchreibApp {
     fn shortcuts(&mut self, ctx: &egui::Context) {
         use egui::{Key, KeyboardShortcut, Modifiers};
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
-        let save_as = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
-        if ctx.input_mut(|i| i.consume_shortcut(&save_as)) {
+        let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
+        // Längere Kombinationen zuerst prüfen, sonst gewinnt Strg+S vor Strg+Umschalt+S.
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
             self.save(true);
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::Z)) || i.consume_shortcut(&cmd(Key::Y))) {
+            self.redo();
+        }
+        if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Z))) {
+            self.undo();
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::S))) {
             self.save(false);
@@ -613,6 +653,10 @@ impl SchreibApp {
             self.window_title = title;
         }
     }
+
+    pub(crate) fn active_points(&self) -> usize {
+        self.active.as_ref().map_or(0, |a| a.stroke.points.len())
+    }
 }
 
 fn to_stroke_point(pt: ink_core::Point, s: &PenSample, t_ms: u32) -> StrokePoint {
@@ -627,27 +671,38 @@ impl eframe::App for SchreibApp {
             self.debug.frame_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
         }
 
-        if ctx.input(|i| i.viewport().close_requested()) && self.dirty && !self.allow_close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.pending = Some(PendingAction::Close);
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.commit_stroke();
+            self.flush_settings(true);
+            if self.dirty && !self.allow_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending = Some(PendingAction::Close);
+            }
         }
 
         self.shortcuts(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(2.0);
-            self.toolbar(ui);
+            crate::toolbar::file_row(self, ui);
+            ui.separator();
+            crate::toolbar::pen_row(self, ui);
             ui.add_space(2.0);
         });
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
 
         self.unsaved_dialog(&ctx);
         self.update_title(&ctx);
+        self.flush_settings(false);
 
-        // Status-Meldung nach Ablauf ausblenden.
-        if self.status.is_some() {
-            ctx.request_repaint_after(Duration::from_secs(1));
+        // Status-Meldung ausblenden bzw. gebündeltes Speichern der Einstellungen auslösen.
+        if self.status.is_some() || self.settings_dirty.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(500));
         }
+    }
+
+    fn on_exit(&mut self) {
+        self.flush_settings(true);
     }
 }

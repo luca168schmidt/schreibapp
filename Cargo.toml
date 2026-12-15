@@ -32,6 +32,7 @@ rfd = "0.18"
 raw-window-handle = "0.6"
 windows-sys = "0.61"
 tempfile = "3"
+directories = "6"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
