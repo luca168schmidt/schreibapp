@@ -104,6 +104,10 @@ pub(crate) enum Icon {
     Crop,
     Text,
     Ruler,
+    Laser,
+    Present,
+    ChevronLeft,
+    ChevronRight,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -397,6 +401,51 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 let b = a + (corners[3] - corners[0]) * len;
                 line(painter, &[a, b], Stroke::new(s.width * 0.8, color));
             }
+        }
+        Icon::Laser => {
+            // Schräger Stift, dessen Spitze rot leuchtet.
+            let tip = c + vec2(-w * 0.28, w * 0.28);
+            let end = c + vec2(w * 0.3, -w * 0.3);
+            line(painter, &[tip + vec2(w * 0.1, -w * 0.1), end], Stroke::new(w * 0.17, color));
+            let red = Color32::from_rgb(0xFF, 0x2D, 0x2D);
+            painter.circle_filled(tip, w * 0.2, red.gamma_multiply(0.25));
+            painter.circle_filled(tip, w * 0.11, red);
+        }
+        Icon::Present => {
+            // Bildschirm mit Wiedergabe-Dreieck.
+            let r = Rect::from_center_size(c - vec2(0.0, w * 0.06), vec2(w * 0.9, w * 0.62));
+            painter.rect_stroke(r, w * 0.06, s, egui::StrokeKind::Middle);
+            line(painter, &[pos2(c.x, r.bottom()), pos2(c.x, r.bottom() + w * 0.14)], s);
+            line(
+                painter,
+                &[
+                    pos2(c.x - w * 0.2, r.bottom() + w * 0.16),
+                    pos2(c.x + w * 0.2, r.bottom() + w * 0.16),
+                ],
+                s,
+            );
+            let k = r.center();
+            painter.add(Shape::convex_polygon(
+                vec![
+                    k + vec2(-w * 0.1, -w * 0.14),
+                    k + vec2(w * 0.15, 0.0),
+                    k + vec2(-w * 0.1, w * 0.14),
+                ],
+                color,
+                Stroke::NONE,
+            ));
+        }
+        Icon::ChevronLeft | Icon::ChevronRight => {
+            let d = if matches!(icon, Icon::ChevronLeft) { -1.0 } else { 1.0 };
+            line(
+                painter,
+                &[
+                    c + vec2(-d * w * 0.12, -w * 0.28),
+                    c + vec2(d * w * 0.16, 0.0),
+                    c + vec2(-d * w * 0.12, w * 0.28),
+                ],
+                s,
+            );
         }
         Icon::Text => {
             let a = w * 0.3;

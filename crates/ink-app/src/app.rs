@@ -1,6 +1,7 @@
 //! Hauptfenster der Schreibapp.
 
 mod insert;
+mod laser;
 mod lasso;
 mod ruler;
 mod templates_ui;
@@ -241,6 +242,10 @@ pub struct SchreibApp {
     /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
     ruler: Option<ruler::Ruler>,
     ruler_drag: Option<ruler::RulerDrag>,
+    /// Laserpointer-Spuren.
+    laser: laser::Laser,
+    /// Präsentationsmodus aktiv.
+    presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
     pub(crate) template_dialog: Option<ink_core::templates::Template>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
@@ -342,6 +347,8 @@ impl SchreibApp {
             template_dialog: None,
             ruler: None,
             ruler_drag: None,
+            laser: laser::Laser::default(),
+            presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -1582,6 +1589,15 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    if !s.eraser && self.settings.tool == Tool::Laser {
+                        self.laser_down(
+                            canvas_rect,
+                            screen,
+                            InputSource::NativePen,
+                            u64::from(s.pointer_id),
+                        );
+                        continue;
+                    }
                     if !s.eraser
                         && self.ruler_down(
                             canvas_rect,
@@ -1618,6 +1634,14 @@ impl SchreibApp {
                     }
                 }
                 PenPhase::Move | PenPhase::Up | PenPhase::Cancel => {
+                    if self.laser_active(InputSource::NativePen, u64::from(s.pointer_id)) {
+                        if s.phase == PenPhase::Move {
+                            self.laser_move(canvas_rect, screen);
+                        } else {
+                            self.laser_up();
+                        }
+                        continue;
+                    }
                     if self.ruler_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
                         if s.phase == PenPhase::Move {
                             self.ruler_move(canvas_rect, screen);
@@ -1671,7 +1695,8 @@ impl SchreibApp {
                         self.commit_stroke();
                     }
                 }
-                PenPhase::Hover | PenPhase::Leave => {}
+                PenPhase::Hover => self.laser.hover = Some(screen),
+                PenPhase::Leave => self.laser.hover = None,
             }
             self.eraser_hover =
                 (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen))
@@ -1729,6 +1754,10 @@ impl SchreibApp {
                         {
                             continue;
                         }
+                        if self.settings.tool == Tool::Laser {
+                            self.laser_down(canvas_rect, pos, InputSource::Pointer, 0);
+                            continue;
+                        }
                         if self.ruler_down(canvas_rect, pos, InputSource::Pointer, 0) {
                             continue;
                         }
@@ -1774,9 +1803,15 @@ impl SchreibApp {
                         self.lasso_up();
                     } else if self.ruler_dragging(InputSource::Pointer, 0) {
                         self.ruler_up();
+                    } else if self.laser_active(InputSource::Pointer, 0) {
+                        self.laser_up();
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if self.laser_active(InputSource::Pointer, 0) {
+                        self.laser_move(canvas_rect, pos);
+                        continue;
+                    }
                     if self.ruler_dragging(InputSource::Pointer, 0) {
                         self.ruler_move(canvas_rect, pos);
                         continue;
@@ -1813,6 +1848,9 @@ impl SchreibApp {
                     }
                 }
                 egui::Event::PointerGone => {
+                    if self.laser_active(InputSource::Pointer, 0) {
+                        self.laser_up();
+                    }
                     if self
                         .lasso
                         .as_ref()
@@ -1839,8 +1877,9 @@ impl SchreibApp {
             }
         }
 
-        // Radierer-Cursor für die Maus.
+        // Radierer-Cursor und Laserpunkt für die Maus.
         if self.pen.is_none() || !self.pen.as_ref().is_some_and(PenInput::pen_in_range) {
+            self.laser.hover = response.hover_pos();
             self.eraser_hover = if self.settings.tool == Tool::Eraser {
                 response.hover_pos()
             } else {
@@ -1898,6 +1937,7 @@ impl SchreibApp {
             self.tab.camera.fit_width(canvas_rect, doc_size);
             self.tab.needs_fit = false;
         }
+        self.present_fit(canvas_rect, &slots);
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
@@ -2086,6 +2126,7 @@ impl SchreibApp {
         self.ruler_overlay(&painter, canvas_rect);
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
+        self.laser_overlay(&ctx, &painter, canvas_rect);
         self.eraser_preview(&ctx, canvas_rect);
     }
 
@@ -2382,6 +2423,35 @@ impl eframe::App for SchreibApp {
                     true,
                 ),
             }
+        }
+
+        self.presentation_keys(&ctx);
+        if !self.presenting()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::F5))
+            && !self.show_library
+            && !self.tab.is_placeholder()
+        {
+            self.toggle_presentation(&ctx);
+        }
+        if self.presenting() && (self.show_library || self.tab.is_placeholder()) {
+            self.toggle_presentation(&ctx);
+        }
+        if self.presenting() {
+            egui::Panel::top("praesentation")
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::BAR)
+                        .inner_margin(egui::Margin::symmetric(8, 3)),
+                )
+                .show(ui, |ui| crate::toolbar::presentation_bar(self, ui));
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.canvas(ui));
+            self.pdf.end_frame();
+            self.autosave(&ctx);
+            self.update_title(&ctx);
+            self.flush_settings(false);
+            return;
         }
 
         egui::Panel::top("tabs")

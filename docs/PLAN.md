@@ -526,3 +526,8 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - Symbol in der Werkzeugleiste blendet ein 20 × 1,8 cm großes Lineal mittig in der Ansicht ein (mm/cm-Skala, Winkelanzeige). Es gehört nicht zum Dokument und wird nicht gespeichert oder exportiert.
 - Mitte ziehen (Stift, Maus oder Finger) verschiebt es; der runde Knopf am rechten Ende dreht es, nahe Vielfachen von 15° rastet es ein (±2°).
 - Ein Strich, der innerhalb von 18 Bildschirmpixeln einer Längskante beginnt, wird auf diese Kante projiziert und bleibt exakt gerade. Die Formerkennung durch Halten ist für solche Striche aus.
+
+**Laserpointer und Präsentationsmodus**
+- Laser ist ein eigenes Werkzeug (Symbol neben dem Lineal). Die Spur leuchtet rot, bleibt nach dem Absetzen 0,7 s stehen und blendet in 0,6 s aus. Beim Schweben zeigt ein roter Punkt, wohin der Stift zeigt. Spuren liegen in Dokumentkoordinaten (wandern beim Scrollen mit), werden aber nie gespeichert, exportiert oder ins Undo aufgenommen. Die Stift-Rückseite radiert weiterhin.
+- Präsentieren (Bildschirm-Symbol rechts, ⋯-Menü oder F5): Vollbild, Tabs, Seitenleiste und große Werkzeugleiste verschwinden; übrig bleibt eine schmale Leiste mit Laser, Stift, Radierer, Seite vor/zurück und „Beenden“. Es wird immer eine ganze Seite eingepasst (auch neu, sobald das Vollbild seine endgültige Größe hat). Pfeiltasten, Bild↑/↓ und Leertaste blättern, Esc beendet. Startet mit dem Laser; beim Beenden kommen das vorige Werkzeug und die vorige Ansicht zurück.
+- Die schmale Leiste bleibt sichtbar, weil der Stift-Capture über der Seite keine schwebenden Knöpfe erreicht (siehe 8.6).

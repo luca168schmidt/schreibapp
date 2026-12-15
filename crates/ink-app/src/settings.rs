@@ -85,6 +85,8 @@ pub enum Tool {
     Eraser,
     Lasso,
     Text,
+    /// Laserpointer: leuchtende Spur, die verblasst (wird nicht gespeichert).
+    Laser,
 }
 
 /// Wie der Radierer-Kreis angezeigt wird.

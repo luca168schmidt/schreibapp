@@ -171,9 +171,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         {
             app.toggle_ruler();
         }
+        laser_button(app, ui);
         divider(ui);
 
-        if app.settings.tool != Tool::Eraser {
+        if !matches!(app.settings.tool, Tool::Eraser | Tool::Laser) {
             color_row(app, ui);
         }
         if app.settings.tool == Tool::Lasso {
@@ -184,6 +185,13 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.x = 2.0;
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
             popover(&more, |ui| more_menu(app, ui));
+            if icon_button(ui, Icon::Present, false)
+                .on_hover_text("Präsentieren (F5) – Vollbild, Laserpointer, Esc beendet")
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                app.toggle_presentation(&ctx);
+            }
             let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
             if has_pdf {
                 let search =
@@ -290,6 +298,66 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 /// „⋯“-Menü: Datei, Import/Export, Ansicht.
+fn laser_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let on = app.settings.tool == Tool::Laser;
+    if icon_button(ui, Icon::Laser, on)
+        .on_hover_text("Laserpointer – leuchtende Spur, die nach kurzer Zeit verschwindet")
+        .clicked()
+        && !on
+    {
+        app.set_tool(Tool::Laser);
+        egui::Popup::close_all(ui.ctx());
+    }
+}
+
+/// Schmale Leiste im Präsentationsmodus: Laser, Stift, Radierer, Blättern, Beenden.
+pub(crate) fn presentation_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        laser_button(app, ui);
+        let pen = app.settings.active_pen;
+        let pen_on = app.settings.tool == Tool::Pen;
+        let tip = app
+            .settings
+            .pens
+            .iter()
+            .find(|s| s.pen == pen)
+            .map_or(egui::Color32::BLACK, |s| to_color32(s.color).to_opaque());
+        if icon_button(ui, pen_icon(pen, tip), pen_on)
+            .on_hover_text("Stift")
+            .clicked()
+        {
+            app.set_tool(Tool::Pen);
+        }
+        let er = app.settings.tool == Tool::Eraser;
+        if icon_button(ui, Icon::Eraser, er).on_hover_text("Radierer").clicked() {
+            app.set_tool(Tool::Eraser);
+        }
+        divider(ui);
+        let n = app.tab.doc.pages.len();
+        let cur = app.tab.current_page.min(n.saturating_sub(1));
+        if icon_button(ui, Icon::ChevronLeft, false)
+            .on_hover_text("Vorige Seite (←)")
+            .clicked()
+        {
+            app.present_step(-1);
+        }
+        ui.label(format!("{} / {}", cur + 1, n.max(1)));
+        if icon_button(ui, Icon::ChevronRight, false)
+            .on_hover_text("Nächste Seite (→, Leertaste)")
+            .clicked()
+        {
+            app.present_step(1);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Präsentation beenden (Esc)").clicked() {
+                let ctx = ui.ctx().clone();
+                app.toggle_presentation(&ctx);
+            }
+        });
+    });
+}
+
 fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let mut close = false;
@@ -336,6 +404,13 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         close = true;
         app.open_template_dialog();
+    }
+    if ui
+        .add(egui::Button::new("Präsentieren").shortcut_text("F5"))
+        .clicked()
+    {
+        close = true;
+        app.toggle_presentation(&ctx);
     }
     pdf_menu(app, ui, &mut close);
     ui.separator();
