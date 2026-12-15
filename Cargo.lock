@@ -1632,6 +1632,7 @@ dependencies = [
  "ink-core",
  "ink-format",
  "ink-input",
+ "ink-pdf",
  "ink-render",
  "rfd",
  "serde",

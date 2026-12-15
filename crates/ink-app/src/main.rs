@@ -7,6 +7,7 @@ mod app;
 mod canvas;
 mod latency;
 mod pages_ui;
+mod pdf_view;
 mod settings;
 mod toolbar;
 

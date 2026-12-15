@@ -15,6 +15,7 @@ ink-core.workspace = true
 ink-format.workspace = true
 ink-input.workspace = true
 ink-render.workspace = true
+ink-pdf.workspace = true
 eframe.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true

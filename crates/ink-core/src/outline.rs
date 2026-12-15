@@ -12,7 +12,10 @@ use crate::tessellate::radius_at;
 /// Teilform eines Strich-Umrisses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
-    Disc { center: Point, radius: f32 },
+    Disc {
+        center: Point,
+        radius: f32,
+    },
     /// Viereck, gegen den Uhrzeigersinn (in y-nach-unten-Koordinaten mathematisch negativ;
     /// entscheidend ist nur, dass alle Formen gleich orientiert sind).
     Quad([Point; 4]),
@@ -58,7 +61,12 @@ pub fn stroke_shapes(stroke: &Stroke) -> Vec<Shape> {
         let n = dir.perp();
         let left = n * cos_a + dir * sin_a;
         let right = n * (-cos_a) + dir * sin_a;
-        let mut q = [p0 + left * r0, p1 + left * r1, p1 + right * r1, p0 + right * r0];
+        let mut q = [
+            p0 + left * r0,
+            p1 + left * r1,
+            p1 + right * r1,
+            p0 + right * r0,
+        ];
         if signed_area(&q) < 0.0 {
             q.reverse();
         }
@@ -103,8 +111,20 @@ mod tests {
             s.push(StrokePoint::new(x, y, 0.3 + 0.2 * i as f32), i as f32);
         }
         let shapes = stroke_shapes(&s);
-        assert_eq!(shapes.iter().filter(|s| matches!(s, Shape::Disc { .. })).count(), 4);
-        assert_eq!(shapes.iter().filter(|s| matches!(s, Shape::Quad(_))).count(), 3);
+        assert_eq!(
+            shapes
+                .iter()
+                .filter(|s| matches!(s, Shape::Disc { .. }))
+                .count(),
+            4
+        );
+        assert_eq!(
+            shapes
+                .iter()
+                .filter(|s| matches!(s, Shape::Quad(_)))
+                .count(),
+            3
+        );
         for sh in &shapes {
             if let Shape::Quad(q) = sh {
                 assert!(signed_area(q) > 0.0);

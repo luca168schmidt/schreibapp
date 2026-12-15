@@ -154,6 +154,10 @@ pub struct SchreibApp {
     /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
     pub(crate) hex_input: String,
     pub(crate) preset_name: String,
+    /// PDF-Hintergründe, Import/Export/Suche.
+    pub(crate) pdf: crate::pdf_view::PdfView,
+    /// Eingabefeld der PDF-Suche.
+    pub(crate) search_input: String,
 }
 
 impl SchreibApp {
@@ -227,6 +231,8 @@ impl SchreibApp {
             debug: DebugInfo::default(),
             hex_input: String::new(),
             preset_name: String::new(),
+            pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
+            search_input: String::new(),
         };
         if let Some(log) = &mut app.latency {
             log.header(&format!(
@@ -241,7 +247,15 @@ impl SchreibApp {
             app.set_status(msg, false);
         }
         if let Some(path) = open_path {
-            app.load(&path);
+            let is_pdf = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+            if is_pdf {
+                app.import_pdf(&path);
+            } else {
+                app.load(&path);
+            }
         }
         app
     }
@@ -292,6 +306,116 @@ impl SchreibApp {
         self.history.clear();
         self.meshes.clear();
         self.needs_fit = true;
+        self.page_selection.clear();
+        self.current_page = 0;
+        self.pdf.document_changed();
+    }
+
+    /// Ist das Dokument leer und unverändert (eine leere Seite, nie gespeichert)?
+    fn is_pristine(&self) -> bool {
+        self.path.is_none()
+            && !self.dirty
+            && self.doc.pages.len() == 1
+            && self.doc.pages.iter().all(|p| p.item_count() == 0)
+    }
+
+    /// „PDF importieren“: leeres Dokument → wird zur PDF; sonst werden die
+    /// PDF-Seiten nach der aktuellen Seite eingefügt (ein Undo-Schritt).
+    pub(crate) fn import_pdf_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PDF", &["pdf"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.import_pdf(&path);
+    }
+
+    pub(crate) fn import_pdf(&mut self, path: &Path) {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.set_status(format!("PDF konnte nicht gelesen werden: {e}"), true);
+                return;
+            }
+        };
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Import.pdf")
+            .to_owned();
+        let stem = path
+            .file_stem()
+            .and_then(|n| n.to_str())
+            .unwrap_or("Import")
+            .to_owned();
+        let pristine = self.is_pristine();
+        let new_pages = match crate::pdf_view::pages_for_pdf(&mut self.doc, &name, bytes) {
+            Ok(p) => p,
+            Err(e) => {
+                self.set_status(format!("PDF-Import fehlgeschlagen: {e}"), true);
+                return;
+            }
+        };
+        let n = new_pages.len();
+        if pristine {
+            let mut doc = std::mem::take(&mut self.doc);
+            doc.pages = new_pages;
+            doc.title = stem;
+            self.reset_document(doc, None);
+            self.dirty = true;
+        } else {
+            let at = (self.current_page + 1).min(self.doc.pages.len());
+            let changes = new_pages
+                .into_iter()
+                .enumerate()
+                .map(|(k, page)| Change::InsertPage {
+                    at: at + k,
+                    page: Box::new(page),
+                })
+                .collect();
+            self.apply(Transaction::new(changes), "PDF importieren");
+            self.scroll_to_page(at);
+        }
+        self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+    }
+
+    /// Export als PDF oder PNG im Hintergrund.
+    pub(crate) fn export_dialog(&mut self, kind: ink_pdf::ExportKind) {
+        let (ext, filter) = match kind {
+            ink_pdf::ExportKind::Pdf(_) => ("pdf", "PDF"),
+            ink_pdf::ExportKind::Png { .. } => ("png", "PNG-Bild"),
+        };
+        let suffix = match &kind {
+            ink_pdf::ExportKind::Png { page, .. } => format!(" – Seite {}", page + 1),
+            ink_pdf::ExportKind::Pdf(_) => String::new(),
+        };
+        let Some(mut path) = rfd::FileDialog::new()
+            .add_filter(filter, &[ext])
+            .set_file_name(format!("{}{suffix}.{ext}", self.doc.title))
+            .save_file()
+        else {
+            return;
+        };
+        if path.extension().is_none() {
+            path.set_extension(ext);
+        }
+        self.commit_stroke();
+        self.end_erase();
+        self.finish_background_preview();
+        match self.pdf.export(self.doc.clone(), kind, path) {
+            Ok(()) => self.set_status("Exportiere …", false),
+            Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
+        }
+    }
+
+    /// Springt zum Suchtreffer `i`.
+    pub(crate) fn show_hit(&mut self, i: usize) {
+        if let Some(h) = self.pdf.hits.get(i) {
+            self.pdf.hit_cursor = i;
+            let page = h.page_index;
+            self.scroll_to_page(page);
+        }
     }
 
     fn load(&mut self, path: &Path) {
@@ -984,6 +1108,18 @@ impl SchreibApp {
                 Color32::from_black_alpha(60),
             );
             painter.rect_filled(screen, 0.0, Color32::from_rgb(paper.r, paper.g, paper.b));
+            self.pdf.paint_page(
+                &painter,
+                &self.doc,
+                page,
+                crate::pdf_view::OnScreen {
+                    screen,
+                    clip: canvas_rect,
+                    zoom: self.camera.zoom,
+                    ppp: ctx.pixels_per_point(),
+                    priority: 0,
+                },
+            );
             let visible = screen.intersect(canvas_rect);
             let (w, h) = page.size.dimensions();
             let to_page = |p: Pos2| {
@@ -999,6 +1135,20 @@ impl SchreibApp {
                 screen,
                 ink_core::Rect::new(to_page(visible.min), to_page(visible.max)),
             );
+            for (active, r) in self.pdf.hits_on(slot.index) {
+                let z = self.camera.zoom;
+                let rect = Rect::from_min_max(
+                    Pos2::new(screen.min.x + r[0] * z, screen.min.y + r[1] * z),
+                    Pos2::new(screen.min.x + r[2] * z, screen.min.y + r[3] * z),
+                )
+                .expand(1.5);
+                let fill = if active {
+                    Color32::from_rgba_unmultiplied(255, 140, 0, 110)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 220, 0, 90)
+                };
+                painter.rect_filled(rect, 2.0, fill);
+            }
             let chunks = self.page_chunks(slot.index);
             pages.push(PageDraw {
                 chunks,
@@ -1319,7 +1469,39 @@ impl eframe::App for SchreibApp {
         if !ctx.input(|i| i.pointer.any_down()) {
             self.finish_background_preview();
         }
+        for n in self.pdf.begin_frame(&ctx, &self.doc) {
+            match n {
+                crate::pdf_view::PdfNotice::Info(m) => self.set_status(m, false),
+                crate::pdf_view::PdfNotice::Error(m) => self.set_status(m, true),
+            }
+        }
         self.shortcuts(&ctx);
+        // Dateien ins Fenster ziehen: PDF importieren, Notiz öffnen.
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .filter(|p| !p.as_os_str().is_empty())
+                .collect()
+        });
+        for path in dropped {
+            match path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase)
+            {
+                Some(e) if e == "pdf" => self.import_pdf(&path),
+                Some(e) if e == ink_format::EXTENSION => {
+                    if self.dirty {
+                        self.set_status("Bitte erst speichern, dann die Notiz hineinziehen", true);
+                    } else {
+                        self.load(&path);
+                    }
+                }
+                _ => self.set_status("Nur .pdf und .snote können hineingezogen werden", true),
+            }
+        }
 
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.add_space(2.0);
@@ -1339,6 +1521,7 @@ impl eframe::App for SchreibApp {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
 
+        self.pdf.end_frame();
         self.unsaved_dialog(&ctx);
         self.update_title(&ctx);
         self.flush_settings(false);

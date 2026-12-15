@@ -387,8 +387,16 @@ mod tests {
     fn roundtrip_keeps_pdf_assets_and_drops_unused() {
         use ink_core::asset::{Asset, AssetKind};
         let mut doc = sample_doc();
-        let used = doc.add_asset(Asset::new(AssetKind::Pdf, "skript.pdf", b"%PDF-1.7 A".to_vec()));
-        let _unused = doc.add_asset(Asset::new(AssetKind::Pdf, "alt.pdf", b"%PDF-1.7 B".to_vec()));
+        let used = doc.add_asset(Asset::new(
+            AssetKind::Pdf,
+            "skript.pdf",
+            b"%PDF-1.7 A".to_vec(),
+        ));
+        let _unused = doc.add_asset(Asset::new(
+            AssetKind::Pdf,
+            "alt.pdf",
+            b"%PDF-1.7 B".to_vec(),
+        ));
         doc.pages[0].background = Background::Pdf {
             asset: used.clone(),
             page: 2,
@@ -436,7 +444,10 @@ mod tests {
             ("document.json", evil.as_bytes()),
             (&pp, &page),
         ]);
-        assert!(matches!(read_from(Cursor::new(buf)), Err(FormatError::CorruptAsset(_))));
+        assert!(matches!(
+            read_from(Cursor::new(buf)),
+            Err(FormatError::CorruptAsset(_))
+        ));
     }
 
     #[test]

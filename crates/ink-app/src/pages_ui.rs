@@ -80,14 +80,21 @@ pub fn paint_paper(
 enum PageAction {
     Show(usize),
     /// Auswahl ändern: `toggle` (Strg/Auswahlmodus) oder `range` (Umschalt).
-    Select { index: usize, toggle: bool, range: bool },
+    Select {
+        index: usize,
+        toggle: bool,
+        range: bool,
+    },
     DuplicateSelection,
     DeleteSelection,
     ClearSelection,
     InsertAt(usize),
     Duplicate(usize),
     Delete(usize),
-    Move { from: usize, to: usize },
+    Move {
+        from: usize,
+        to: usize,
+    },
 }
 
 fn run(app: &mut SchreibApp, action: PageAction) {
@@ -251,6 +258,19 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         );
                     }
                     painter.rect_filled(rect, 1.0, to_color32(paper));
+                    let ppp = ui.ctx().pixels_per_point();
+                    app.pdf.paint_page(
+                        &painter,
+                        &app.doc,
+                        page,
+                        crate::pdf_view::OnScreen {
+                            screen: rect,
+                            clip: painter.clip_rect(),
+                            zoom: scale,
+                            ppp,
+                            priority: 3,
+                        },
+                    );
                     paint_paper(
                         &painter,
                         page.background.template(),
@@ -272,7 +292,10 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             pages: vec![PageDraw {
                                 chunks,
                                 view: PageView {
-                                    origin: [rect.min.x - visible.min.x, rect.min.y - visible.min.y],
+                                    origin: [
+                                        rect.min.x - visible.min.x,
+                                        rect.min.y - visible.min.y,
+                                    ],
                                     zoom: scale,
                                 },
                             }],
@@ -292,8 +315,14 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         let c = Pos2::new(rect.max.x - 10.0, rect.min.y + 10.0);
                         painter.circle_filled(c, 8.0, ui.visuals().selection.bg_fill);
                         let mark = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
-                        painter.line_segment([c + Vec2::new(-4.0, 0.0), c + Vec2::new(-1.0, 3.0)], mark);
-                        painter.line_segment([c + Vec2::new(-1.0, 3.0), c + Vec2::new(4.0, -3.0)], mark);
+                        painter.line_segment(
+                            [c + Vec2::new(-4.0, 0.0), c + Vec2::new(-1.0, 3.0)],
+                            mark,
+                        );
+                        painter.line_segment(
+                            [c + Vec2::new(-1.0, 3.0), c + Vec2::new(4.0, -3.0)],
+                            mark,
+                        );
                     }
                     // Ablagemarke beim Umsortieren per Ziehen.
                     if resp.dnd_hover_payload::<usize>().is_some() {
@@ -525,7 +554,11 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     ui.selectable_value(&mut app.color_edit_lines, true, "Linien");
                 });
                 let lines = app.color_edit_lines;
-                let current = if lines { tpl.line_color } else { tpl.paper_color };
+                let current = if lines {
+                    tpl.line_color
+                } else {
+                    tpl.paper_color
+                };
                 let mut c = to_color32(current);
                 if egui::color_picker::color_picker_color32(
                     ui,

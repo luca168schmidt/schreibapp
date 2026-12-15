@@ -403,7 +403,10 @@ mod tests {
         }
         let hgt = page.size.dimensions().1;
         let content = a4 - 100.0;
-        assert!(hgt <= content + (MAX_EMPTY_PAGES + 1.25) * a4 + 0.01, "{hgt}");
+        assert!(
+            hgt <= content + (MAX_EMPTY_PAGES + 1.25) * a4 + 0.01,
+            "{hgt}"
+        );
         assert!(hgt >= content + MAX_EMPTY_PAGES * a4 - 0.01, "{hgt}");
         // Feste Formate wachsen nie.
         assert!(!grow_endless(&mut d.pages[0], 5000.0, Some(5000.0)));
@@ -413,18 +416,29 @@ mod tests {
     fn orientation_and_custom_size_keep_content_and_undo() {
         let mut d = doc3();
         let mut h = History::default();
-        let strokes_before = d.pages[0].layers.iter().map(|l| l.items.len()).sum::<usize>();
+        let strokes_before = d.pages[0]
+            .layers
+            .iter()
+            .map(|l| l.items.len())
+            .sum::<usize>();
         let quer = PageSize::A4.oriented(true);
         assert!(quer.is_landscape());
         assert_eq!(quer.describe(), "A4 quer");
         assert_eq!(quer.oriented(false), PageSize::A4);
         run(&mut d, &mut h, |d| set_size(d, &[0], quer));
         assert_eq!(d.pages[0].size, quer);
-        let custom = PageSize::from_dimensions(100.0 * crate::document::PT_PER_MM, 80.0 * crate::document::PT_PER_MM);
+        let custom = PageSize::from_dimensions(
+            100.0 * crate::document::PT_PER_MM,
+            80.0 * crate::document::PT_PER_MM,
+        );
         assert_eq!(custom.describe(), "100 × 80 mm");
         run(&mut d, &mut h, |d| set_size(d, &[0], custom));
         assert_eq!(d.pages[0].size, custom);
-        let strokes_after = d.pages[0].layers.iter().map(|l| l.items.len()).sum::<usize>();
+        let strokes_after = d.pages[0]
+            .layers
+            .iter()
+            .map(|l| l.items.len())
+            .sum::<usize>();
         assert_eq!(strokes_before, strokes_after);
         h.undo(&mut d);
         h.undo(&mut d);
@@ -459,7 +473,10 @@ mod tests {
             prev.set(&mut d, &[0, 1], &t);
         }
         assert!(prev.is_active());
-        assert_eq!(d.pages[0].background.template().paper_color, crate::Rgba::rgb(200, 200, 200));
+        assert_eq!(
+            d.pages[0].background.template().paper_color,
+            crate::Rgba::rgb(200, 200, 200)
+        );
         let tx = prev.finish(&d);
         assert_eq!(tx.changes.len(), 2);
         h.record_applied(tx);
@@ -482,14 +499,20 @@ mod tests {
         // Duplizieren von 0 und 2 → Kopien hinter Seite 2, in Reihenfolge.
         run(&mut d, &mut h, |d| duplicate_many(d, &[2, 0, 2]).unwrap());
         assert_eq!(d.pages.len(), 6);
-        assert_eq!(d.pages[3].layers[0].items.len(), d.pages[0].layers[0].items.len());
+        assert_eq!(
+            d.pages[3].layers[0].items.len(),
+            d.pages[0].layers[0].items.len()
+        );
         assert_ne!(d.pages[3].id, ids[0]);
         assert_eq!(d.pages[5].id, ids[3]);
         h.undo(&mut d);
         assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
         // Löschen von 1 und 3 in einem Schritt, Undo stellt Reihenfolge wieder her.
         run(&mut d, &mut h, |d| delete_many(d, &[3, 1, 99]).unwrap());
-        assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), vec![ids[0], ids[2]]);
+        assert_eq!(
+            d.pages.iter().map(|p| p.id).collect::<Vec<_>>(),
+            vec![ids[0], ids[2]]
+        );
         h.undo(&mut d);
         assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
         // Alle Seiten löschen geht nicht.

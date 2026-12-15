@@ -88,6 +88,8 @@ pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
         crate::pages_ui::page_menu(app, ui);
         ui.separator();
+        pdf_controls(app, ui);
+        ui.separator();
         if ui
             .toggle_value(&mut app.settings.show_diagnostics, "Stift-Diagnose")
             .changed()
@@ -95,6 +97,93 @@ pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.settings_changed();
         }
     });
+}
+
+/// PDF importieren, exportieren, durchsuchen.
+fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let why = app.pdf.unavailable.clone();
+    let ok = app.pdf.available();
+    let hover = |r: egui::Response, text: &str| match &why {
+        Some(w) => r.on_disabled_hover_text(w.as_str()),
+        None => r.on_hover_text(text),
+    };
+    if hover(
+        ui.add_enabled(ok, egui::Button::new("PDF importieren …")),
+        "PDF öffnen: in ein leeres Dokument oder nach der aktuellen Seite einfügen",
+    )
+    .clicked()
+    {
+        app.import_pdf_dialog();
+    }
+    let cur = app.current_page;
+    let sel = app.selected_indices();
+    ui.add_enabled_ui(ok, |ui| {
+        MenuButton::new("Exportieren …")
+            .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
+            .ui(ui, |ui| {
+                if ui.button("Als PDF (alle Seiten)").clicked() {
+                    app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default()));
+                }
+                let (label, pages) = if sel.len() > 1 {
+                    (
+                        format!("Als PDF ({} ausgewählte Seiten)", sel.len()),
+                        sel.clone(),
+                    )
+                } else {
+                    (format!("Als PDF (nur Seite {})", cur + 1), vec![cur])
+                };
+                if ui.button(label).clicked() {
+                    app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
+                        pages: Some(pages),
+                    }));
+                }
+                ui.separator();
+                for (label, dpi) in [
+                    ("Seite als PNG (150 dpi)", 150.0),
+                    ("Seite als PNG (300 dpi)", 300.0),
+                ] {
+                    if ui.button(label).clicked() {
+                        app.export_dialog(ink_pdf::ExportKind::Png { page: cur, dpi });
+                    }
+                }
+            });
+    });
+    if ok && !app.doc.used_assets().is_empty() {
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut app.search_input)
+                .hint_text("Im PDF suchen")
+                .desired_width(130.0),
+        );
+        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if enter || ui.button("Suchen").clicked() {
+            let q = app.search_input.clone();
+            if let Err(e) = app.pdf.search(&app.doc, &q) {
+                app.set_status(e, true);
+            }
+        }
+        let n = app.pdf.hits.len();
+        if app.pdf.searching {
+            ui.spinner();
+        } else if n > 0 {
+            if ui
+                .small_button("<")
+                .on_hover_text("Vorheriger Treffer")
+                .clicked()
+            {
+                let i = (app.pdf.hit_cursor + n - 1) % n;
+                app.show_hit(i);
+            }
+            ui.label(format!("{}/{n}", app.pdf.hit_cursor + 1));
+            if ui
+                .small_button(">")
+                .on_hover_text("Nächster Treffer")
+                .clicked()
+            {
+                let i = (app.pdf.hit_cursor + 1) % n;
+                app.show_hit(i);
+            }
+        }
+    }
 }
 
 pub fn pen_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
