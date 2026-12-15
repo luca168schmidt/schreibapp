@@ -480,3 +480,12 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 | pdfium-DLL-Verteilung | `xtask fetch-pdfium`, DLL neben der .exe, klare Fehlermeldung wenn sie fehlt |
 | Große PDFs (> 500 Seiten) | Tiles + LRU-Cache mit Speichergrenze, Seiten lazy laden, Thumbnails im Hintergrund |
 | Umfang | Meilensteine strikt nacheinander; Zusatzfunktionen nur, wenn Kern stabil |
+
+### 8.6 Eigene Entscheidungen zu M7 (15.12.2026, Luca: „Kannst weiter machen“)
+
+**Formerkennung (halten)**
+- Auslöser: Stift am Strichende ≥ 450 ms innerhalb von 2,5 Bildschirmpunkten stillhalten (wie GoodNotes). Ohne Halten bleibt jeder Strich Freihand, damit normale Schrift nie versehentlich einrastet.
+- Erkannt werden Linie (rastet bei ±6° waagerecht/senkrecht ein), Pfeil (in einem Zug gezeichnet), Kreis/Ellipse (Ellipse rastet bei ±8° achsparallel ein, fast runde Ellipsen werden Kreise), Dreieck, Rechteck (Winkel nahe 90° → exaktes Rechteck) und Vielecke bis 8 Ecken. Ellipsenradien kommen aus einer Kleinste-Quadrate-Anpassung, Vielecke mit ≥ 5 Ecken müssen deutlich besser passen als die Ellipse.
+- Formen bleiben normale Striche (gleicher Stift, Farbe, mittlerer Druck). Radierer, Export, Undo und später das Lasso funktionieren damit ohne Sonderfälle. Ein Undo nimmt den ganzen Strich zurück.
+- Nach dem Einrasten folgt der Strich dem Stift nicht mehr. Glättung und Durchstreichen-Geste werden für eingerastete Formen übersprungen.
+- Einstellbar im Stift-Popover: „Formen erkennen (halten)“ (Standard an) und Toleranz (Standard 50 %).

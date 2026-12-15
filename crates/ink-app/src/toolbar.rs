@@ -239,6 +239,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.settings_changed();
     }
     ui.separator();
+    shape_controls(app, ui);
     scribble_controls(app, ui);
     ui.separator();
     presets_menu(app, ui);
@@ -449,6 +450,34 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .changed()
         {
             app.settings.scribble_sensitivity = pct / 100.0;
+            changed = true;
+        }
+    }
+    if changed {
+        app.settings_changed();
+    }
+}
+
+fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let mut changed = ui
+        .checkbox(&mut app.settings.shape_enabled, "Formen erkennen (halten)")
+        .on_hover_text(
+            "Linie, Pfeil, Kreis, Ellipse, Dreieck, Rechteck … zeichnen und den Stift am Ende \
+             kurz still halten: die Form wird sauber gezogen.",
+        )
+        .changed();
+    if app.settings.shape_enabled {
+        let mut pct = app.settings.shape_tolerance * 100.0;
+        if ui
+            .add(
+                egui::Slider::new(&mut pct, 0.0..=100.0)
+                    .suffix(" %")
+                    .max_decimals(0),
+            )
+            .on_hover_text("Toleranz: höher = auch krumme Formen werden erkannt")
+            .changed()
+        {
+            app.settings.shape_tolerance = pct / 100.0;
             changed = true;
         }
     }

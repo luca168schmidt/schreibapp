@@ -10,6 +10,7 @@ use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
 use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
 use ink_core::pages;
+use ink_core::shapes::{self, Shape};
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
 use ink_core::{Document, Point, Stroke, StrokePoint};
@@ -22,6 +23,10 @@ use std::time::{Duration, Instant};
 
 /// Mindestabstand zweier Strichpunkte in Bildschirm-Punkten.
 const MIN_POINT_DISTANCE_SCREEN: f32 = 0.35;
+/// So lange muss der Stift am Strichende stillstehen, bis die Form einrastet.
+const SHAPE_HOLD: Duration = Duration::from_millis(450);
+/// Bewegung unterhalb dieses Radius (Bildschirmpunkte) gilt als Stillstand.
+const SHAPE_STILL_RADIUS: f32 = 2.5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum InputSource {
@@ -42,6 +47,11 @@ struct ActiveStroke {
     pointer_id: u32,
     start_ms: u32,
     started: Instant,
+    /// Seit wann der Stift (fast) stillsteht, und wo.
+    still_since: Instant,
+    still_at: Point,
+    /// Erkannte Form: der Strich ist eingerastet und folgt dem Stift nicht mehr.
+    shape: Option<Shape>,
 }
 
 /// Laufende Radierbewegung. Änderungen werden live angewendet und beim
@@ -1290,12 +1300,23 @@ impl SchreibApp {
             pointer_id,
             start_ms,
             started: Instant::now(),
+            still_since: Instant::now(),
+            still_at: p.pos(),
+            shape: None,
         });
     }
 
     fn extend_stroke(&mut self, p: StrokePoint) {
-        let min = MIN_POINT_DISTANCE_SCREEN * self.units_per_screen_pt();
+        let unit = self.units_per_screen_pt();
+        let min = MIN_POINT_DISTANCE_SCREEN * unit;
         if let Some(a) = &mut self.active {
+            if a.shape.is_some() {
+                return;
+            }
+            if a.still_at.distance(p.pos()) > SHAPE_STILL_RADIUS * unit {
+                a.still_at = p.pos();
+                a.still_since = Instant::now();
+            }
             a.last_raw = p;
             a.raw.push(p.pos());
             if let Some(q) = a.stabilizer.push(p) {
@@ -1304,24 +1325,67 @@ impl SchreibApp {
         }
     }
 
+    /// Formerkennung: Steht der Stift lange genug still, wird der laufende Strich
+    /// durch die erkannte Form ersetzt. Gibt zurück, wann neu gezeichnet werden soll.
+    fn check_shape_hold(&mut self) -> Option<Duration> {
+        if !self.settings.shape_enabled {
+            return None;
+        }
+        let unit = self.units_per_screen_pt();
+        let tolerance = self.settings.shape_tolerance;
+        let a = self.active.as_mut()?;
+        if a.shape.is_some() {
+            return None;
+        }
+        let held = a.still_since.elapsed();
+        if held < SHAPE_HOLD {
+            return Some(SHAPE_HOLD - held);
+        }
+        let shape = shapes::recognize(&a.raw, tolerance)?;
+        let n = a.stroke.points.len().max(1) as f32;
+        let pressure = a.stroke.points.iter().map(|p| p.pressure).sum::<f32>() / n;
+        let pressure = if pressure > 0.0 { pressure } else { 0.5 };
+        let t_ms = a.last_raw.t_ms;
+        a.stroke.points = shape
+            .to_points(2.0 * unit)
+            .into_iter()
+            .map(|q| StrokePoint {
+                x: q.x,
+                y: q.y,
+                pressure,
+                tilt_x: 0,
+                tilt_y: 0,
+                t_ms,
+            })
+            .collect();
+        let label = shape.label();
+        a.shape = Some(shape);
+        self.set_status(format!("{label} erkannt"), false);
+        Some(Duration::ZERO)
+    }
+
     fn commit_stroke(&mut self) {
         let Some(mut active) = self.active.take() else {
             return;
         };
-        if let Some(end) = active.stabilizer.finish(active.last_raw) {
-            active.stroke.push(end, 0.0);
+        let snapped = active.shape.is_some();
+        if !snapped {
+            if let Some(end) = active.stabilizer.finish(active.last_raw) {
+                active.stroke.push(end, 0.0);
+            }
+            if active.stroke.points.is_empty() {
+                return;
+            }
+            active.stroke.points = smoothing::smooth_points(
+                &active.stroke.points,
+                self.settings.smoothing,
+                self.units_per_screen_pt(),
+            );
         }
-        if active.stroke.points.is_empty() {
-            return;
-        }
-        active.stroke.points = smoothing::smooth_points(
-            &active.stroke.points,
-            self.settings.smoothing,
-            self.units_per_screen_pt(),
-        );
 
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
-        if self.settings.scribble_enabled
+        if !snapped
+            && self.settings.scribble_enabled
             && active.stroke.style.pen != ink_core::PenKind::Highlighter
             && let Some(page) = self.tab.doc.pages.get(active.page)
             && let Some(tx) =
@@ -1676,6 +1740,9 @@ impl SchreibApp {
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
+        if let Some(wait) = self.check_shape_hold() {
+            ctx.request_repaint_after(wait);
+        }
         self.handle_navigation(&ctx, canvas_rect, &response);
         if let Some(target) = self.tab.scroll_target.take()
             && let Some(slot) = slots.get(target)
@@ -1798,7 +1865,9 @@ impl SchreibApp {
             let mut mesh = LayeredMesh::default();
             tessellate::tessellate_stroke(&mut mesh, &a.stroke, TessOptions::default());
             // Abstand zwischen geglättetem Punkt und Stiftspitze sichtbar überbrücken.
-            if let Some(last) = a.stroke.points.last() {
+            if a.shape.is_none()
+                && let Some(last) = a.stroke.points.last()
+            {
                 tessellate::tessellate_points(
                     &mut mesh,
                     &[*last, a.last_raw],

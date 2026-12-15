@@ -35,6 +35,10 @@ pub struct Settings {
     pub scribble_enabled: bool,
     /// Empfindlichkeit der Durchstreichen-Erkennung `0..=1`.
     pub scribble_sensitivity: f32,
+    /// Formerkennung: Stift am Strichende kurz halten → saubere Form.
+    pub shape_enabled: bool,
+    /// Toleranz der Formerkennung `0..=1` (höher = großzügiger).
+    pub shape_tolerance: f32,
     /// Seitenleiste mit Miniaturen anzeigen.
     pub show_sidebar: bool,
     /// Art der Radierer-Vorschau.
@@ -116,6 +120,8 @@ impl Default for Settings {
             eraser_size: 8.0,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,
+            shape_enabled: true,
+            shape_tolerance: 0.5,
             show_sidebar: true,
             preview: PreviewMode::default(),
             predict_ms: DEFAULT_PREDICT_MS,
@@ -200,6 +206,11 @@ impl Settings {
         };
         self.scribble_sensitivity = if self.scribble_sensitivity.is_finite() {
             self.scribble_sensitivity.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        self.shape_tolerance = if self.shape_tolerance.is_finite() {
+            self.shape_tolerance.clamp(0.0, 1.0)
         } else {
             0.5
         };
