@@ -124,6 +124,8 @@ pub struct SchreibApp {
     pub(crate) current_page: usize,
     /// Vorlage/Format im Seiten-Menü auf alle Seiten anwenden.
     pub(crate) apply_to_all: bool,
+    /// Eingabefelder „Eigenes Format“ (Breite, Höhe in mm).
+    pub(crate) custom_size_mm: [f32; 2],
     /// Beim nächsten Frame zu dieser Seite scrollen.
     scroll_target: Option<usize>,
     /// Eingangszeit des Stift-Events hinter `eraser_hover`.
@@ -196,6 +198,7 @@ impl SchreibApp {
             mesh_counter: Counter::default(),
             current_page: 0,
             apply_to_all: false,
+            custom_size_mm: [210.0, 297.0],
             scroll_target: None,
             hover_recv: None,
             pen_track: VecDeque::new(),

@@ -104,11 +104,21 @@ pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction 
         pages
             .iter()
             .filter_map(|&i| doc.pages.get(i))
-            .filter(|p| {
-                !p.size.same_kind(size)
-                    || (p.size != size && !matches!(size, PageSize::Endless { .. }))
+            .filter(|p| match (p.size, size) {
+                // Endlos → Endlos: nur bei anderer Breite (Ausrichtung); die Länge bleibt.
+                (PageSize::Endless { width: a, .. }, PageSize::Endless { width: b, .. }) => {
+                    (a - b).abs() > 0.5
+                }
+                (old, new) => old != new,
             })
             .map(|p| {
+                // Endlos → Endlos behält die bisherige Länge.
+                let size = match (p.size, size) {
+                    (PageSize::Endless { height, .. }, PageSize::Endless { width, .. }) => {
+                        PageSize::Endless { width, height }
+                    }
+                    _ => size,
+                };
                 let new = size.grown_for(content_bottom(p)).unwrap_or(size);
                 Change::SetPageSize {
                     page: p.id,
@@ -272,5 +282,43 @@ mod tests {
         assert!(hgt >= content + MAX_EMPTY_PAGES * a4 - 0.01, "{hgt}");
         // Feste Formate wachsen nie.
         assert!(!grow_endless(&mut d.pages[0], 5000.0, Some(5000.0)));
+    }
+
+    #[test]
+    fn orientation_and_custom_size_keep_content_and_undo() {
+        let mut d = doc3();
+        let mut h = History::default();
+        let strokes_before = d.pages[0].layers.iter().map(|l| l.items.len()).sum::<usize>();
+        let quer = PageSize::A4.oriented(true);
+        assert!(quer.is_landscape());
+        assert_eq!(quer.describe(), "A4 quer");
+        assert_eq!(quer.oriented(false), PageSize::A4);
+        run(&mut d, &mut h, |d| set_size(d, &[0], quer));
+        assert_eq!(d.pages[0].size, quer);
+        let custom = PageSize::from_dimensions(100.0 * crate::document::PT_PER_MM, 80.0 * crate::document::PT_PER_MM);
+        assert_eq!(custom.describe(), "100 × 80 mm");
+        run(&mut d, &mut h, |d| set_size(d, &[0], custom));
+        assert_eq!(d.pages[0].size, custom);
+        let strokes_after = d.pages[0].layers.iter().map(|l| l.items.len()).sum::<usize>();
+        assert_eq!(strokes_before, strokes_after);
+        h.undo(&mut d);
+        h.undo(&mut d);
+        assert_eq!(d.pages[0].size, PageSize::A4);
+    }
+
+    #[test]
+    fn endless_orientation_keeps_length() {
+        let mut d = doc3();
+        let mut h = History::default();
+        run(&mut d, &mut h, |d| set_size(d, &[1], PageSize::endless()));
+        grow_endless(&mut d.pages[1], 0.0, Some(5000.0));
+        let len = d.pages[1].size.dimensions().1;
+        let quer = d.pages[1].size.oriented(true);
+        run(&mut d, &mut h, |d| set_size(d, &[1], quer));
+        assert!(d.pages[1].size.is_landscape());
+        assert!((d.pages[1].size.dimensions().1 - len).abs() < 0.01);
+        // Nochmals „Endlos“ wählen ändert nichts.
+        let tx = set_size(&d, &[1], d.pages[1].size);
+        assert!(tx.changes.is_empty());
     }
 }

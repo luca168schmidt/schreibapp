@@ -67,6 +67,76 @@ impl PageSize {
         }
     }
 
+    /// Format aus Breite und Höhe (Punkt): bekannte Formate im Hochformat werden
+    /// wieder als solche erkannt, alles andere wird `Custom`.
+    #[must_use]
+    pub fn from_dimensions(width: f32, height: f32) -> Self {
+        let close = |a: (f32, f32)| (a.0 - width).abs() < 0.5 && (a.1 - height).abs() < 0.5;
+        [Self::A4, Self::A5, Self::Letter]
+            .into_iter()
+            .find(|p| close(p.dimensions()))
+            .unwrap_or(Self::Custom {
+                width: width.max(1.0),
+                height: height.max(1.0),
+            })
+    }
+
+    /// Querformat (breiter als hoch). Endlos-Seiten gelten als quer, wenn sie
+    /// breiter als eine A4-Seite im Hochformat sind.
+    #[must_use]
+    pub fn is_landscape(self) -> bool {
+        let (w, h) = self.dimensions();
+        match self {
+            Self::Endless { .. } => w > Self::A4.dimensions().0 + 0.5,
+            _ => w > h,
+        }
+    }
+
+    /// Dasselbe Format in der gewünschten Ausrichtung. Endlos-Seiten bekommen
+    /// A4-Breite (hoch) bzw. A4-Höhe als Breite (quer), ihre Länge bleibt.
+    #[must_use]
+    pub fn oriented(self, landscape: bool) -> Self {
+        if let Self::Endless { height, .. } = self {
+            let (a4w, a4h) = Self::A4.dimensions();
+            let width = if landscape { a4h } else { a4w };
+            return Self::Endless { width, height };
+        }
+        if self.is_landscape() == landscape {
+            return self;
+        }
+        let (w, h) = self.dimensions();
+        Self::from_dimensions(h, w)
+    }
+
+    /// Passt das Format zu einem Eintrag der Auswahl (unabhängig von der Ausrichtung)?
+    #[must_use]
+    pub fn matches_preset(self, preset: Self) -> bool {
+        if matches!(preset, Self::Endless { .. }) || matches!(self, Self::Endless { .. }) {
+            return self.same_kind(preset);
+        }
+        let (a, b) = self.dimensions();
+        let (c, d) = preset.dimensions();
+        let eq = |x: f32, y: f32| (x - y).abs() < 0.5;
+        (eq(a, c) && eq(b, d)) || (eq(a, d) && eq(b, c))
+    }
+
+    /// Kurzbeschreibung, z. B. „A4 quer“ oder „200 × 120 mm“.
+    #[must_use]
+    pub fn describe(self) -> String {
+        let quer = if self.is_landscape() { " quer" } else { "" };
+        if let Some(p) = [Self::A4, Self::A5, Self::Letter]
+            .into_iter()
+            .find(|p| self.matches_preset(*p))
+        {
+            return format!("{}{quer}", p.label());
+        }
+        let (w, h) = self.dimensions();
+        match self {
+            Self::Endless { .. } => format!("Endlos{quer}"),
+            _ => format!("{:.0} × {:.0} mm", w / PT_PER_MM, h / PT_PER_MM),
+        }
+    }
+
     /// Gleiche Art von Format (Endlos-Seiten unabhängig von ihrer aktuellen Höhe).
     #[must_use]
     pub fn same_kind(self, other: Self) -> bool {

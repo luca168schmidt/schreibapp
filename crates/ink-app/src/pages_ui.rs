@@ -284,6 +284,15 @@ fn set_template(app: &mut SchreibApp, t: PaperTemplate) {
     app.apply(tx, "Vorlage ändern");
 }
 
+/// Grenzen für das eigene Seitenformat in mm.
+const CUSTOM_MM_MIN: f32 = 50.0;
+const CUSTOM_MM_MAX: f32 = 2000.0;
+
+fn set_size(app: &mut SchreibApp, size: PageSize) {
+    let tx = pages::set_size(&app.doc, &targets(app), size);
+    app.apply(tx, "Format ändern");
+}
+
 fn spacing_choices(kind: PaperKind) -> &'static [f32] {
     match kind {
         PaperKind::Lined | PaperKind::Cornell => &[6.0, 7.0, 8.0, 9.0, 10.0],
@@ -385,16 +394,55 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 }
             });
             ui.separator();
-            ui.strong("Format");
+            ui.horizontal(|ui| {
+                ui.strong("Format");
+                ui.weak(size.describe());
+            });
+            let landscape = size.is_landscape();
             ui.horizontal(|ui| {
                 for preset in PageSize::presets() {
                     if ui
-                        .selectable_label(size.same_kind(preset), preset.label())
+                        .selectable_label(size.matches_preset(preset), preset.label())
                         .clicked()
                     {
-                        let tx = pages::set_size(&app.doc, &targets(app), preset);
-                        app.apply(tx, "Format ändern");
+                        set_size(app, preset.oriented(landscape));
                     }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Ausrichtung");
+                if ui.selectable_label(!landscape, "Hochformat").clicked() {
+                    set_size(app, size.oriented(false));
+                }
+                if ui.selectable_label(landscape, "Querformat").clicked() {
+                    set_size(app, size.oriented(true));
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Eigenes Maß");
+                let [w, h] = &mut app.custom_size_mm;
+                ui.add(
+                    egui::DragValue::new(w)
+                        .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
+                        .speed(1.0)
+                        .suffix(" mm"),
+                );
+                ui.label("×");
+                ui.add(
+                    egui::DragValue::new(h)
+                        .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
+                        .speed(1.0)
+                        .suffix(" mm"),
+                );
+                if ui.button("Übernehmen").clicked() {
+                    let [w, h] = app.custom_size_mm;
+                    set_size(
+                        app,
+                        PageSize::from_dimensions(
+                            w.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
+                            h.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
+                        ),
+                    );
                 }
             });
             ui.separator();
