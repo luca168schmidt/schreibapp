@@ -11,6 +11,10 @@
 //! ```
 //!
 //! Siehe `docs/FILEFORMAT.md` für die vollständige Beschreibung.
+//!
+//! Das Absturz-Journal (Autosave-Wiederherstellung) liegt in [`journal`].
+
+pub mod journal;
 
 use ink_core::Document;
 use ink_core::asset::{Asset, AssetId, AssetKind, AssetTable};
@@ -77,6 +81,18 @@ struct Manifest {
     #[serde(default)]
     app_version: String,
     page_order: Vec<PageId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    saved_by: Option<SaveMarker>,
+}
+
+/// Kennzeichnet, welcher Journal-Stand in einer gespeicherten Datei steckt:
+/// App-Sitzung und laufende Nummer des letzten enthaltenen Journal-Eintrags.
+/// Damit werden beim Wiederherstellen keine Änderungen doppelt angewendet.
+/// Ältere App-Versionen ignorieren das Feld.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SaveMarker {
+    pub session: String,
+    pub seq: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -133,6 +149,15 @@ fn page_path(id: PageId) -> String {
 
 /// Schreibt ein Dokument in einen beliebigen Schreiber.
 pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
+    write_marked(doc, writer, None)
+}
+
+/// Wie [`write_to`], mit Journal-Kennzeichnung im Manifest.
+pub fn write_marked<W: Write + Seek>(
+    doc: &Document,
+    writer: W,
+    marker: Option<&SaveMarker>,
+) -> Result<W> {
     let mut zip = ZipWriter::new(writer);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
     let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
@@ -145,6 +170,7 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
         version: FORMAT_VERSION,
         app_version: env!("CARGO_PKG_VERSION").to_owned(),
         page_order: doc.pages.iter().map(|p| p.id).collect(),
+        saved_by: marker.cloned(),
     };
     zip.start_file("manifest.json", deflated)?;
     serde_json::to_writer_pretty(&mut zip, &manifest).map_err(|source| FormatError::Json {
@@ -225,18 +251,15 @@ fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8], file: &str) -> Result<
     })
 }
 
-/// Liest ein Dokument aus einem beliebigen Leser.
-pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
-    let mut zip = ZipArchive::new(reader)?;
-
-    let mime = read_entry(&mut zip, "mimetype")?;
+fn read_manifest<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Manifest> {
+    let mime = read_entry(zip, "mimetype")?;
     if mime != MIMETYPE.as_bytes() {
         return Err(FormatError::WrongFormat(
             String::from_utf8_lossy(&mime).into_owned(),
         ));
     }
 
-    let manifest: Manifest = parse_json(&read_entry(&mut zip, "manifest.json")?, "manifest.json")?;
+    let manifest: Manifest = parse_json(&read_entry(zip, "manifest.json")?, "manifest.json")?;
     if manifest.format != FORMAT_NAME {
         return Err(FormatError::WrongFormat(manifest.format));
     }
@@ -246,6 +269,43 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
             supported: FORMAT_VERSION,
         });
     }
+    Ok(manifest)
+}
+
+/// Liest ein Dokument aus einem beliebigen Leser.
+pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
+    read_full(reader).map(|(doc, _)| doc)
+}
+
+/// Kurzinfo einer Datei für die Bibliothek (ohne Seiteninhalte zu laden).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Summary {
+    pub id: DocumentId,
+    pub title: String,
+    pub pages: usize,
+}
+
+/// Liest nur Manifest und Dokument-Metadaten.
+pub fn summary(path: &Path) -> Result<Summary> {
+    let mut zip = ZipArchive::new(io::BufReader::new(File::open(path)?))?;
+    let manifest = read_manifest(&mut zip)?;
+    let meta: DocumentMeta = parse_json(&read_entry(&mut zip, "document.json")?, "document.json")?;
+    Ok(Summary {
+        id: meta.id,
+        title: meta.title,
+        pages: manifest.page_order.len(),
+    })
+}
+
+/// Journal-Kennzeichnung einer gespeicherten Datei (siehe [`SaveMarker`]).
+pub fn read_marker(path: &Path) -> Result<Option<SaveMarker>> {
+    let mut zip = ZipArchive::new(io::BufReader::new(File::open(path)?))?;
+    Ok(read_manifest(&mut zip)?.saved_by)
+}
+
+fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)> {
+    let mut zip = ZipArchive::new(reader)?;
+    let manifest = read_manifest(&mut zip)?;
     // Hier werden künftig Migrationen v1 → v2 → … eingehängt.
 
     let meta: DocumentMeta = parse_json(&read_entry(&mut zip, "document.json")?, "document.json")?;
@@ -294,12 +354,15 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
         assets.insert(id, asset);
     }
 
-    Ok(Document {
-        id: meta.id,
-        title: meta.title,
-        pages,
-        assets,
-    })
+    Ok((
+        Document {
+            id: meta.id,
+            title: meta.title,
+            pages,
+            assets,
+        },
+        manifest.saved_by,
+    ))
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
@@ -311,10 +374,15 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// Speichert atomar: erst in `<datei>.tmp` schreiben und synchronisieren,
 /// dann umbenennen. Bei einem Absturz bleibt die alte Datei unversehrt.
 pub fn save(doc: &Document, path: &Path) -> Result<()> {
+    save_marked(doc, path, None)
+}
+
+/// Wie [`save`], mit Journal-Kennzeichnung (siehe [`SaveMarker`]).
+pub fn save_marked(doc: &Document, path: &Path, marker: Option<&SaveMarker>) -> Result<()> {
     let tmp = tmp_path(path);
     let result = (|| -> Result<()> {
         let file = File::create(&tmp)?;
-        let file = write_to(doc, io::BufWriter::new(file))?;
+        let file = write_marked(doc, io::BufWriter::new(file), marker)?;
         let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
         file.sync_all()?;
         drop(file);
@@ -330,6 +398,12 @@ pub fn save(doc: &Document, path: &Path) -> Result<()> {
 pub fn load(path: &Path) -> Result<Document> {
     let file = File::open(path)?;
     read_from(io::BufReader::new(file))
+}
+
+/// Lädt ein Dokument samt Journal-Kennzeichnung.
+pub fn load_marked(path: &Path) -> Result<(Document, Option<SaveMarker>)> {
+    let file = File::open(path)?;
+    read_full(io::BufReader::new(file))
 }
 
 #[cfg(test)]
@@ -375,6 +449,28 @@ mod tests {
     fn roundtrip(doc: &Document) -> Document {
         let buf = write_to(doc, Cursor::new(Vec::new())).unwrap();
         read_from(Cursor::new(buf.into_inner())).unwrap()
+    }
+
+    #[test]
+    fn marker_and_summary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.snote");
+        let doc = sample_doc();
+        save(&doc, &path).unwrap();
+        assert_eq!(read_marker(&path).unwrap(), None);
+        let m = SaveMarker {
+            session: "abc".into(),
+            seq: 42,
+        };
+        save_marked(&doc, &path, Some(&m)).unwrap();
+        assert_eq!(read_marker(&path).unwrap(), Some(m.clone()));
+        let (back, marker) = load_marked(&path).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(marker, Some(m));
+        let s = summary(&path).unwrap();
+        assert_eq!(s.id, doc.id);
+        assert_eq!(s.title, doc.title);
+        assert_eq!(s.pages, 2);
     }
 
     #[test]

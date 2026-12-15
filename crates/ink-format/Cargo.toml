@@ -12,6 +12,8 @@ serde_json.workspace = true
 rmp-serde.workspace = true
 zip.workspace = true
 thiserror.workspace = true
+crc32fast = "1.4"
+serde_bytes = "0.11"
 
 [dev-dependencies]
 tempfile.workspace = true

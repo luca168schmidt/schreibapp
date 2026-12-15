@@ -8,9 +8,10 @@
 use crate::document::{Document, Item, Page, PageSize};
 use crate::id::{LayerId, PageId};
 use crate::paper::Background;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Change {
     /// Fügt `items` ab Position `at` in die Ebene ein.
     InsertItems {
@@ -172,7 +173,7 @@ impl Change {
 }
 
 /// Eine Benutzeraktion, die als Ganzes rückgängig gemacht wird.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 pub struct Transaction {
     pub changes: Vec<Change>,
 }
@@ -187,7 +188,9 @@ impl Transaction {
         self.changes.iter().filter_map(Change::page).collect()
     }
 
-    fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
+    /// Wendet die Aktion auf ein Dokument an (z. B. beim Wiederherstellen aus dem
+    /// Journal). Schlägt ein Teil fehl, bleibt das Dokument unverändert.
+    pub fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
         for (i, c) in self.changes.iter().enumerate() {
             if let Err(e) = c.apply(doc) {
                 // Bereits ausgeführte Teile zurückrollen, damit das Dokument konsistent bleibt.
@@ -227,10 +230,17 @@ impl std::fmt::Display for HistoryError {
 impl std::error::Error for HistoryError {}
 
 /// Undo-/Redo-Stapel eines Dokuments.
+///
+/// Zusätzlich merkt sich die Historie jede tatsächlich auf das Dokument
+/// angewendete Änderung (auch Rückgängig/Wiederholen) in Reihenfolge, bis sie
+/// mit [`History::take_applied`] abgeholt wird. Das Absturz-Journal schreibt
+/// genau diese Folge mit: Auf den zuletzt gespeicherten Stand angewendet,
+/// ergibt sie wieder das aktuelle Dokument.
 #[derive(Debug, Default)]
 pub struct History {
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
+    applied: Vec<Transaction>,
 }
 
 impl History {
@@ -246,6 +256,7 @@ impl History {
         }
         tx.apply(doc)?;
         let pages = tx.pages();
+        self.applied.push(tx.clone());
         self.undo.push(tx);
         self.redo.clear();
         Ok(pages)
@@ -255,6 +266,7 @@ impl History {
     /// angewendet wurde (z. B. live beim Radieren). Leert den Redo-Stapel.
     pub fn record_applied(&mut self, tx: Transaction) {
         if !tx.changes.is_empty() {
+            self.applied.push(tx.clone());
             self.undo.push(tx);
             self.redo.clear();
         }
@@ -263,9 +275,11 @@ impl History {
     /// Macht die letzte Aktion rückgängig. `None`, wenn nichts rückgängig zu machen ist.
     pub fn undo(&mut self, doc: &mut Document) -> Option<Result<BTreeSet<PageId>, HistoryError>> {
         let tx = self.undo.pop()?;
-        Some(match tx.inverse().apply(doc) {
+        let inverse = tx.inverse();
+        Some(match inverse.apply(doc) {
             Ok(()) => {
                 let pages = tx.pages();
+                self.applied.push(inverse);
                 self.redo.push(tx);
                 Ok(pages)
             }
@@ -279,6 +293,7 @@ impl History {
         Some(match tx.apply(doc) {
             Ok(()) => {
                 let pages = tx.pages();
+                self.applied.push(tx.clone());
                 self.undo.push(tx);
                 Ok(pages)
             }
@@ -299,6 +314,12 @@ impl History {
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();
+        self.applied.clear();
+    }
+
+    /// Seit dem letzten Aufruf angewendete Änderungen, in Reihenfolge.
+    pub fn take_applied(&mut self) -> Vec<Transaction> {
+        std::mem::take(&mut self.applied)
     }
 }
 
@@ -495,5 +516,35 @@ mod tests {
         ]);
         assert!(History::default().execute(&mut doc, tx).is_err());
         assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn applied_log_replays_to_same_document() {
+        let mut doc = Document::default();
+        let start = doc.clone();
+        let mut h = History::default();
+        let tx = insert(&doc, 0, 1.0);
+        h.execute(&mut doc, tx).unwrap();
+        let tx = insert(&doc, 1, 2.0);
+        h.execute(&mut doc, tx).unwrap();
+        h.undo(&mut doc).unwrap().unwrap();
+        h.redo(&mut doc).unwrap().unwrap();
+        h.undo(&mut doc).unwrap().unwrap();
+        // Live angewendet (wie beim Radieren), danach nur aufgezeichnet.
+        let tx = insert(&doc, 0, 3.0);
+        tx.apply(&mut doc).unwrap();
+        h.record_applied(tx);
+        let log = h.take_applied();
+        assert_eq!(log.len(), 6);
+        assert!(h.take_applied().is_empty());
+        let mut replay = start;
+        for tx in &log {
+            // Über MessagePack, wie im Journal.
+            let bytes = rmp_serde::to_vec_named(tx).unwrap();
+            let back: Transaction = rmp_serde::from_slice(&bytes).unwrap();
+            back.apply(&mut replay).unwrap();
+        }
+        assert_eq!(replay, doc);
+        assert_eq!(ids(&doc), vec![3.0, 1.0]);
     }
 }
