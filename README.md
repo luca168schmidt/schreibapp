@@ -24,12 +24,14 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Radierer: punktuell (Strich wird geteilt, Standard) oder ganzer Strich, einstellbare Größe | ✅ |
 | Radierer-Rückseite des Stifts radiert automatisch mit dem zuletzt gewählten Modus | ✅ |
 | Durchstreichen-Löschen (Kritzeln über Geschriebenem), an/aus, Empfindlichkeit | ✅ |
-| Radierer flüssig auch bei großem Kreis; Vorschau als Systemzeiger ohne Nachlauf | ✅ |
+| Radierer flüssig auch bei großem Kreis; Vorschau-Kreis mit Positionsvorhersage | ✅ |
 | Mehrere Seiten: einfügen, duplizieren, löschen, umsortieren (Ziehen), alles rückgängig machbar | ✅ |
-| Papiervorlagen: Blanko, Liniert, Kariert, Gepunktet, Millimeter, Notenlinien, Cornell; Abstand, Papier-/Linienfarbe; jederzeit änderbar (eine oder alle Seiten) | ✅ |
-| Formate A4, A5, US Letter, Endlos (wächst beim Schreiben) | ✅ |
-| Seitenleiste mit Miniaturen (ein-/ausblendbar) | ✅ |
-| PDF-Import/-Export | Meilenstein 5 |
+| Papiervorlagen: Blanko, Liniert, Kariert, Gepunktet, Millimeter, Notenlinien, Cornell; Abstand, Papier-/Linienfarbe (auch frei wählbar); jederzeit änderbar (Seite, Auswahl oder alle) | ✅ |
+| Formate A4, A5, US Letter, eigenes Maß, Hoch-/Querformat, Endlos (wächst beim Schreiben und Scrollen) | ✅ |
+| Seitenleiste mit Miniaturen (ein-/ausblendbar), Mehrfachauswahl | ✅ |
+| PDF importieren (auch per Ziehen), scharf bei jedem Zoom, leere Seiten dazwischen | ✅ |
+| Export als PDF (Striche als Vektoren, Originaltext bleibt erhalten) und PNG | ✅ |
+| Textsuche im PDF mit Hervorhebung | ✅ |
 | Tabs, Bibliothek, Autosave | Meilenstein 6 |
 | Formerkennung, Lasso, Bilder, Text | Meilenstein 7 |
 | Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
@@ -51,7 +53,23 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 Einstellungen (Stifte, Favoriten, Presets, Glättung) liegen unter Windows in
 `%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.
 
-Eine `.snote`-Datei kann auch direkt beim Start übergeben werden: `schreibapp.exe datei.snote`.
+Eine `.snote`- oder `.pdf`-Datei kann auch direkt beim Start übergeben werden:
+`schreibapp.exe datei.snote` bzw. `schreibapp.exe skript.pdf`. Beides lässt sich auch ins
+Fenster ziehen.
+
+### PDF-Funktionen
+
+Die PDF-Funktionen brauchen `pdfium.dll` neben der `schreibapp.exe`. Einmalig holen:
+
+```powershell
+tools\pdfium-holen.cmd
+```
+
+Das Skript lädt die vorgebauten Binärdateien von
+[bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) (Apache-2.0/BSD) nach
+`vendor\pdfium\win-x64\` (für die Tests) und nach `target\release\`. Fehlt die Bibliothek, läuft
+die App ohne PDF-Funktionen weiter und sagt das an den Knöpfen. Ein Beispiel-PDF zum Ausprobieren:
+`cargo run --release -p ink-pdf --example beispiel_pdf -- beispiel.pdf`.
 
 ## Bauen
 
@@ -123,6 +141,7 @@ Blöcke werden neu tesselliert und hochgeladen).
 | `ink-format` | Dateiformat `.snote` – siehe [docs/FILEFORMAT.md](docs/FILEFORMAT.md) |
 | `ink-input` | Stifteingabe (Windows Pointer API, Fallback über egui) |
 | `ink-render` | wgpu-Renderer der Schreibfläche |
+| `ink-pdf` | pdfium-Anbindung: Kacheln rendern (eigener Thread), Export PDF/PNG, Textsuche |
 | `ink-app` | eframe/egui-Anwendung |
 
 ## Lizenz

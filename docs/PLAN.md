@@ -371,6 +371,36 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
     Vorlage/Format/Farbe im Seiten-Menü wirken auf die Auswahl. Ziehen sortiert weiter einzeln um.
   - Miniaturen zeigen feine Raster (unter 4 Bildschirmpunkten) bewusst nicht.
 
+### 8.3 Eigene Entscheidungen zu M5 (15.12.2026, Luca: „mach weiter“)
+
+- **pdfium** wie geplant über `pdfium-render` 0.9.7, zur Laufzeit geladen (keine Build-Abhängigkeit).
+  Suchreihenfolge: `SCHREIBAPP_PDFIUM`, Exe-Ordner, Arbeitsordner, `vendor/pdfium/<plattform>`.
+  `tools\pdfium-holen.cmd` statt eines `xtask` (keine zusätzliche Crate nötig). Ohne pdfium läuft
+  die App weiter; PDF-Knöpfe sind dann mit Begründung deaktiviert.
+- **Dateiformat Version 2**: PDFs liegen unverändert und unkomprimiert unter `assets/<sha256>.pdf`,
+  Hash wird beim Laden geprüft, nur referenzierte Assets werden gespeichert. Ältere App-Versionen
+  lehnen v2-Dateien mit klarer Meldung ab („mit neuerer Version erstellt“).
+- **Seiten**: Jede PDF-Seite wird eine Dokumentseite mit `Background::Pdf`. Das Format einer
+  PDF-Seite ist fest; „+ Seite“ neben einer PDF-Seite erzeugt leeres Papier im selben Format.
+  Vorlagen (z. B. Kariert) lassen sich zusätzlich **über** das PDF legen.
+- **Import**: In ein leeres, unverändertes Dokument → das PDF wird die Notiz (Titel = Dateiname);
+  sonst werden die Seiten nach der aktuellen Seite eingefügt (ein Undo-Schritt). Auch per Ziehen ins
+  Fenster oder als Startargument.
+- **Anzeige**: Kacheln 512 px, Zoomstufen als Zweierpotenzen (0,125–8 px/pt), passend zu
+  Zoom × Bildschirmskalierung. Erst grobe Vorschau der ganzen Seite, dann scharfe Kacheln von der
+  Mitte nach außen. Ein Dienst-Thread rendert nach einer Wunschliste, die jedes Frame ersetzt wird
+  (veraltete Wünsche verfallen). Texturen-Grenze 384 MB, LRU.
+- **Export**: PDF-Seiten werden aus dem Original kopiert (Text, Links, Vektoren bleiben erhalten),
+  Papierseiten neu angelegt mit Papierfarbe und Muster als Vektoren. Striche als gefüllte
+  Vektorpfade (Kreise + Tangenten-Trapeze, Nonzero-Regel, ein Pfad pro Strich → keine dunklen
+  Überlappungen bei Transparenz); Textmarker mit Multiplizieren; Bleistift-Körnung als leichte
+  Transparenz angenähert. Gedrehte PDF-Seiten und versetzte Seitenrahmen werden umgerechnet.
+  PNG = gerenderter PDF-Export (150 oder 300 dpi), dadurch identisches Aussehen.
+- **Suche**: pdfium-Textsuche ohne Groß-/Kleinschreibung über alle PDFs des Dokuments; Treffer
+  werden gelb hervorgehoben, aktueller orange, mit Vor/Zurück.
+- **Nicht in M5**: passwortgeschützte PDFs (klare Meldung), Formularfelder ausfüllen,
+  PDF-Anmerkungen anderer Programme bearbeiten.
+
 ---
 
 ## 9. Qualität & Arbeitsweise
