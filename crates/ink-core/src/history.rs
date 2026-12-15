@@ -5,8 +5,9 @@
 //! Umkehrung nötig ist, sodass Rückgängig/Wiederholen unabhängig davon
 //! funktioniert, wie die Aktion entstanden ist (Stift, Radierer, Lasso …).
 
-use crate::document::{Document, Item};
+use crate::document::{Document, Item, Page, PageSize};
 use crate::id::{LayerId, PageId};
+use crate::paper::Background;
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +25,24 @@ pub enum Change {
         layer: LayerId,
         at: usize,
         items: Vec<Item>,
+    },
+    /// Fügt eine Seite an Position `at` ein.
+    InsertPage { at: usize, page: Box<Page> },
+    /// Entfernt die Seite an Position `at` (muss `page` sein).
+    RemovePage { at: usize, page: Box<Page> },
+    /// Verschiebt die Seite von Position `from` nach `to` (Index nach dem Verschieben).
+    MovePage { from: usize, to: usize },
+    /// Wechselt den Hintergrund (Papiervorlage) einer Seite.
+    SetBackground {
+        page: PageId,
+        old: Background,
+        new: Background,
+    },
+    /// Wechselt das Format einer Seite.
+    SetPageSize {
+        page: PageId,
+        old: PageSize,
+        new: PageSize,
     },
 }
 
@@ -52,19 +71,75 @@ impl Change {
                 at,
                 items,
             },
+            Self::InsertPage { at, page } => Self::RemovePage { at, page },
+            Self::RemovePage { at, page } => Self::InsertPage { at, page },
+            Self::MovePage { from, to } => Self::MovePage { from: to, to: from },
+            Self::SetBackground { page, old, new } => Self::SetBackground {
+                page,
+                old: new,
+                new: old,
+            },
+            Self::SetPageSize { page, old, new } => Self::SetPageSize {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
-    fn page(&self) -> PageId {
+    /// Seite, deren Inhalt (Netze) sich ändert. `None` bei reinem Umsortieren.
+    fn page(&self) -> Option<PageId> {
         match self {
-            Self::InsertItems { page, .. } | Self::RemoveItems { page, .. } => *page,
+            Self::InsertItems { page, .. }
+            | Self::RemoveItems { page, .. }
+            | Self::SetBackground { page, .. }
+            | Self::SetPageSize { page, .. } => Some(*page),
+            Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
+            Self::MovePage { .. } => None,
         }
+    }
+
+    fn page_mut(doc: &mut Document, id: PageId) -> Result<&mut Page, HistoryError> {
+        doc.pages
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or(HistoryError::PageNotFound(id))
     }
 
     fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
         let (page_id, layer_id) = match self {
             Self::InsertItems { page, layer, .. } | Self::RemoveItems { page, layer, .. } => {
                 (*page, *layer)
+            }
+            Self::InsertPage { at, page } => {
+                if *at > doc.pages.len() {
+                    return Err(HistoryError::OutOfRange);
+                }
+                doc.pages.insert(*at, (**page).clone());
+                return Ok(());
+            }
+            Self::RemovePage { at, page } => {
+                if doc.pages.get(*at).map(|p| p.id) != Some(page.id) {
+                    return Err(HistoryError::PageNotFound(page.id));
+                }
+                doc.pages.remove(*at);
+                return Ok(());
+            }
+            Self::MovePage { from, to } => {
+                if *from >= doc.pages.len() || *to >= doc.pages.len() {
+                    return Err(HistoryError::OutOfRange);
+                }
+                let p = doc.pages.remove(*from);
+                doc.pages.insert(*to, p);
+                return Ok(());
+            }
+            Self::SetBackground { page, new, .. } => {
+                Self::page_mut(doc, *page)?.background = new.clone();
+                return Ok(());
+            }
+            Self::SetPageSize { page, new, .. } => {
+                Self::page_mut(doc, *page)?.size = *new;
+                return Ok(());
             }
         };
         let layer = doc
@@ -90,6 +165,7 @@ impl Change {
                 }
                 layer.items.drain(*at..end);
             }
+            _ => {}
         }
         Ok(())
     }
@@ -108,7 +184,7 @@ impl Transaction {
     }
 
     fn pages(&self) -> BTreeSet<PageId> {
-        self.changes.iter().map(Change::page).collect()
+        self.changes.iter().filter_map(Change::page).collect()
     }
 
     fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
@@ -347,5 +423,77 @@ mod tests {
         let mut h = History::default();
         h.execute(&mut doc, Transaction::default()).unwrap();
         assert!(!h.can_undo());
+    }
+
+    #[test]
+    fn page_operations_undo_redo() {
+        use crate::paper::{PaperKind, PaperTemplate};
+        let mut doc = Document::default();
+        doc.pages.push(Page::default());
+        let before = doc.clone();
+        let extra = Page::default();
+        let first = doc.pages[0].id;
+        let tpl = PaperTemplate {
+            kind: PaperKind::Grid,
+            ..PaperTemplate::default()
+        };
+        let tx = Transaction::new(vec![
+            Change::InsertPage {
+                at: 1,
+                page: Box::new(extra.clone()),
+            },
+            Change::MovePage { from: 0, to: 2 },
+            Change::SetBackground {
+                page: first,
+                old: doc.pages[0].background.clone(),
+                new: Background::Paper(tpl.clone()),
+            },
+            Change::SetPageSize {
+                page: first,
+                old: PageSize::A4,
+                new: PageSize::A5,
+            },
+        ]);
+        let mut h = History::default();
+        h.execute(&mut doc, tx).unwrap();
+        assert_eq!(doc.pages.len(), 3);
+        assert_eq!(doc.pages[0].id, extra.id);
+        assert_eq!(doc.pages[2].id, first);
+        assert_eq!(doc.pages[2].background, Background::Paper(tpl));
+        assert_eq!(doc.pages[2].size, PageSize::A5);
+        let after = doc.clone();
+        h.undo(&mut doc).unwrap().unwrap();
+        assert_eq!(doc, before);
+        h.redo(&mut doc).unwrap().unwrap();
+        assert_eq!(doc, after);
+
+        // Seite entfernen und wiederherstellen.
+        let page = Box::new(doc.pages[1].clone());
+        h.execute(
+            &mut doc,
+            Transaction::new(vec![Change::RemovePage { at: 1, page }]),
+        )
+        .unwrap();
+        assert_eq!(doc.pages.len(), 2);
+        h.undo(&mut doc).unwrap().unwrap();
+        assert_eq!(doc, after);
+    }
+
+    #[test]
+    fn removing_wrong_page_fails_and_rolls_back() {
+        let mut doc = Document::default();
+        let before = doc.clone();
+        let tx = Transaction::new(vec![
+            Change::InsertPage {
+                at: 0,
+                page: Box::new(Page::default()),
+            },
+            Change::RemovePage {
+                at: 0,
+                page: Box::new(Page::default()),
+            },
+        ]);
+        assert!(History::default().execute(&mut doc, tx).is_err());
+        assert_eq!(doc, before);
     }
 }

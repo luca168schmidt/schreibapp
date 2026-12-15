@@ -12,6 +12,7 @@ pub mod geom;
 pub mod history;
 pub mod id;
 pub mod mesh_cache;
+pub mod pages;
 pub mod paper;
 pub mod scribble;
 pub mod smoothing;

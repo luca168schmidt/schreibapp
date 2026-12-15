@@ -291,7 +291,9 @@ mod tests {
             .collect();
         assert!(!untouched.is_empty());
         for c in &tx.changes {
-            let (Change::InsertItems { items, .. } | Change::RemoveItems { items, .. }) = c;
+            let (Change::InsertItems { items, .. } | Change::RemoveItems { items, .. }) = c else {
+                panic!("nur Elementänderungen erwartet");
+            };
             assert!(items.iter().all(|i| !untouched.contains(&i.id())));
         }
         let mut h = History::default();

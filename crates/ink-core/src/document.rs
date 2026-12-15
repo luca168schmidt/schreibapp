@@ -22,6 +22,11 @@ pub enum PageSize {
         width: f32,
         height: f32,
     },
+    /// Endlos-Seite: feste Breite, die Höhe wächst beim Schreiben mit.
+    Endless {
+        width: f32,
+        height: f32,
+    },
 }
 
 impl PageSize {
@@ -32,8 +37,59 @@ impl PageSize {
             Self::A4 => (210.0 * PT_PER_MM, 297.0 * PT_PER_MM),
             Self::A5 => (148.0 * PT_PER_MM, 210.0 * PT_PER_MM),
             Self::Letter => (612.0, 792.0),
-            Self::Custom { width, height } => (width.max(1.0), height.max(1.0)),
+            Self::Custom { width, height } | Self::Endless { width, height } => {
+                (width.max(1.0), height.max(1.0))
+            }
         }
+    }
+
+    /// Endlos-Seite in A4-Breite mit Starthöhe A4.
+    #[must_use]
+    pub fn endless() -> Self {
+        let (width, height) = Self::A4.dimensions();
+        Self::Endless { width, height }
+    }
+
+    /// Formate für die Auswahl in der Oberfläche.
+    #[must_use]
+    pub fn presets() -> [Self; 4] {
+        [Self::A4, Self::A5, Self::Letter, Self::endless()]
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::A4 => "A4",
+            Self::A5 => "A5",
+            Self::Letter => "US Letter",
+            Self::Custom { .. } => "Benutzerdefiniert",
+            Self::Endless { .. } => "Endlos",
+        }
+    }
+
+    /// Gleiche Art von Format (Endlos-Seiten unabhängig von ihrer aktuellen Höhe).
+    #[must_use]
+    pub fn same_kind(self, other: Self) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
+            && (matches!(self, Self::Endless { .. }) || self == other)
+    }
+
+    /// Für eine Endlos-Seite: neue Höhe, falls Inhalt bis `content_bottom` (Punkt)
+    /// in das letzte Viertel reicht. Sie wächst dann um eine A4-Höhe.
+    #[must_use]
+    pub fn grown_for(self, content_bottom: f32) -> Option<Self> {
+        let Self::Endless { width, height } = self else {
+            return None;
+        };
+        let step = Self::A4.dimensions().1;
+        if content_bottom < height - step * 0.25 {
+            return None;
+        }
+        let mut h = height;
+        while content_bottom >= h - step * 0.25 {
+            h += step;
+        }
+        Some(Self::Endless { width, height: h })
     }
 }
 
@@ -168,6 +224,18 @@ mod tests {
         let (w, h) = PageSize::A4.dimensions();
         assert!((w - 595.28).abs() < 0.01);
         assert!((h - 841.89).abs() < 0.01);
+    }
+
+    #[test]
+    fn endless_page_grows_with_content() {
+        let s = PageSize::endless();
+        let (_, h) = s.dimensions();
+        assert_eq!(s.grown_for(100.0), None);
+        let grown = s.grown_for(h - 50.0).unwrap();
+        assert!((grown.dimensions().1 - 2.0 * h).abs() < 0.01);
+        assert!(grown.same_kind(s));
+        assert!(!grown.same_kind(PageSize::A4));
+        assert_eq!(PageSize::A4.grown_for(10_000.0), None);
     }
 
     #[test]

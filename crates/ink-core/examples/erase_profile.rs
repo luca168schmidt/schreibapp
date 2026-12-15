@@ -19,6 +19,7 @@ fn tx_items(changes: &[Change]) -> usize {
         .iter()
         .map(|c| match c {
             Change::InsertItems { items, .. } | Change::RemoveItems { items, .. } => items.len(),
+            _ => 0,
         })
         .sum()
 }

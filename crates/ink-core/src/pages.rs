@@ -1,0 +1,219 @@
+//! Seitenoperationen als rückgängig machbare Transaktionen.
+
+use crate::document::{Document, Item, Page, PageSize};
+use crate::history::{Change, Transaction};
+use crate::id::{ItemId, LayerId, PageId};
+use crate::paper::Background;
+
+/// Neue leere Seite, die Format und Vorlage von `like` übernimmt
+/// (Endlos-Seiten beginnen wieder mit Starthöhe).
+#[must_use]
+pub fn blank_like(like: Option<&Page>) -> Page {
+    match like {
+        Some(p) => {
+            let size = match p.size {
+                PageSize::Endless { .. } => PageSize::endless(),
+                s => s,
+            };
+            Page::new(size, p.background.clone())
+        }
+        None => Page::default(),
+    }
+}
+
+/// Fügt eine leere Seite an Position `at` ein (Vorlage wie die Nachbarseite).
+#[must_use]
+pub fn insert_blank(doc: &Document, at: usize) -> Transaction {
+    let at = at.min(doc.pages.len());
+    let like = doc.pages.get(at.saturating_sub(1)).or(doc.pages.first());
+    Transaction::new(vec![Change::InsertPage {
+        at,
+        page: Box::new(blank_like(like)),
+    }])
+}
+
+/// Kopie der Seite mit neuen IDs für Seite, Ebenen und Elemente.
+#[must_use]
+pub fn duplicate(page: &Page) -> Page {
+    let mut copy = page.clone();
+    copy.id = PageId::new();
+    for layer in &mut copy.layers {
+        layer.id = LayerId::new();
+        for item in &mut layer.items {
+            match item {
+                Item::Stroke(s) => s.id = ItemId::new(),
+            }
+        }
+    }
+    copy
+}
+
+/// Dupliziert die Seite `index` direkt dahinter.
+#[must_use]
+pub fn duplicate_at(doc: &Document, index: usize) -> Option<Transaction> {
+    let page = doc.pages.get(index)?;
+    Some(Transaction::new(vec![Change::InsertPage {
+        at: index + 1,
+        page: Box::new(duplicate(page)),
+    }]))
+}
+
+/// Löscht die Seite `index`. Die letzte verbleibende Seite wird nicht gelöscht.
+#[must_use]
+pub fn delete_at(doc: &Document, index: usize) -> Option<Transaction> {
+    if doc.pages.len() <= 1 {
+        return None;
+    }
+    let page = doc.pages.get(index)?;
+    Some(Transaction::new(vec![Change::RemovePage {
+        at: index,
+        page: Box::new(page.clone()),
+    }]))
+}
+
+/// Verschiebt die Seite `from` an Position `to`.
+#[must_use]
+pub fn move_to(doc: &Document, from: usize, to: usize) -> Option<Transaction> {
+    let n = doc.pages.len();
+    (from < n && to < n && from != to)
+        .then(|| Transaction::new(vec![Change::MovePage { from, to }]))
+}
+
+/// Setzt den Hintergrund der angegebenen Seiten (nur wo er sich ändert).
+#[must_use]
+pub fn set_background(doc: &Document, pages: &[usize], bg: &Background) -> Transaction {
+    Transaction::new(
+        pages
+            .iter()
+            .filter_map(|&i| doc.pages.get(i))
+            .filter(|p| p.background != *bg)
+            .map(|p| Change::SetBackground {
+                page: p.id,
+                old: p.background.clone(),
+                new: bg.clone(),
+            })
+            .collect(),
+    )
+}
+
+/// Setzt das Format der angegebenen Seiten. Endlos-Seiten wachsen dabei
+/// sofort so weit, dass vorhandener Inhalt Platz hat.
+#[must_use]
+pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction {
+    Transaction::new(
+        pages
+            .iter()
+            .filter_map(|&i| doc.pages.get(i))
+            .filter(|p| {
+                !p.size.same_kind(size)
+                    || (p.size != size && !matches!(size, PageSize::Endless { .. }))
+            })
+            .map(|p| {
+                let bottom = p
+                    .layers
+                    .iter()
+                    .flat_map(|l| l.items.iter())
+                    .map(|i| i.bounds().max.y)
+                    .fold(0.0_f32, f32::max);
+                let new = size.grown_for(bottom).unwrap_or(size);
+                Change::SetPageSize {
+                    page: p.id,
+                    old: p.size,
+                    new,
+                }
+            })
+            .collect(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::history::History;
+    use crate::paper::{PaperKind, PaperTemplate};
+    use crate::stroke::{Stroke, StrokePoint, StrokeStyle};
+
+    fn doc3() -> Document {
+        let mut d = Document::default();
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(10.0, 10.0, 0.5), 0.0);
+        s.push(StrokePoint::new(20.0, 900.0, 0.5), 0.0);
+        d.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+        d.pages[0].background = Background::Paper(PaperTemplate::of_kind(PaperKind::Lined));
+        d.pages.push(Page::default());
+        d.pages.push(Page::default());
+        d
+    }
+
+    fn run(d: &mut Document, h: &mut History, f: impl FnOnce(&Document) -> Transaction) {
+        let tx = f(d);
+        h.execute(d, tx).unwrap();
+    }
+
+    #[test]
+    fn insert_duplicate_move_delete_with_undo() {
+        let mut d = doc3();
+        let before = d.clone();
+        let mut h = History::default();
+        run(&mut d, &mut h, |d| insert_blank(d, 1));
+        assert_eq!(d.pages.len(), 4);
+        // Neue Seite übernimmt die Vorlage der Seite davor.
+        assert_eq!(d.pages[1].background, d.pages[0].background);
+        assert_eq!(d.pages[1].item_count(), 0);
+
+        run(&mut d, &mut h, |d| duplicate_at(d, 0).unwrap());
+        assert_eq!(d.pages[1].item_count(), 1);
+        assert_ne!(d.pages[1].id, d.pages[0].id);
+        assert_ne!(
+            d.pages[1].layers[0].items[0].id(),
+            d.pages[0].layers[0].items[0].id()
+        );
+
+        let moved = d.pages[0].id;
+        run(&mut d, &mut h, |d| move_to(d, 0, 4).unwrap());
+        assert_eq!(d.pages[4].id, moved);
+        run(&mut d, &mut h, |d| delete_at(d, 4).unwrap());
+        assert!(d.pages.iter().all(|p| p.id != moved));
+
+        while h.can_undo() {
+            h.undo(&mut d).unwrap().unwrap();
+        }
+        assert_eq!(d, before);
+    }
+
+    #[test]
+    fn last_page_cannot_be_deleted() {
+        let d = Document::default();
+        assert!(delete_at(&d, 0).is_none());
+        assert!(move_to(&d, 0, 0).is_none());
+    }
+
+    #[test]
+    fn template_change_on_written_page_keeps_content() {
+        let mut d = doc3();
+        let content = d.pages[0].layers.clone();
+        let mut h = History::default();
+        let grid = Background::Paper(PaperTemplate::of_kind(PaperKind::Grid));
+        run(&mut d, &mut h, |d| set_background(d, &[0, 1, 2], &grid));
+        assert!(d.pages.iter().all(|p| p.background == grid));
+        assert_eq!(d.pages[0].layers, content);
+        // Unveränderte Seiten erzeugen keine Änderung.
+        assert!(set_background(&d, &[0], &grid).changes.is_empty());
+        h.undo(&mut d).unwrap().unwrap();
+        assert_eq!(d.pages[0].background, doc3().pages[0].background);
+    }
+
+    #[test]
+    fn switching_to_endless_fits_existing_content() {
+        let mut d = doc3();
+        let mut h = History::default();
+        run(&mut d, &mut h, |d| set_size(d, &[0], PageSize::endless()));
+        let (_, height) = d.pages[0].size.dimensions();
+        // Inhalt reicht bis y≈900 → Seite ist mindestens zwei A4-Höhen hoch.
+        assert!(height > 1600.0, "{height}");
+        // Erneut „Endlos“ wählen ändert nichts.
+        assert!(set_size(&d, &[0], PageSize::endless()).changes.is_empty());
+        h.undo(&mut d).unwrap().unwrap();
+        assert_eq!(d.pages[0].size, PageSize::A4);
+    }
+}

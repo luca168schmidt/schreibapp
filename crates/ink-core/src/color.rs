@@ -26,6 +26,25 @@ impl Rgba {
         Self { r, g, b, a }
     }
 
+    /// Gleiche Farbe mit anderer Deckkraft.
+    #[must_use]
+    pub const fn faded(self, a: u8) -> Self {
+        Self { a, ..self }
+    }
+
+    /// Um den Anteil `f` (0..1) Richtung Schwarz abgedunkelt.
+    #[must_use]
+    pub fn darker(self, f: f32) -> Self {
+        let k = 1.0 - f.clamp(0.0, 1.0);
+        let m = |c: u8| (f32::from(c) * k).round() as u8;
+        Self {
+            r: m(self.r),
+            g: m(self.g),
+            b: m(self.b),
+            a: self.a,
+        }
+    }
+
     /// Farbe als lineare, vormultiplizierte Gleitkommawerte für die GPU.
     #[must_use]
     pub fn to_linear_premultiplied(self) -> [f32; 4] {
