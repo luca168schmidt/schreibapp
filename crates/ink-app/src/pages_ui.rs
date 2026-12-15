@@ -393,6 +393,34 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                 }
             });
+            ui.collapsing("Eigene Farbe …", |ui| {
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut app.color_edit_lines, false, "Papier");
+                    ui.selectable_value(&mut app.color_edit_lines, true, "Linien");
+                });
+                let lines = app.color_edit_lines;
+                let current = if lines { tpl.line_color } else { tpl.paper_color };
+                let mut c = to_color32(current);
+                if egui::color_picker::color_picker_color32(
+                    ui,
+                    &mut c,
+                    egui::color_picker::Alpha::Opaque,
+                ) {
+                    let picked = Rgba::rgb(c.r(), c.g(), c.b());
+                    let t = if lines {
+                        PaperTemplate {
+                            line_color: picked,
+                            ..tpl.clone()
+                        }
+                    } else {
+                        PaperTemplate {
+                            paper_color: picked,
+                            ..tpl.clone()
+                        }
+                    };
+                    app.preview_background(&targets(app), &Background::Paper(t));
+                }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 ui.strong("Format");

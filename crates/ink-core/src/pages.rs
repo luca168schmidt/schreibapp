@@ -96,6 +96,53 @@ pub fn set_background(doc: &Document, pages: &[usize], bg: &Background) -> Trans
     )
 }
 
+/// Live-Vorschau einer Hintergrundänderung (z. B. Ziehen im Farbwähler):
+/// Das Dokument ändert sich sofort, der Undo-Eintrag entsteht erst bei
+/// [`BackgroundPreview::finish`] – ein Schritt für die ganze Änderung.
+#[derive(Debug, Default)]
+pub struct BackgroundPreview {
+    originals: Vec<(PageId, Background)>,
+}
+
+impl BackgroundPreview {
+    /// Setzt den Hintergrund der Seiten sofort und merkt sich beim ersten Mal das Original.
+    pub fn set(&mut self, doc: &mut Document, pages: &[usize], bg: &Background) {
+        for &i in pages {
+            let Some(p) = doc.pages.get_mut(i) else {
+                continue;
+            };
+            if !self.originals.iter().any(|(id, _)| *id == p.id) {
+                self.originals.push((p.id, p.background.clone()));
+            }
+            p.background = bg.clone();
+        }
+    }
+
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        !self.originals.is_empty()
+    }
+
+    /// Beendet die Vorschau. Die Transaktion ist bereits angewendet und gehört
+    /// mit `History::record_applied` auf den Undo-Stapel.
+    #[must_use]
+    pub fn finish(&mut self, doc: &Document) -> Transaction {
+        Transaction::new(
+            std::mem::take(&mut self.originals)
+                .into_iter()
+                .filter_map(|(id, old)| {
+                    let page = doc.pages.iter().find(|p| p.id == id)?;
+                    (page.background != old).then(|| Change::SetBackground {
+                        page: id,
+                        old,
+                        new: page.background.clone(),
+                    })
+                })
+                .collect(),
+        )
+    }
+}
+
 /// Setzt das Format der angegebenen Seiten. Endlos-Seiten wachsen dabei
 /// sofort so weit, dass vorhandener Inhalt Platz hat.
 #[must_use]
@@ -320,5 +367,31 @@ mod tests {
         // Nochmals „Endlos“ wählen ändert nichts.
         let tx = set_size(&d, &[1], d.pages[1].size);
         assert!(tx.changes.is_empty());
+    }
+
+    #[test]
+    fn color_preview_is_one_undo_step() {
+        let mut d = doc3();
+        let mut h = History::default();
+        let original = d.pages[0].background.clone();
+        let mut t = original.template().clone();
+        let mut prev = BackgroundPreview::default();
+        for v in [10u8, 80, 160, 200] {
+            t.paper_color = crate::Rgba::rgb(v, v, v);
+            prev.set(&mut d, &[0, 1], &Background::Paper(t.clone()));
+        }
+        assert!(prev.is_active());
+        assert_eq!(d.pages[0].background.template().paper_color, crate::Rgba::rgb(200, 200, 200));
+        let tx = prev.finish(&d);
+        assert_eq!(tx.changes.len(), 2);
+        h.record_applied(tx);
+        assert!(!prev.is_active());
+        h.undo(&mut d);
+        assert_eq!(d.pages[0].background, original);
+        assert!(!h.can_undo());
+        // Ohne Änderung entsteht kein Undo-Eintrag.
+        let same = d.pages[2].background.clone();
+        prev.set(&mut d, &[2], &same);
+        assert!(prev.finish(&d).changes.is_empty());
     }
 }

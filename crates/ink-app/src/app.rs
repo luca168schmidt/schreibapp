@@ -126,6 +126,10 @@ pub struct SchreibApp {
     pub(crate) apply_to_all: bool,
     /// Eingabefelder „Eigenes Format“ (Breite, Höhe in mm).
     pub(crate) custom_size_mm: [f32; 2],
+    /// Farbwähler im Seiten-Menü bearbeitet die Linienfarbe (sonst Papier).
+    pub(crate) color_edit_lines: bool,
+    /// Laufende Live-Vorschau des Hintergrunds (Farbwähler): Originale je Seite.
+    live_bg: pages::BackgroundPreview,
     /// Beim nächsten Frame zu dieser Seite scrollen.
     scroll_target: Option<usize>,
     /// Eingangszeit des Stift-Events hinter `eraser_hover`.
@@ -199,6 +203,8 @@ impl SchreibApp {
             current_page: 0,
             apply_to_all: false,
             custom_size_mm: [210.0, 297.0],
+            color_edit_lines: false,
+            live_bg: pages::BackgroundPreview::default(),
             scroll_target: None,
             hover_recv: None,
             pen_track: VecDeque::new(),
@@ -359,6 +365,7 @@ impl SchreibApp {
 
     /// Führt eine Seiten- oder Dokumentaktion als Undo-Schritt aus.
     pub(crate) fn apply(&mut self, tx: Transaction, what: &str) {
+        self.finish_background_preview();
         if tx.changes.is_empty() {
             return;
         }
@@ -371,6 +378,22 @@ impl SchreibApp {
                 self.dirty = true;
             }
             Err(e) => self.set_status(format!("{what} fehlgeschlagen: {e}"), true),
+        }
+    }
+
+    /// Hintergrund live ändern (z. B. beim Ziehen im Farbwähler), ohne für jeden
+    /// Zwischenschritt einen Undo-Eintrag anzulegen. Abschluss mit
+    /// [`Self::finish_background_preview`].
+    pub(crate) fn preview_background(&mut self, pages: &[usize], bg: &ink_core::Background) {
+        self.live_bg.set(&mut self.doc, pages, bg);
+        self.dirty = true;
+    }
+
+    /// Schließt eine Live-Vorschau ab: ein einziger Undo-Schritt für die ganze Änderung.
+    pub(crate) fn finish_background_preview(&mut self) {
+        if self.live_bg.is_active() {
+            let tx = self.live_bg.finish(&self.doc);
+            self.history.record_applied(tx);
         }
     }
 
@@ -403,6 +426,7 @@ impl SchreibApp {
     }
 
     pub(crate) fn undo(&mut self) {
+        self.finish_background_preview();
         self.commit_stroke();
         self.end_erase();
         match self.history.undo(&mut self.doc) {
@@ -417,6 +441,7 @@ impl SchreibApp {
     }
 
     pub(crate) fn redo(&mut self) {
+        self.finish_background_preview();
         match self.history.redo(&mut self.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -1270,6 +1295,9 @@ impl eframe::App for SchreibApp {
             }
         }
 
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.finish_background_preview();
+        }
         self.shortcuts(&ctx);
 
         egui::Panel::top("toolbar").show(ui, |ui| {
