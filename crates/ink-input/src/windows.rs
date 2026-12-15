@@ -12,8 +12,8 @@ use windows_sys::Win32::UI::Input::Pointer::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PT_PEN, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE,
-    WM_POINTERUP, WM_POINTERUPDATE,
+    PT_PEN, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER,
+    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE,
 };
 
 /// Eindeutige ID unseres Subclass-Hooks.
@@ -43,7 +43,9 @@ unsafe impl Send for Hook {}
 
 impl Hook {
     pub(crate) fn install(window: &impl HasWindowHandle, sink: Sink) -> Result<Self, AttachError> {
-        let handle = window.window_handle().map_err(|e| AttachError::NoWindowHandle(e.to_string()))?;
+        let handle = window
+            .window_handle()
+            .map_err(|e| AttachError::NoWindowHandle(e.to_string()))?;
         let RawWindowHandle::Win32(win32) = handle.as_raw() else {
             return Err(AttachError::NoWindowHandle("kein Win32-Fenster".into()));
         };
@@ -55,7 +57,8 @@ impl Hook {
         }));
         // SAFETY: `hwnd` ist ein gültiges Fenster dieses Threads; `state` bleibt
         // gültig, bis der Hook entfernt wird (Drop oder WM_NCDESTROY).
-        let ok = unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, state as usize) };
+        let ok =
+            unsafe { SetWindowSubclass(hwnd, Some(subclass_proc), SUBCLASS_ID, state as usize) };
         if ok == 0 {
             // SAFETY: Der Hook wurde nicht installiert, wir besitzen `state` allein.
             drop(unsafe { Box::from_raw(state) });
@@ -101,7 +104,12 @@ unsafe extern "system" fn subclass_proc(
 
     let is_pointer = matches!(
         msg,
-        WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP | WM_POINTERENTER | WM_POINTERLEAVE | WM_POINTERCAPTURECHANGED
+        WM_POINTERDOWN
+            | WM_POINTERUPDATE
+            | WM_POINTERUP
+            | WM_POINTERENTER
+            | WM_POINTERLEAVE
+            | WM_POINTERCAPTURECHANGED
     );
     if is_pointer && data != 0 {
         // SAFETY: `data` zeigt auf unseren HookState (siehe `install`); die
@@ -149,7 +157,8 @@ unsafe fn handle_pointer(state: &mut HookState, hwnd: HWND, msg: u32, wparam: WP
     // Alle seit der letzten Nachricht angefallenen Punkte holen (neueste zuerst).
     let mut count = u32::try_from(state.history.len()).unwrap_or(1);
     // SAFETY: Puffer hat `count` Einträge.
-    if unsafe { GetPointerPenInfoHistory(pointer_id, &mut count, state.history.as_mut_ptr()) } == 0 {
+    if unsafe { GetPointerPenInfoHistory(pointer_id, &mut count, state.history.as_mut_ptr()) } == 0
+    {
         return false;
     }
     let n = (count as usize).min(state.history.len());
@@ -191,14 +200,21 @@ unsafe fn handle_pointer(state: &mut HookState, hwnd: HWND, msg: u32, wparam: WP
         }
     }
 
-    if matches!(newest_phase, PenPhase::Up | PenPhase::Cancel) && state.capturing == Some(pointer_id) {
+    if matches!(newest_phase, PenPhase::Up | PenPhase::Cancel)
+        && state.capturing == Some(pointer_id)
+    {
         state.capturing = None;
     }
     consume
 }
 
 unsafe fn device_rects(device: HANDLE) -> Option<([i32; 4], [i32; 4])> {
-    let mut dev = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let mut dev = RECT {
+        left: 0,
+        top: 0,
+        right: 0,
+        bottom: 0,
+    };
     let mut disp = dev;
     // SAFETY: gültige Ausgabezeiger.
     if unsafe { GetPointerDeviceRects(device, &mut dev, &mut disp) } == 0 {
@@ -210,17 +226,30 @@ unsafe fn device_rects(device: HANDLE) -> Option<([i32; 4], [i32; 4])> {
     ))
 }
 
-fn to_client(info: &POINTER_PEN_INFO, rects: Option<([i32; 4], [i32; 4])>, origin: POINT) -> [f32; 2] {
+fn to_client(
+    info: &POINTER_PEN_INFO,
+    rects: Option<([i32; 4], [i32; 4])>,
+    origin: POINT,
+) -> [f32; 2] {
     let pi = &info.pointerInfo;
     let screen = rects
         .and_then(|(dev, disp)| {
-            convert::himetric_to_screen([pi.ptHimetricLocation.x, pi.ptHimetricLocation.y], dev, disp)
+            convert::himetric_to_screen(
+                [pi.ptHimetricLocation.x, pi.ptHimetricLocation.y],
+                dev,
+                disp,
+            )
         })
         .unwrap_or([pi.ptPixelLocation.x as f32, pi.ptPixelLocation.y as f32]);
     [screen[0] + origin.x as f32, screen[1] + origin.y as f32]
 }
 
-fn make_sample(pointer_id: u32, info: &POINTER_PEN_INFO, phase: PenPhase, pos_px: [f32; 2]) -> PenSample {
+fn make_sample(
+    pointer_id: u32,
+    info: &POINTER_PEN_INFO,
+    phase: PenPhase,
+    pos_px: [f32; 2],
+) -> PenSample {
     let has_pressure = info.penMask & pen::MASK_PRESSURE != 0;
     let in_contact = matches!(phase, PenPhase::Down | PenPhase::Move);
     let pressure = if has_pressure {
@@ -236,8 +265,16 @@ fn make_sample(pointer_id: u32, info: &POINTER_PEN_INFO, phase: PenPhase, pos_px
         pos_px,
         pressure,
         has_pressure,
-        tilt_x: if info.penMask & pen::MASK_TILT_X != 0 { convert::clamp_tilt(info.tiltX) } else { 0 },
-        tilt_y: if info.penMask & pen::MASK_TILT_Y != 0 { convert::clamp_tilt(info.tiltY) } else { 0 },
+        tilt_x: if info.penMask & pen::MASK_TILT_X != 0 {
+            convert::clamp_tilt(info.tiltX)
+        } else {
+            0
+        },
+        tilt_y: if info.penMask & pen::MASK_TILT_Y != 0 {
+            convert::clamp_tilt(info.tiltY)
+        } else {
+            0
+        },
         rotation: if info.penMask & pen::MASK_ROTATION != 0 {
             u16::try_from(info.rotation % 360).unwrap_or(0)
         } else {

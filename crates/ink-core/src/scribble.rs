@@ -70,11 +70,17 @@ fn rdp(points: &[Point], eps: f32) -> Vec<Point> {
             stack.push((idx, b));
         }
     }
-    points.iter().zip(keep).filter_map(|(p, k)| k.then_some(*p)).collect()
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(p, k)| k.then_some(*p))
+        .collect()
 }
 
 fn turn_angle_deg(a: Point, b: Point, c: Point) -> f32 {
-    let (Some(u), Some(v)) = ((b - a).normalized(), (c - b).normalized()) else { return 0.0 };
+    let (Some(u), Some(v)) = ((b - a).normalized(), (c - b).normalized()) else {
+        return 0.0;
+    };
     let dot = (u.x * v.x + u.y * v.y).clamp(-1.0, 1.0);
     dot.acos().to_degrees()
 }
@@ -98,7 +104,10 @@ pub fn is_scribble(points: &[Point], sensitivity: f32) -> bool {
     if diag < MIN_PASS_LENGTH {
         return false;
     }
-    let simplified = rdp(points, (0.04 * diag).max(0.4));
+    // Toleranz an der kürzeren Seite ausrichten: Eine lange Geste über eine
+    // ganze Zeile darf ihre Zacken bei der Vereinfachung nicht verlieren.
+    let short_side = bounds.width().min(bounds.height()).max(diag * 0.02);
+    let simplified = rdp(points, (0.04 * short_side).clamp(0.3, 2.0));
 
     // In Abschnitte zwischen scharfen Umkehrpunkten zerlegen.
     let mut passes: Vec<&[Point]> = Vec::new();
@@ -118,7 +127,9 @@ pub fn is_scribble(points: &[Point], sensitivity: f32) -> bool {
     // Abschnitte müssen lang genug und nahezu gerade sein.
     let mut dirs = Vec::with_capacity(passes.len());
     for pass in &passes {
-        let (Some(first), Some(last)) = (pass.first(), pass.last()) else { return false };
+        let (Some(first), Some(last)) = (pass.first(), pass.last()) else {
+            return false;
+        };
         let len = path_length(pass);
         let chord = first.distance(*last);
         if len < MIN_PASS_LENGTH {
@@ -136,7 +147,10 @@ pub fn is_scribble(points: &[Point], sensitivity: f32) -> bool {
     }
 
     // Aufeinanderfolgende Abschnitte laufen fast entgegengesetzt (Stift fährt zurück).
-    let antiparallel = dirs.windows(2).filter(|w| w[0].x * w[1].x + w[0].y * w[1].y <= -0.85).count();
+    let antiparallel = dirs
+        .windows(2)
+        .filter(|w| w[0].x * w[1].x + w[0].y * w[1].y <= -0.85)
+        .count();
     antiparallel as f32 / (dirs.len() - 1) as f32 >= th.min_antiparallel_ratio
 }
 
@@ -183,7 +197,10 @@ mod tests {
                 k = k.wrapping_mul(1_103_515_245).wrapping_add(12_345);
                 let jitter = ((k >> 16) % 100) as f32 / 100.0 * 0.3 - 0.15;
                 let t = i as f32 / n as f32;
-                out.push(Point::new(a.x + (b.x - a.x) * t + jitter, a.y + (b.y - a.y) * t - jitter));
+                out.push(Point::new(
+                    a.x + (b.x - a.x) * t + jitter,
+                    a.y + (b.y - a.y) * t - jitter,
+                ));
             }
         }
         if let Some(last) = corners.last() {
@@ -193,26 +210,48 @@ mod tests {
     }
 
     fn curve(f: impl Fn(f32) -> (f32, f32), steps: usize) -> Vec<Point> {
-        (0..=steps).map(|i| f(i as f32 / steps as f32)).map(|(x, y)| Point::new(x, y)).collect()
+        (0..=steps)
+            .map(|i| f(i as f32 / steps as f32))
+            .map(|(x, y)| Point::new(x, y))
+            .collect()
     }
 
     #[test]
     fn vertical_zigzag_over_a_word_is_detected() {
         // Senkrechtes Hin und Her, das langsam nach rechts wandert.
-        let corners: Vec<_> = (0..12).map(|i| (i as f32 * 3.0, if i % 2 == 0 { 0.0 } else { 20.0 })).collect();
+        let corners: Vec<_> = (0..12)
+            .map(|i| (i as f32 * 3.0, if i % 2 == 0 { 0.0 } else { 20.0 }))
+            .collect();
+        assert!(is_scribble(&sample(&corners, 0.7), SENS));
+    }
+
+    #[test]
+    fn long_scribble_across_a_line_of_text_is_detected() {
+        // 60 Zacken über 180 pt Breite, 16 pt hoch (wie quer über eine Textzeile).
+        let corners: Vec<_> = (0..60)
+            .map(|i| (i as f32 * 3.0, if i % 2 == 0 { 0.0 } else { 16.0 }))
+            .collect();
         assert!(is_scribble(&sample(&corners, 0.7), SENS));
     }
 
     #[test]
     fn horizontal_back_and_forth_is_detected() {
-        let corners: Vec<_> = (0..10).map(|i| (if i % 2 == 0 { 0.0 } else { 60.0 }, i as f32 * 1.5)).collect();
+        let corners: Vec<_> = (0..10)
+            .map(|i| (if i % 2 == 0 { 0.0 } else { 60.0 }, i as f32 * 1.5))
+            .collect();
         assert!(is_scribble(&sample(&corners, 0.7), SENS));
     }
 
     #[test]
     fn straight_line_and_check_mark_are_not_scribbles() {
-        assert!(!is_scribble(&sample(&[(0.0, 0.0), (100.0, 5.0)], 0.7), SENS));
-        assert!(!is_scribble(&sample(&[(0.0, 10.0), (5.0, 20.0), (20.0, 0.0)], 0.7), SENS));
+        assert!(!is_scribble(
+            &sample(&[(0.0, 0.0), (100.0, 5.0)], 0.7),
+            SENS
+        ));
+        assert!(!is_scribble(
+            &sample(&[(0.0, 10.0), (5.0, 20.0), (20.0, 0.0)], 0.7),
+            SENS
+        ));
     }
 
     fn assert_handwriting_not_scribble(sens: f32) {
@@ -230,7 +269,9 @@ mod tests {
         let wave = curve(|t| (t * 100.0, (t * 30.0).sin() * 6.0), 300);
         assert!(!is_scribble(&wave, sens), "Welle");
         // „vvvvvv“ mit normaler Öffnung (~60° Spitze).
-        let corners: Vec<_> = (0..13).map(|i| (i as f32 * 6.0, if i % 2 == 0 { 0.0 } else { 10.0 })).collect();
+        let corners: Vec<_> = (0..13)
+            .map(|i| (i as f32 * 6.0, if i % 2 == 0 { 0.0 } else { 10.0 }))
+            .collect();
         assert!(!is_scribble(&sample(&corners, 0.5), sens), "v");
         // Schleifen „llll“ / „eeee“.
         let loops = curve(
@@ -242,10 +283,21 @@ mod tests {
         );
         assert!(!is_scribble(&loops, sens), "Schleifen");
         // Kreis.
-        let circle = curve(|t| ((t * 6.283).cos() * 20.0, (t * 6.283).sin() * 20.0), 200);
+        let circle = curve(
+            |t| {
+                (
+                    (t * std::f32::consts::TAU).cos() * 20.0,
+                    (t * std::f32::consts::TAU).sin() * 20.0,
+                )
+            },
+            200,
+        );
         assert!(!is_scribble(&circle, sens), "Kreis");
         // Unterstreichung mit einmaligem Zurück (z. B. doppelt unterstreichen).
-        assert!(!is_scribble(&sample(&[(0.0, 0.0), (80.0, 0.0), (0.0, 3.0)], 0.7), sens), "unterstreichen");
+        assert!(
+            !is_scribble(&sample(&[(0.0, 0.0), (80.0, 0.0), (0.0, 3.0)], 0.7), sens),
+            "unterstreichen"
+        );
     }
 
     #[test]
@@ -258,14 +310,18 @@ mod tests {
 
     #[test]
     fn tiny_jitter_is_not_a_scribble() {
-        let corners: Vec<_> = (0..12).map(|i| (i as f32 * 0.1, if i % 2 == 0 { 0.0 } else { 1.0 })).collect();
+        let corners: Vec<_> = (0..12)
+            .map(|i| (i as f32 * 0.1, if i % 2 == 0 { 0.0 } else { 1.0 }))
+            .collect();
         assert!(!is_scribble(&sample(&corners, 0.05), 1.0));
     }
 
     #[test]
     fn sensitivity_changes_required_reversals() {
         // 4 Umkehrungen: bei hoher Empfindlichkeit eine Geste, bei niedriger nicht.
-        let corners: Vec<_> = (0..6).map(|i| (i as f32 * 2.0, if i % 2 == 0 { 0.0 } else { 25.0 })).collect();
+        let corners: Vec<_> = (0..6)
+            .map(|i| (i as f32 * 2.0, if i % 2 == 0 { 0.0 } else { 25.0 }))
+            .collect();
         let pts = sample(&corners, 0.7);
         assert!(is_scribble(&pts, 1.0));
         assert!(!is_scribble(&pts, 0.0));
@@ -283,7 +339,9 @@ mod tests {
         let under = mk(0.0);
         let partly = mk(25.0); // nur zum kleinen Teil unter der Geste
         let away = mk(200.0);
-        let corners: Vec<_> = (0..10).map(|i| (i as f32 * 3.0, if i % 2 == 0 { 0.0 } else { 20.0 })).collect();
+        let corners: Vec<_> = (0..10)
+            .map(|i| (i as f32 * 3.0, if i % 2 == 0 { 0.0 } else { 20.0 }))
+            .collect();
         let gesture = sample(&corners, 0.7);
         let hit = covered_strokes(&gesture, [&under, &partly, &away], 0.5);
         assert_eq!(hit.len(), 1);

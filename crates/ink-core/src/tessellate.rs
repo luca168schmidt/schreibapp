@@ -60,7 +60,8 @@ impl Mesh {
         self.positions.extend_from_slice(&other.positions);
         self.colors.extend_from_slice(&other.colors);
         self.grain.extend_from_slice(&other.grain);
-        self.indices.extend(other.indices.iter().map(|i| i.saturating_add(base)));
+        self.indices
+            .extend(other.indices.iter().map(|i| i.saturating_add(base)));
     }
 }
 
@@ -128,7 +129,8 @@ fn push_disc(mesh: &mut Mesh, c: Point, r: f32, color: VertexStyle, tol: f32) {
     }
     let n32 = u32::try_from(n).unwrap_or(0);
     for i in 0..n32 {
-        mesh.indices.extend_from_slice(&[center, center + 1 + i, center + 1 + (i + 1) % n32]);
+        mesh.indices
+            .extend_from_slice(&[center, center + 1 + i, center + 1 + (i + 1) % n32]);
     }
 }
 
@@ -152,7 +154,8 @@ fn push_segment(mesh: &mut Mesh, p0: Point, r0: f32, p1: Point, r1: f32, color: 
     mesh.push_vertex(p0 + right * r0, color);
     mesh.push_vertex(p1 + left * r1, color);
     mesh.push_vertex(p1 + right * r1, color);
-    mesh.indices.extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
+    mesh.indices
+        .extend_from_slice(&[b, b + 1, b + 2, b + 1, b + 3, b + 2]);
 }
 
 /// Winkel der Füllerfeder (45°) für die richtungsabhängige Strichbreite.
@@ -191,17 +194,41 @@ fn radius_at(points: &[StrokePoint], i: usize, style: &StrokeStyle) -> f32 {
 }
 
 /// Zerlegt Punkte mit dem gegebenen Stil in Dreiecke und hängt sie an das passende Netz.
-pub fn tessellate_points(out: &mut LayeredMesh, points: &[StrokePoint], style: &StrokeStyle, opts: TessOptions) {
+pub fn tessellate_points(
+    out: &mut LayeredMesh,
+    points: &[StrokePoint],
+    style: &StrokeStyle,
+    opts: TessOptions,
+) {
     let (mesh, base_style) = match style.pen {
-        PenKind::Highlighter => (&mut out.highlight, VertexStyle { color: highlighter_color(style.color), grain: 0.0 }),
-        PenKind::Pencil => (&mut out.ink, VertexStyle { color: opaque(style.color), grain: 1.0 }),
-        PenKind::Fountain | PenKind::Ballpoint => {
-            (&mut out.ink, VertexStyle { color: style.color.to_gamma_premultiplied(), grain: 0.0 })
-        }
+        PenKind::Highlighter => (
+            &mut out.highlight,
+            VertexStyle {
+                color: highlighter_color(style.color),
+                grain: 0.0,
+            },
+        ),
+        PenKind::Pencil => (
+            &mut out.ink,
+            VertexStyle {
+                color: opaque(style.color),
+                grain: 1.0,
+            },
+        ),
+        PenKind::Fountain | PenKind::Ballpoint => (
+            &mut out.ink,
+            VertexStyle {
+                color: style.color.to_gamma_premultiplied(),
+                grain: 0.0,
+            },
+        ),
     };
     let vstyle = |p: &StrokePoint| match style.pen {
         // Bleistift: mehr Druck → dichtere Graphitspur.
-        PenKind::Pencil => VertexStyle { grain: 0.25 + 0.6 * p.pressure.clamp(0.0, 1.0), ..base_style },
+        PenKind::Pencil => VertexStyle {
+            grain: 0.25 + 0.6 * p.pressure.clamp(0.0, 1.0),
+            ..base_style
+        },
         _ => base_style,
     };
     for i in 0..points.len() {
@@ -259,14 +286,22 @@ mod tests {
 
     #[test]
     fn indices_are_in_range_and_mesh_within_bounds() {
-        let s = stroke(&[(0.0, 0.0, 0.1), (10.0, 0.0, 1.0), (10.0, 10.0, 0.5), (0.0, 0.0, 0.8)]);
+        let s = stroke(&[
+            (0.0, 0.0, 0.1),
+            (10.0, 0.0, 1.0),
+            (10.0, 10.0, 0.5),
+            (0.0, 0.0, 0.8),
+        ]);
         let m = ink(&s);
         let n = u32::try_from(m.positions.len()).unwrap();
         assert!(m.indices.iter().all(|&i| i < n));
         assert_eq!(m.indices.len() % 3, 0);
         let b: Rect = s.bounds().expand(1e-3);
         for p in &m.positions {
-            assert!(b.contains(Point::new(p[0], p[1])), "{p:?} außerhalb von {b:?}");
+            assert!(
+                b.contains(Point::new(p[0], p[1])),
+                "{p:?} außerhalb von {b:?}"
+            );
         }
     }
 
@@ -283,7 +318,11 @@ mod tests {
                 .fold(0.0_f32, f32::max)
         };
         assert!(near(0.0) < 0.3, "Anfang zu dick: {}", near(0.0));
-        assert!((near(100.0) - 1.0).abs() < 0.05, "Ende hat falsche Breite: {}", near(100.0));
+        assert!(
+            (near(100.0) - 1.0).abs() < 0.05,
+            "Ende hat falsche Breite: {}",
+            near(100.0)
+        );
     }
 
     #[test]
@@ -316,7 +355,10 @@ mod tests {
     #[test]
     fn fountain_width_depends_on_direction() {
         let make = |dx: f32, dy: f32| {
-            let mut s = Stroke::new(StrokeStyle { pressure_sensitivity: 0.0, ..StrokeStyle::default_for(PenKind::Fountain) });
+            let mut s = Stroke::new(StrokeStyle {
+                pressure_sensitivity: 0.0,
+                ..StrokeStyle::default_for(PenKind::Fountain)
+            });
             s.push(StrokePoint::new(0.0, 0.0, 1.0), 0.0);
             s.push(StrokePoint::new(dx, dy, 1.0), 0.0);
             radius_at(&s.points, 0, &s.style)
@@ -333,7 +375,10 @@ mod tests {
         assert_eq!(b.positions.len(), a.positions.len() * 2);
         let n = u32::try_from(b.positions.len()).unwrap();
         assert!(b.indices.iter().all(|&i| i < n));
-        assert_eq!(b.indices[a.indices.len()], a.indices[0] + u32::try_from(a.positions.len()).unwrap());
+        assert_eq!(
+            b.indices[a.indices.len()],
+            a.indices[0] + u32::try_from(a.positions.len()).unwrap()
+        );
     }
 
     #[test]

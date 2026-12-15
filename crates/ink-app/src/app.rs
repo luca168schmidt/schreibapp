@@ -5,8 +5,8 @@ use crate::settings::Settings;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
 use ink_core::edit;
-use ink_core::id::LayerId;
 use ink_core::history::{Change, History, Transaction};
+use ink_core::id::LayerId;
 use ink_core::id::PageId;
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
@@ -78,7 +78,11 @@ impl DebugInfo {
         let now = Instant::now();
         self.last_sample = Some(s);
         self.sample_times.push_back(now);
-        while self.sample_times.front().is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1)) {
+        while self
+            .sample_times
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > Duration::from_secs(1))
+        {
             self.sample_times.pop_front();
         }
     }
@@ -123,13 +127,16 @@ impl SchreibApp {
                 true
             }
             None => {
-                tracing::error!("Kein wgpu-Renderer verfügbar – Striche können nicht gezeichnet werden");
+                tracing::error!(
+                    "Kein wgpu-Renderer verfügbar – Striche können nicht gezeichnet werden"
+                );
                 false
             }
         };
 
         let ctx = cc.egui_ctx.clone();
-        let (pen, pen_backend) = match PenInput::attach(cc, Box::new(move || ctx.request_repaint())) {
+        let (pen, pen_backend) = match PenInput::attach(cc, Box::new(move || ctx.request_repaint()))
+        {
             Ok(p) => (Some(p), "Windows Pointer API".to_owned()),
             Err(e) => {
                 tracing::info!("Natives Stift-Backend nicht aktiv: {e}");
@@ -138,7 +145,10 @@ impl SchreibApp {
         };
 
         let settings_path = Settings::default_path();
-        let settings = settings_path.as_deref().map(Settings::load).unwrap_or_default();
+        let settings = settings_path
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
         tracing::info!(path = ?settings_path, "Einstellungen geladen");
 
         let mut app = Self {
@@ -182,7 +192,9 @@ impl SchreibApp {
     }
 
     fn flush_settings(&mut self, force: bool) {
-        let Some(since) = self.settings_dirty else { return };
+        let Some(since) = self.settings_dirty else {
+            return;
+        };
         if !force && since.elapsed() < Duration::from_millis(800) {
             return;
         }
@@ -190,7 +202,10 @@ impl SchreibApp {
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
         {
-            self.set_status(format!("Einstellungen konnten nicht gespeichert werden: {e}"), true);
+            self.set_status(
+                format!("Einstellungen konnten nicht gespeichert werden: {e}"),
+                true,
+            );
         }
     }
 
@@ -337,7 +352,10 @@ impl SchreibApp {
             }
             let revision = self.next_revision;
             self.next_revision += 1;
-            PageMesh { revision, mesh: Arc::new(mesh) }
+            PageMesh {
+                revision,
+                mesh: Arc::new(mesh),
+            }
         });
         Some((entry.revision, Arc::clone(&entry.mesh)))
     }
@@ -346,7 +364,14 @@ impl SchreibApp {
         1.0 / self.camera.zoom.max(f32::EPSILON)
     }
 
-    fn begin_stroke(&mut self, page: usize, source: InputSource, pointer_id: u32, start_ms: u32, p: StrokePoint) {
+    fn begin_stroke(
+        &mut self,
+        page: usize,
+        source: InputSource,
+        pointer_id: u32,
+        start_ms: u32,
+        p: StrokePoint,
+    ) {
         self.commit_stroke();
         let mut stabilizer = Stabilizer::new(self.settings.smoothing, self.units_per_screen_pt());
         let mut stroke = Stroke::new(self.settings.active_style());
@@ -378,35 +403,46 @@ impl SchreibApp {
     }
 
     fn commit_stroke(&mut self) {
-        let Some(mut active) = self.active.take() else { return };
+        let Some(mut active) = self.active.take() else {
+            return;
+        };
         if let Some(end) = active.stabilizer.finish(active.last_raw) {
             active.stroke.push(end, 0.0);
         }
         if active.stroke.points.is_empty() {
             return;
         }
-        active.stroke.points =
-            smoothing::smooth_points(&active.stroke.points, self.settings.smoothing, self.units_per_screen_pt());
+        active.stroke.points = smoothing::smooth_points(
+            &active.stroke.points,
+            self.settings.smoothing,
+            self.units_per_screen_pt(),
+        );
 
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
         if self.settings.scribble_enabled
             && active.stroke.style.pen != ink_core::PenKind::Highlighter
             && let Some(page) = self.doc.pages.get(active.page)
-            && let Some(tx) = edit::scribble_delete(page, &active.raw, self.settings.scribble_sensitivity)
+            && let Some(tx) =
+                edit::scribble_delete(page, &active.raw, self.settings.scribble_sensitivity)
         {
             let removed = tx.changes.len();
             match self.history.execute(&mut self.doc, tx) {
                 Ok(pages) => {
                     self.invalidate(&pages);
                     self.dirty = true;
-                    self.set_status(format!("Durchstreichen: {removed} Strich(e) gelöscht"), false);
+                    self.set_status(
+                        format!("Durchstreichen: {removed} Strich(e) gelöscht"),
+                        false,
+                    );
                 }
                 Err(e) => self.set_status(format!("Durchstreichen fehlgeschlagen: {e}"), true),
             }
             return;
         }
 
-        let Some(page) = self.doc.pages.get_mut(active.page) else { return };
+        let Some(page) = self.doc.pages.get_mut(active.page) else {
+            return;
+        };
         let page_id = page.id;
         let layer = page.active_layer_mut();
         let change = Change::InsertItems {
@@ -415,7 +451,10 @@ impl SchreibApp {
             at: layer.items.len(),
             items: vec![Item::Stroke(active.stroke.clone())],
         };
-        match self.history.execute(&mut self.doc, Transaction::new(vec![change])) {
+        match self
+            .history
+            .execute(&mut self.doc, Transaction::new(vec![change]))
+        {
             Ok(_) => {
                 // Netz inkrementell erweitern statt die ganze Seite neu zu tessellieren.
                 if let Some(entry) = self.meshes.get_mut(&page_id) {
@@ -438,19 +477,30 @@ impl SchreibApp {
     fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
         self.commit_stroke();
         self.end_erase();
-        self.erasing = Some(EraseSession { page, source, pointer_id, last: at, originals: Vec::new() });
+        self.erasing = Some(EraseSession {
+            page,
+            source,
+            pointer_id,
+            last: at,
+            originals: Vec::new(),
+        });
         self.erase_to(at);
     }
 
     /// Radiert von der letzten Position bis `to` (Seitenkoordinaten der Startseite).
     fn erase_to(&mut self, to: Point) {
-        let Some(session) = &mut self.erasing else { return };
-        let Some(page) = self.doc.pages.get_mut(session.page) else { return };
+        let Some(session) = &mut self.erasing else {
+            return;
+        };
+        let Some(page) = self.doc.pages.get_mut(session.page) else {
+            return;
+        };
         let radius = self.settings.eraser_size * 0.5;
         let mode = self.settings.eraser_mode;
         let mut changed = false;
         for layer in page.layers.iter_mut().filter(|l| l.visible) {
-            if let Some(new) = edit::erase_items_along(&layer.items, session.last, to, radius, mode) {
+            if let Some(new) = edit::erase_items_along(&layer.items, session.last, to, radius, mode)
+            {
                 if !session.originals.iter().any(|(id, _)| *id == layer.id) {
                     session.originals.push((layer.id, layer.items.clone()));
                 }
@@ -466,12 +516,22 @@ impl SchreibApp {
     }
 
     fn end_erase(&mut self) {
-        let Some(session) = self.erasing.take() else { return };
-        let Some(page) = self.doc.pages.get(session.page) else { return };
+        let Some(session) = self.erasing.take() else {
+            return;
+        };
+        let Some(page) = self.doc.pages.get(session.page) else {
+            return;
+        };
         let mut tx = Transaction::default();
         for (layer_id, old) in session.originals {
-            let new = page.layers.iter().find(|l| l.id == layer_id).map(|l| l.items.clone()).unwrap_or_default();
-            tx.changes.extend(edit::replace_layer(page.id, layer_id, old, new).changes);
+            let new = page
+                .layers
+                .iter()
+                .find(|l| l.id == layer_id)
+                .map(|l| l.items.clone())
+                .unwrap_or_default();
+            tx.changes
+                .extend(edit::replace_layer(page.id, layer_id, old, new).changes);
         }
         if !tx.changes.is_empty() {
             self.history.record_applied(tx);
@@ -506,7 +566,9 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
-                    let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, screen) else { continue };
+                    let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, screen) else {
+                        continue;
+                    };
                     if self.wants_erase(s.eraser) {
                         self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
                     } else {
@@ -547,12 +609,20 @@ impl SchreibApp {
                 }
                 PenPhase::Hover | PenPhase::Leave => {}
             }
-            self.eraser_hover = (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen)).then_some(screen);
+            self.eraser_hover =
+                (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen))
+                    .then_some(screen);
         }
     }
 
     /// Maus, Touchpad und (auf anderen Systemen) Stift über egui.
-    fn handle_pointer(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot], response: &egui::Response) {
+    fn handle_pointer(
+        &mut self,
+        ctx: &egui::Context,
+        canvas_rect: Rect,
+        slots: &[PageSlot],
+        response: &egui::Response,
+    ) {
         // Klicks, die ein Popup schließen, sollen nicht schreiben.
         let blocked = ctx.any_popup_open() || self.pending.is_some();
         let events = ctx.input(|i| i.events.clone());
@@ -562,7 +632,12 @@ impl SchreibApp {
                     egui::TouchPhase::Start | egui::TouchPhase::Move => self.touch_active = true,
                     egui::TouchPhase::End | egui::TouchPhase::Cancel => self.touch_active = false,
                 },
-                egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } => {
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } => {
                     if pressed {
                         if blocked
                             || self.touch_active
@@ -576,12 +651,26 @@ impl SchreibApp {
                             if self.wants_erase(false) {
                                 self.begin_erase(page, InputSource::Pointer, 0, pt);
                             } else {
-                                self.begin_stroke(page, InputSource::Pointer, 0, 0, StrokePoint::new(pt.x, pt.y, 1.0));
+                                self.begin_stroke(
+                                    page,
+                                    InputSource::Pointer,
+                                    0,
+                                    0,
+                                    StrokePoint::new(pt.x, pt.y, 1.0),
+                                );
                             }
                         }
-                    } else if self.active.as_ref().is_some_and(|a| a.source == InputSource::Pointer) {
+                    } else if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| a.source == InputSource::Pointer)
+                    {
                         self.commit_stroke();
-                    } else if self.erasing.as_ref().is_some_and(|e| e.source == InputSource::Pointer) {
+                    } else if self
+                        .erasing
+                        .as_ref()
+                        .is_some_and(|e| e.source == InputSource::Pointer)
+                    {
                         self.end_erase();
                     }
                 }
@@ -607,10 +696,18 @@ impl SchreibApp {
                     }
                 }
                 egui::Event::PointerGone => {
-                    if self.active.as_ref().is_some_and(|a| a.source == InputSource::Pointer) {
+                    if self
+                        .active
+                        .as_ref()
+                        .is_some_and(|a| a.source == InputSource::Pointer)
+                    {
                         self.commit_stroke();
                     }
-                    if self.erasing.as_ref().is_some_and(|e| e.source == InputSource::Pointer) {
+                    if self
+                        .erasing
+                        .as_ref()
+                        .is_some_and(|e| e.source == InputSource::Pointer)
+                    {
                         self.end_erase();
                     }
                 }
@@ -620,7 +717,11 @@ impl SchreibApp {
 
         // Radierer-Cursor für die Maus.
         if self.pen.is_none() || !self.pen.as_ref().is_some_and(PenInput::pen_in_range) {
-            self.eraser_hover = if self.settings.eraser_active { response.hover_pos() } else { None };
+            self.eraser_hover = if self.settings.eraser_active {
+                response.hover_pos()
+            } else {
+                None
+            };
         }
 
         // Finger: verschieben statt schreiben.
@@ -629,14 +730,28 @@ impl SchreibApp {
         }
     }
 
-    fn handle_navigation(&mut self, ctx: &egui::Context, canvas_rect: Rect, response: &egui::Response) {
+    fn handle_navigation(
+        &mut self,
+        ctx: &egui::Context,
+        canvas_rect: Rect,
+        response: &egui::Response,
+    ) {
         if !response.contains_pointer() && !self.touch_active {
             return;
         }
-        let (zoom, scroll, hover, multi) =
-            ctx.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos(), i.multi_touch()));
+        let (zoom, scroll, hover, multi) = ctx.input(|i| {
+            (
+                i.zoom_delta(),
+                i.smooth_scroll_delta(),
+                i.pointer.hover_pos(),
+                i.multi_touch(),
+            )
+        });
         if (zoom - 1.0).abs() > f32::EPSILON {
-            let anchor = multi.map(|m| m.center_pos).or(hover).unwrap_or(canvas_rect.center());
+            let anchor = multi
+                .map(|m| m.center_pos)
+                .or(hover)
+                .unwrap_or(canvas_rect.center());
             self.camera.zoom_around(canvas_rect, anchor, zoom);
         }
         if let Some(m) = multi {
@@ -665,7 +780,11 @@ impl SchreibApp {
         self.camera.clamp(canvas_rect, doc_size);
 
         let painter = ui.painter_at(canvas_rect);
-        painter.rect_filled(canvas_rect, 0.0, Color32::from_gray(if ui.visuals().dark_mode { 40 } else { 200 }));
+        painter.rect_filled(
+            canvas_rect,
+            0.0,
+            Color32::from_gray(if ui.visuals().dark_mode { 40 } else { 200 }),
+        );
 
         let mut pages = Vec::new();
         for slot in &slots {
@@ -676,17 +795,26 @@ impl SchreibApp {
             if !screen.intersects(canvas_rect) {
                 continue;
             }
-            let Some(page) = self.doc.pages.get(slot.index) else { continue };
+            let Some(page) = self.doc.pages.get(slot.index) else {
+                continue;
+            };
             let paper = page.background.paper_color();
             let key = page.id.0.as_u128();
-            painter.rect_filled(screen.translate(Vec2::new(2.0, 3.0)), 2.0, Color32::from_black_alpha(60));
+            painter.rect_filled(
+                screen.translate(Vec2::new(2.0, 3.0)),
+                2.0,
+                Color32::from_black_alpha(60),
+            );
             painter.rect_filled(screen, 0.0, Color32::from_rgb(paper.r, paper.g, paper.b));
             if let Some((revision, mesh)) = self.page_mesh(slot.index) {
                 pages.push(PageDraw {
                     key,
                     revision,
                     mesh,
-                    view: PageView { origin: self.camera.page_origin_in_canvas(slot), zoom: self.camera.zoom },
+                    view: PageView {
+                        origin: self.camera.page_origin_in_canvas(slot),
+                        zoom: self.camera.zoom,
+                    },
                 });
             }
         }
@@ -697,16 +825,28 @@ impl SchreibApp {
             tessellate::tessellate_stroke(&mut mesh, &a.stroke, TessOptions::default());
             // Abstand zwischen geglättetem Punkt und Stiftspitze sichtbar überbrücken.
             if let Some(last) = a.stroke.points.last() {
-                tessellate::tessellate_points(&mut mesh, &[*last, a.last_raw], &a.stroke.style, TessOptions::default());
+                tessellate::tessellate_points(
+                    &mut mesh,
+                    &[*last, a.last_raw],
+                    &a.stroke.style,
+                    TessOptions::default(),
+                );
             }
             Some((
                 Arc::new(mesh),
-                PageView { origin: self.camera.page_origin_in_canvas(slot), zoom: self.camera.zoom },
+                PageView {
+                    origin: self.camera.page_origin_in_canvas(slot),
+                    zoom: self.camera.zoom,
+                },
             ))
         });
 
         if self.renderer_ok {
-            let frame = CanvasFrame { canvas_size: [canvas_rect.width(), canvas_rect.height()], pages, wet };
+            let frame = CanvasFrame {
+                canvas_size: [canvas_rect.width(), canvas_rect.height()],
+                pages,
+                wet,
+            };
             painter.add(frame.into_paint_callback(canvas_rect));
             if let Some(pos) = self.eraser_hover {
                 let r = (self.settings.eraser_size * 0.5 * self.camera.zoom).max(2.0);
@@ -732,7 +872,9 @@ impl SchreibApp {
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
             self.save(true);
         }
-        if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::Z)) || i.consume_shortcut(&cmd(Key::Y))) {
+        if ctx.input_mut(|i| {
+            i.consume_shortcut(&cmd_shift(Key::Z)) || i.consume_shortcut(&cmd(Key::Y))
+        }) {
             self.redo();
         }
         if ctx.input_mut(|i| i.consume_shortcut(&cmd(Key::Z))) {
@@ -790,7 +932,11 @@ impl SchreibApp {
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = format!("{}{} – Schreibapp", if self.dirty { "• " } else { "" }, self.doc.title);
+        let title = format!(
+            "{}{} – Schreibapp",
+            if self.dirty { "• " } else { "" },
+            self.doc.title
+        );
         if title != self.window_title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.window_title = title;
@@ -803,7 +949,14 @@ impl SchreibApp {
 }
 
 fn to_stroke_point(pt: ink_core::Point, s: &PenSample, t_ms: u32) -> StrokePoint {
-    StrokePoint { x: pt.x, y: pt.y, pressure: s.pressure, tilt_x: s.tilt_x, tilt_y: s.tilt_y, t_ms }
+    StrokePoint {
+        x: pt.x,
+        y: pt.y,
+        pressure: s.pressure,
+        tilt_x: s.tilt_x,
+        tilt_y: s.tilt_y,
+        t_ms,
+    }
 }
 
 impl eframe::App for SchreibApp {
@@ -834,7 +987,9 @@ impl eframe::App for SchreibApp {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.canvas(ui));
 
         self.unsaved_dialog(&ctx);
         self.update_title(&ctx);

@@ -105,7 +105,11 @@ impl GpuMesh {
             usage: wgpu::BufferUsages::INDEX,
         });
         let index_count = u32::try_from(mesh.indices.len()).ok()?;
-        Some(Self { vertices, indices, index_count })
+        Some(Self {
+            vertices,
+            indices,
+            index_count,
+        })
     }
 }
 
@@ -117,7 +121,10 @@ struct GpuLayers {
 
 impl GpuLayers {
     fn upload(device: &wgpu::Device, mesh: &LayeredMesh, label: &str) -> Self {
-        Self { highlight: GpuMesh::upload(device, &mesh.highlight, label), ink: GpuMesh::upload(device, &mesh.ink, label) }
+        Self {
+            highlight: GpuMesh::upload(device, &mesh.highlight, label),
+            ink: GpuMesh::upload(device, &mesh.ink, label),
+        }
     }
 }
 
@@ -146,7 +153,11 @@ impl CanvasRenderer {
     /// Registriert den Renderer bei eframe. Einmal beim Start aufrufen.
     pub fn register(render_state: &egui_wgpu::RenderState) {
         let renderer = Self::new(&render_state.device, render_state.target_format);
-        render_state.renderer.write().callback_resources.insert(renderer);
+        render_state
+            .renderer
+            .write()
+            .callback_resources
+            .insert(renderer);
     }
 
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
@@ -162,7 +173,9 @@ impl CanvasRenderer {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<ViewUniform>() as u64),
+                    min_binding_size: wgpu::BufferSize::new(
+                        std::mem::size_of::<ViewUniform>() as u64
+                    ),
                 },
                 count: None,
             }],
@@ -203,17 +216,30 @@ impl CanvasRenderer {
                 cache: None,
             })
         };
-        let pipeline = make_pipeline("ink-pipeline", wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING);
+        let pipeline = make_pipeline(
+            "ink-pipeline",
+            wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
+        );
         // Minimum je Farbkanal: wie ein echter Textmarker, ohne Nachdunkeln bei Überlappung.
         let min = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::One,
             dst_factor: wgpu::BlendFactor::One,
             operation: wgpu::BlendOperation::Min,
         };
-        let max = wgpu::BlendComponent { operation: wgpu::BlendOperation::Max, ..min };
-        let highlight_pipeline = make_pipeline("ink-highlight-pipeline", wgpu::BlendState { color: min, alpha: max });
+        let max = wgpu::BlendComponent {
+            operation: wgpu::BlendOperation::Max,
+            ..min
+        };
+        let highlight_pipeline = make_pipeline(
+            "ink-highlight-pipeline",
+            wgpu::BlendState {
+                color: min,
+                alpha: max,
+            },
+        );
         let uniform_capacity = 16;
-        let (uniforms, bind_group) = Self::create_uniforms(device, &bind_group_layout, uniform_capacity);
+        let (uniforms, bind_group) =
+            Self::create_uniforms(device, &bind_group_layout, uniform_capacity);
         Self {
             pipeline,
             highlight_pipeline,
@@ -267,21 +293,36 @@ impl CanvasRenderer {
 
     fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &CanvasFrame) {
         // Seiten, die nicht mehr sichtbar sind, freigeben.
-        self.pages.retain(|k, _| frame.pages.iter().any(|p| p.key == *k));
+        self.pages
+            .retain(|k, _| frame.pages.iter().any(|p| p.key == *k));
 
         for page in &frame.pages {
-            let stale = self.pages.get(&page.key).is_none_or(|g| g.revision != page.revision);
+            let stale = self
+                .pages
+                .get(&page.key)
+                .is_none_or(|g| g.revision != page.revision);
             if stale {
                 let layers = GpuLayers::upload(device, &page.mesh, "ink-page");
-                self.pages.insert(page.key, GpuPage { revision: page.revision, layers });
+                self.pages.insert(
+                    page.key,
+                    GpuPage {
+                        revision: page.revision,
+                        layers,
+                    },
+                );
             }
         }
-        self.wet = frame.wet.as_ref().map(|(m, _)| GpuLayers::upload(device, m, "ink-wet")).unwrap_or_default();
+        self.wet = frame
+            .wet
+            .as_ref()
+            .map(|(m, _)| GpuLayers::upload(device, m, "ink-wet"))
+            .unwrap_or_default();
 
         let needed = frame.pages.len() as u64 + 1;
         if needed > self.uniform_capacity {
             self.uniform_capacity = needed.next_power_of_two();
-            let (b, g) = Self::create_uniforms(device, &self.bind_group_layout, self.uniform_capacity);
+            let (b, g) =
+                Self::create_uniforms(device, &self.bind_group_layout, self.uniform_capacity);
             self.uniforms = b;
             self.bind_group = g;
         }
@@ -338,7 +379,9 @@ impl CallbackTrait for CanvasFrame {
         pass: &mut wgpu::RenderPass<'static>,
         resources: &CallbackResources,
     ) {
-        let Some(r) = resources.get::<CanvasRenderer>() else { return };
+        let Some(r) = resources.get::<CanvasRenderer>() else {
+            return;
+        };
         // 1. Textmarker (unter der Schrift), 2. Tinte, 3. aktiver Strich.
         pass.set_pipeline(&r.highlight_pipeline);
         for (key, slot) in &r.draw_list {

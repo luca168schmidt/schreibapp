@@ -23,7 +23,11 @@ pub struct PageSlot {
 /// Seiten untereinander, horizontal zentriert.
 #[must_use]
 pub fn layout_pages(doc: &Document) -> Vec<PageSlot> {
-    let max_w = doc.pages.iter().map(|p| p.size.dimensions().0).fold(0.0_f32, f32::max);
+    let max_w = doc
+        .pages
+        .iter()
+        .map(|p| p.size.dimensions().0)
+        .fold(0.0_f32, f32::max);
     let mut y = PAGE_GAP;
     doc.pages
         .iter()
@@ -57,7 +61,10 @@ pub struct Camera {
 
 impl Default for Camera {
     fn default() -> Self {
-        Self { offset: Vec2::ZERO, zoom: 1.0 }
+        Self {
+            offset: Vec2::ZERO,
+            zoom: 1.0,
+        }
     }
 }
 
@@ -107,7 +114,12 @@ impl Camera {
 
     /// Zuordnung eines Bildschirmpunkts zu Seite und Seitenkoordinate.
     #[must_use]
-    pub fn hit_page(&self, canvas: Rect, slots: &[PageSlot], screen: Pos2) -> Option<(usize, Point)> {
+    pub fn hit_page(
+        &self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+    ) -> Option<(usize, Point)> {
         let d = self.screen_to_doc(canvas, screen);
         slots
             .iter()
@@ -143,7 +155,10 @@ mod tests {
 
     #[test]
     fn roundtrip_screen_doc() {
-        let mut cam = Camera { offset: Vec2::new(10.0, -40.0), zoom: 1.7 };
+        let mut cam = Camera {
+            offset: Vec2::new(10.0, -40.0),
+            zoom: 1.7,
+        };
         let p = Pos2::new(345.0, 222.0);
         let back = cam.doc_to_screen(canvas(), cam.screen_to_doc(canvas(), p));
         assert!((back - p).length() < 1e-3);
@@ -167,7 +182,8 @@ mod tests {
     #[test]
     fn pages_stack_vertically_and_hit() {
         let mut doc = Document::new("t");
-        doc.pages.push(Page::new(PageSize::A5, Background::default()));
+        doc.pages
+            .push(Page::new(PageSize::A5, Background::default()));
         let slots = layout_pages(&doc);
         assert_eq!(slots.len(), 2);
         assert!(slots[1].rect.min.y > slots[0].rect.max.y);

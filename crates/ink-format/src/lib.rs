@@ -11,10 +11,10 @@
 //!
 //! Siehe `docs/FILEFORMAT.md` für die vollständige Beschreibung.
 
+use ink_core::Document;
 use ink_core::document::{Item, Layer, Page, PageSize};
 use ink_core::id::{DocumentId, LayerId, PageId};
 use ink_core::paper::Background;
-use ink_core::Document;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
@@ -38,14 +38,22 @@ pub enum FormatError {
     #[error("Datei ist kein gültiges Archiv: {0}")]
     Zip(#[from] zip::result::ZipError),
     #[error("Ungültige JSON-Daten in {file}: {source}")]
-    Json { file: String, source: serde_json::Error },
+    Json {
+        file: String,
+        source: serde_json::Error,
+    },
     #[error("Ungültige Seitendaten in {file}: {source}")]
-    Decode { file: String, source: rmp_serde::decode::Error },
+    Decode {
+        file: String,
+        source: rmp_serde::decode::Error,
+    },
     #[error("Seitendaten konnten nicht kodiert werden: {0}")]
     Encode(#[from] rmp_serde::encode::Error),
     #[error("Keine Schreibapp-Datei (Kennung {0:?})")]
     WrongFormat(String),
-    #[error("Die Datei wurde mit einer neueren Version erstellt (Format {found}, unterstützt bis {supported}). Bitte die App aktualisieren.")]
+    #[error(
+        "Die Datei wurde mit einer neueren Version erstellt (Format {found}, unterstützt bis {supported}). Bitte die App aktualisieren."
+    )]
     TooNew { found: u32, supported: u32 },
     #[error("Pflichtdatei fehlt im Archiv: {0}")]
     Missing(String),
@@ -118,8 +126,10 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
         page_order: doc.pages.iter().map(|p| p.id).collect(),
     };
     zip.start_file("manifest.json", deflated)?;
-    serde_json::to_writer_pretty(&mut zip, &manifest)
-        .map_err(|source| FormatError::Json { file: "manifest.json".into(), source })?;
+    serde_json::to_writer_pretty(&mut zip, &manifest).map_err(|source| FormatError::Json {
+        file: "manifest.json".into(),
+        source,
+    })?;
 
     let meta = DocumentMeta {
         id: doc.id,
@@ -134,17 +144,25 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
                 layers: p
                     .layers
                     .iter()
-                    .map(|l| LayerMeta { id: l.id, name: l.name.clone(), visible: l.visible })
+                    .map(|l| LayerMeta {
+                        id: l.id,
+                        name: l.name.clone(),
+                        visible: l.visible,
+                    })
                     .collect(),
             })
             .collect(),
     };
     zip.start_file("document.json", deflated)?;
-    serde_json::to_writer_pretty(&mut zip, &meta)
-        .map_err(|source| FormatError::Json { file: "document.json".into(), source })?;
+    serde_json::to_writer_pretty(&mut zip, &meta).map_err(|source| FormatError::Json {
+        file: "document.json".into(),
+        source,
+    })?;
 
     for page in &doc.pages {
-        let content = PageContent { layers: page.layers.iter().map(|l| l.items.clone()).collect() };
+        let content = PageContent {
+            layers: page.layers.iter().map(|l| l.items.clone()).collect(),
+        };
         zip.start_file(page_path(page.id), deflated)?;
         rmp_serde::encode::write_named(&mut zip, &content)?;
     }
@@ -155,7 +173,9 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
 fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Vec<u8>> {
     let mut f = match zip.by_name(name) {
         Ok(f) => f,
-        Err(zip::result::ZipError::FileNotFound) => return Err(FormatError::Missing(name.to_owned())),
+        Err(zip::result::ZipError::FileNotFound) => {
+            return Err(FormatError::Missing(name.to_owned()));
+        }
         Err(e) => return Err(e.into()),
     };
     let mut buf = Vec::new();
@@ -164,7 +184,10 @@ fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Vec
 }
 
 fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8], file: &str) -> Result<T> {
-    serde_json::from_slice(bytes).map_err(|source| FormatError::Json { file: file.to_owned(), source })
+    serde_json::from_slice(bytes).map_err(|source| FormatError::Json {
+        file: file.to_owned(),
+        source,
+    })
 }
 
 /// Liest ein Dokument aus einem beliebigen Leser.
@@ -173,7 +196,9 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
 
     let mime = read_entry(&mut zip, "mimetype")?;
     if mime != MIMETYPE.as_bytes() {
-        return Err(FormatError::WrongFormat(String::from_utf8_lossy(&mime).into_owned()));
+        return Err(FormatError::WrongFormat(
+            String::from_utf8_lossy(&mime).into_owned(),
+        ));
     }
 
     let manifest: Manifest = parse_json(&read_entry(&mut zip, "manifest.json")?, "manifest.json")?;
@@ -181,7 +206,10 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
         return Err(FormatError::WrongFormat(manifest.format));
     }
     if manifest.version > FORMAT_VERSION {
-        return Err(FormatError::TooNew { found: manifest.version, supported: FORMAT_VERSION });
+        return Err(FormatError::TooNew {
+            found: manifest.version,
+            supported: FORMAT_VERSION,
+        });
     }
     // Hier werden künftig Migrationen v1 → v2 → … eingehängt.
 
@@ -194,7 +222,10 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
         let file = page_path(id);
         let bytes = read_entry(&mut zip, &file)?;
         let content: PageContent =
-            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode { file: file.clone(), source })?;
+            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode {
+                file: file.clone(),
+                source,
+            })?;
         let mut items_per_layer = content.layers.into_iter();
         let layers = pm
             .layers
@@ -206,10 +237,19 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
                 items: items_per_layer.next().unwrap_or_default(),
             })
             .collect();
-        pages.push(Page { id: pm.id, size: pm.size, background: pm.background, layers });
+        pages.push(Page {
+            id: pm.id,
+            size: pm.size,
+            background: pm.background,
+            layers,
+        });
     }
 
-    Ok(Document { id: meta.id, title: meta.title, pages })
+    Ok(Document {
+        id: meta.id,
+        title: meta.title,
+        pages,
+    })
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
@@ -245,9 +285,9 @@ pub fn load(path: &Path) -> Result<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ink_core::Rgba;
     use ink_core::paper::{PaperKind, PaperTemplate};
     use ink_core::stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};
-    use ink_core::Rgba;
     use std::io::Cursor;
 
     fn sample_doc() -> Document {
@@ -267,9 +307,17 @@ mod tests {
         doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
         let mut second = Page::new(
             PageSize::A5,
-            Background::Paper(PaperTemplate { kind: PaperKind::Grid, spacing_mm: 5.0, ..Default::default() }),
+            Background::Paper(PaperTemplate {
+                kind: PaperKind::Grid,
+                spacing_mm: 5.0,
+                ..Default::default()
+            }),
         );
-        second.layers.push(Layer { name: "Notizen".into(), visible: false, ..Default::default() });
+        second.layers.push(Layer {
+            name: "Notizen".into(),
+            visible: false,
+            ..Default::default()
+        });
         doc.pages.push(second);
         doc
     }
@@ -309,7 +357,9 @@ mod tests {
 
     #[test]
     fn mimetype_is_first_and_stored() {
-        let buf = write_to(&sample_doc(), Cursor::new(Vec::new())).unwrap().into_inner();
+        let buf = write_to(&sample_doc(), Cursor::new(Vec::new()))
+            .unwrap()
+            .into_inner();
         let mut zip = ZipArchive::new(Cursor::new(buf)).unwrap();
         let f = zip.by_index(0).unwrap();
         assert_eq!(f.name().unwrap(), "mimetype");
@@ -330,10 +380,16 @@ mod tests {
     fn rejects_newer_version() {
         let buf = archive(&[
             ("mimetype", MIMETYPE),
-            ("manifest.json", r#"{"format":"schreibapp","version":99,"page_order":[]}"#),
+            (
+                "manifest.json",
+                r#"{"format":"schreibapp","version":99,"page_order":[]}"#,
+            ),
         ]);
         match read_from(Cursor::new(buf)) {
-            Err(FormatError::TooNew { found: 99, supported }) => assert_eq!(supported, FORMAT_VERSION),
+            Err(FormatError::TooNew {
+                found: 99,
+                supported,
+            }) => assert_eq!(supported, FORMAT_VERSION),
             other => panic!("unerwartet: {other:?}"),
         }
     }
@@ -341,8 +397,14 @@ mod tests {
     #[test]
     fn rejects_foreign_files() {
         let buf = archive(&[("mimetype", "application/epub+zip")]);
-        assert!(matches!(read_from(Cursor::new(buf)), Err(FormatError::WrongFormat(_))));
-        assert!(matches!(read_from(Cursor::new(b"kein zip".to_vec())), Err(FormatError::Zip(_))));
+        assert!(matches!(
+            read_from(Cursor::new(buf)),
+            Err(FormatError::WrongFormat(_))
+        ));
+        assert!(matches!(
+            read_from(Cursor::new(b"kein zip".to_vec())),
+            Err(FormatError::Zip(_))
+        ));
     }
 
     #[test]
@@ -354,7 +416,11 @@ mod tests {
             r#"{{"id":"{}","title":"x","pages":[{{"id":"{id}","size":{{"type":"a4"}},"layers":[]}}]}}"#,
             doc.id
         );
-        let buf = archive(&[("mimetype", MIMETYPE), ("manifest.json", &manifest), ("document.json", &document)]);
+        let buf = archive(&[
+            ("mimetype", MIMETYPE),
+            ("manifest.json", &manifest),
+            ("document.json", &document),
+        ]);
         match read_from(Cursor::new(buf)) {
             Err(FormatError::Missing(name)) => assert_eq!(name, page_path(id)),
             other => panic!("unerwartet: {other:?}"),
@@ -364,7 +430,9 @@ mod tests {
     #[test]
     fn ignores_unknown_fields_for_forward_compat() {
         let doc = Document::new("x");
-        let buf = write_to(&doc, Cursor::new(Vec::new())).unwrap().into_inner();
+        let buf = write_to(&doc, Cursor::new(Vec::new()))
+            .unwrap()
+            .into_inner();
         // Manifest mit zusätzlichem Feld neu schreiben.
         let mut src = ZipArchive::new(Cursor::new(buf)).unwrap();
         let mut entries = Vec::new();

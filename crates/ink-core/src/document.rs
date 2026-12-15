@@ -1,10 +1,10 @@
 //! Dokument, Seiten, Ebenen und Elemente.
 
+use crate::geom::Point;
 use crate::geom::Rect;
 use crate::id::{DocumentId, LayerId, PageId};
 use crate::paper::Background;
 use crate::stroke::Stroke;
-use crate::geom::Point;
 use serde::{Deserialize, Serialize};
 
 /// Millimeter → PDF-Punkte.
@@ -18,7 +18,10 @@ pub enum PageSize {
     A5,
     Letter,
     /// Freie Größe in Punkt.
-    Custom { width: f32, height: f32 },
+    Custom {
+        width: f32,
+        height: f32,
+    },
 }
 
 impl PageSize {
@@ -66,7 +69,12 @@ pub struct Layer {
 
 impl Default for Layer {
     fn default() -> Self {
-        Self { id: LayerId::new(), name: "Ebene 1".to_owned(), visible: true, items: Vec::new() }
+        Self {
+            id: LayerId::new(),
+            name: "Ebene 1".to_owned(),
+            visible: true,
+            items: Vec::new(),
+        }
     }
 }
 
@@ -87,7 +95,12 @@ impl Default for Page {
 impl Page {
     #[must_use]
     pub fn new(size: PageSize, background: Background) -> Self {
-        Self { id: PageId::new(), size, background, layers: vec![Layer::default()] }
+        Self {
+            id: PageId::new(),
+            size,
+            background,
+            layers: vec![Layer::default()],
+        }
     }
 
     #[must_use]
@@ -108,7 +121,10 @@ impl Page {
 
     /// Alle sichtbaren Elemente von unten nach oben.
     pub fn visible_items(&self) -> impl Iterator<Item = &Item> {
-        self.layers.iter().filter(|l| l.visible).flat_map(|l| l.items.iter())
+        self.layers
+            .iter()
+            .filter(|l| l.visible)
+            .flat_map(|l| l.items.iter())
     }
 
     #[must_use]
@@ -134,7 +150,11 @@ impl Document {
     /// Neues Dokument mit einer leeren A4-Seite.
     #[must_use]
     pub fn new(title: impl Into<String>) -> Self {
-        Self { id: DocumentId::new(), title: title.into(), pages: vec![Page::default()] }
+        Self {
+            id: DocumentId::new(),
+            title: title.into(),
+            pages: vec![Page::default()],
+        }
     }
 }
 
@@ -164,7 +184,9 @@ mod tests {
     #[test]
     fn hidden_layers_are_skipped() {
         let mut p = Page::default();
-        p.active_layer_mut().items.push(Item::Stroke(Stroke::new(StrokeStyle::default())));
+        p.active_layer_mut()
+            .items
+            .push(Item::Stroke(Stroke::new(StrokeStyle::default())));
         p.layers[0].visible = false;
         assert_eq!(p.visible_items().count(), 0);
     }

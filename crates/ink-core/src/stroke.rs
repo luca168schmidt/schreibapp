@@ -43,7 +43,12 @@ impl Default for StrokeStyle {
 }
 
 impl PenKind {
-    pub const ALL: [Self; 4] = [Self::Fountain, Self::Ballpoint, Self::Pencil, Self::Highlighter];
+    pub const ALL: [Self; 4] = [
+        Self::Fountain,
+        Self::Ballpoint,
+        Self::Pencil,
+        Self::Highlighter,
+    ];
 
     /// Deutscher Anzeigename.
     #[must_use]
@@ -62,12 +67,30 @@ impl StrokeStyle {
     #[must_use]
     pub fn default_for(pen: PenKind) -> Self {
         match pen {
-            PenKind::Fountain => Self { pen, color: Rgba::rgb(0x1B, 0x2A, 0x49), width: 2.2, pressure_sensitivity: 0.8 },
-            PenKind::Ballpoint => Self { pen, color: Rgba::rgb(0x12, 0x3E, 0x9C), width: 1.4, pressure_sensitivity: 0.2 },
-            PenKind::Pencil => Self { pen, color: Rgba::rgb(0x3A, 0x3A, 0x3A), width: 1.6, pressure_sensitivity: 0.4 },
-            PenKind::Highlighter => {
-                Self { pen, color: Rgba::with_alpha(0xFF, 0xE0, 0x1A, 0x80), width: 12.0, pressure_sensitivity: 0.0 }
-            }
+            PenKind::Fountain => Self {
+                pen,
+                color: Rgba::rgb(0x1B, 0x2A, 0x49),
+                width: 2.2,
+                pressure_sensitivity: 0.8,
+            },
+            PenKind::Ballpoint => Self {
+                pen,
+                color: Rgba::rgb(0x12, 0x3E, 0x9C),
+                width: 1.4,
+                pressure_sensitivity: 0.2,
+            },
+            PenKind::Pencil => Self {
+                pen,
+                color: Rgba::rgb(0x3A, 0x3A, 0x3A),
+                width: 1.6,
+                pressure_sensitivity: 0.4,
+            },
+            PenKind::Highlighter => Self {
+                pen,
+                color: Rgba::with_alpha(0xFF, 0xE0, 0x1A, 0x80),
+                width: 12.0,
+                pressure_sensitivity: 0.0,
+            },
         }
     }
 
@@ -101,7 +124,14 @@ pub struct StrokePoint {
 impl StrokePoint {
     #[must_use]
     pub const fn new(x: f32, y: f32, pressure: f32) -> Self {
-        Self { x, y, pressure, tilt_x: 0, tilt_y: 0, t_ms: 0 }
+        Self {
+            x,
+            y,
+            pressure,
+            tilt_x: 0,
+            tilt_y: 0,
+            t_ms: 0,
+        }
     }
 
     #[must_use]
@@ -120,7 +150,11 @@ pub struct Stroke {
 impl Stroke {
     #[must_use]
     pub fn new(style: StrokeStyle) -> Self {
-        Self { id: ItemId::new(), style, points: Vec::new() }
+        Self {
+            id: ItemId::new(),
+            style,
+            points: Vec::new(),
+        }
     }
 
     /// Fügt einen Punkt hinzu. Punkte, die (fast) auf dem letzten liegen,
@@ -159,7 +193,11 @@ mod tests {
 
     #[test]
     fn width_respects_sensitivity() {
-        let mut s = StrokeStyle { width: 4.0, pressure_sensitivity: 0.0, ..Default::default() };
+        let mut s = StrokeStyle {
+            width: 4.0,
+            pressure_sensitivity: 0.0,
+            ..Default::default()
+        };
         assert!((s.width_at(0.1) - 4.0).abs() < 1e-6);
         s.pressure_sensitivity = 1.0;
         assert!((s.width_at(1.0) - 4.0).abs() < 1e-6);
@@ -183,7 +221,11 @@ mod tests {
 
     #[test]
     fn bounds_include_width() {
-        let mut st = Stroke::new(StrokeStyle { width: 2.0, pressure_sensitivity: 0.0, ..Default::default() });
+        let mut st = Stroke::new(StrokeStyle {
+            width: 2.0,
+            pressure_sensitivity: 0.0,
+            ..Default::default()
+        });
         st.push(StrokePoint::new(10.0, 10.0, 1.0), 0.0);
         st.push(StrokePoint::new(20.0, 10.0, 1.0), 0.0);
         let b = st.bounds();

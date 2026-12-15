@@ -58,7 +58,11 @@ impl fmt::Display for Rgba {
         if self.a == 255 {
             write!(f, "#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
         } else {
-            write!(f, "#{:02X}{:02X}{:02X}{:02X}", self.r, self.g, self.b, self.a)
+            write!(
+                f,
+                "#{:02X}{:02X}{:02X}{:02X}",
+                self.r, self.g, self.b, self.a
+            )
         }
     }
 }
@@ -84,7 +88,9 @@ impl FromStr for Rgba {
         if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(err());
         }
-        let byte = |i: usize| u8::from_str_radix(hex.get(i..i + 2).ok_or_else(err)?, 16).map_err(|_| err());
+        let byte = |i: usize| {
+            u8::from_str_radix(hex.get(i..i + 2).ok_or_else(err)?, 16).map_err(|_| err())
+        };
         match hex.len() {
             3 => {
                 let mut v = [0u8; 3];

@@ -3,8 +3,8 @@
 Handschrift-Notiz-App in Rust für Stifteingabe (Surface Pen, Wacom, Touch-Displays mit Stift),
 inspiriert von GoodNotes. Alle Daten bleiben lokal.
 
-> Stand: **Meilenstein 2** – Stifttypen, Farben/Favoriten/Presets, Handschriftglättung, Rückgängig/Wiederholen
-> (auf Basis von M1: GPU-Schreibfläche, Stifteingabe mit Druck/Neigung/Radierer-Erkennung, Speichern/Laden). Den vollständigen Plan findest du in [docs/PLAN.md](docs/PLAN.md).
+> Stand: **Meilenstein 3** – Radierer (punktuell/ganzer Strich), Durchstreichen-Löschen; dazu aus M1/M2:
+> GPU-Schreibfläche, Stifteingabe mit Druck/Neigung/Radierer-Rückseite, Stifttypen, Farben, Glättung, Rückgängig/Wiederholen. Den vollständigen Plan findest du in [docs/PLAN.md](docs/PLAN.md).
 
 ## Funktionen (aktueller Stand)
 
@@ -21,7 +21,9 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Farbwähler mit Hex-Eingabe, Favoriten-Farben, Stift-Presets (werden gespeichert) | ✅ |
 | Handschriftglättung 0–100 % (Live-Stabilisierung + Catmull-Rom) | ✅ |
 | Rückgängig/Wiederholen, unbegrenzt pro Dokument | ✅ |
-| Radierer, Durchstreichen-Löschen | Meilenstein 3 |
+| Radierer: punktuell (Strich wird geteilt, Standard) oder ganzer Strich, einstellbare Größe | ✅ |
+| Radierer-Rückseite des Stifts radiert automatisch mit dem zuletzt gewählten Modus | ✅ |
+| Durchstreichen-Löschen (Kritzeln über Geschriebenem), an/aus, Empfindlichkeit | ✅ |
 | Seiten, Papiervorlagen, Seitenleiste | Meilenstein 4 |
 | PDF-Import/-Export | Meilenstein 5 |
 | Tabs, Bibliothek, Autosave | Meilenstein 6 |
@@ -39,6 +41,8 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Neu / Öffnen / Speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
 | Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
 | Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
+| Radieren | Stift umdrehen (Radierer-Rückseite) oder Werkzeug „Radierer“ |
+| Striche löschen per Geste | Schnell hin und her über das Geschriebene kritzeln |
 
 Einstellungen (Stifte, Favoriten, Presets, Glättung) liegen unter Windows in
 `%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.

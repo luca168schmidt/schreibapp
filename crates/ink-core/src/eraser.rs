@@ -88,14 +88,20 @@ fn segment_inside_circle(a: Point, b: Point, c: Point, r: f32) -> Option<(f32, f
 }
 
 fn piece_length(points: &[StrokePoint]) -> f32 {
-    points.windows(2).map(|w| w[0].pos().distance(w[1].pos())).sum()
+    points
+        .windows(2)
+        .map(|w| w[0].pos().distance(w[1].pos()))
+        .sum()
 }
 
 /// Berührt der Radierer (c, r) den Strich sichtbar?
 #[must_use]
 pub fn touches(stroke: &Stroke, c: Point, r: f32) -> bool {
     let bounds = stroke.bounds();
-    if !bounds.intersects(&Rect::new(Point::new(c.x - r, c.y - r), Point::new(c.x + r, c.y + r))) {
+    if !bounds.intersects(&Rect::new(
+        Point::new(c.x - r, c.y - r),
+        Point::new(c.x + r, c.y + r),
+    )) {
         return false;
     }
     let pts = &stroke.points;
@@ -172,7 +178,11 @@ fn split(stroke: &Stroke, c: Point, r: f32) -> Vec<Stroke> {
         .map(|points| {
             let mut points = points;
             points.dedup_by(|a, b| a.pos().distance(b.pos()) < 1e-6);
-            Stroke { id: ItemId::new(), style: stroke.style.clone(), points }
+            Stroke {
+                id: ItemId::new(),
+                style: stroke.style.clone(),
+                points,
+            }
         })
         .collect()
 }
@@ -184,7 +194,11 @@ mod tests {
 
     /// Waagerechter Strich von x=0 bis x=100 bei y=0, Breite 2 (halbe Breite 1).
     fn line() -> Stroke {
-        let mut s = Stroke::new(StrokeStyle { width: 2.0, pressure_sensitivity: 0.0, ..Default::default() });
+        let mut s = Stroke::new(StrokeStyle {
+            width: 2.0,
+            pressure_sensitivity: 0.0,
+            ..Default::default()
+        });
         for i in 0..=10 {
             let mut p = StrokePoint::new(i as f32 * 10.0, 0.0, 0.5);
             p.tilt_x = 20;
@@ -223,7 +237,12 @@ mod tests {
 
     #[test]
     fn erasing_an_end_leaves_one_piece() {
-        let parts = pieces(erase(&line(), Point::new(0.0, 0.0), 4.0, EraserMode::Partial));
+        let parts = pieces(erase(
+            &line(),
+            Point::new(0.0, 0.0),
+            4.0,
+            EraserMode::Partial,
+        ));
         assert_eq!(parts.len(), 1);
         assert!((parts[0].points[0].x - 5.0).abs() < 1e-3);
         assert!((parts[0].points.last().unwrap().x - 100.0).abs() < 1e-6);
@@ -231,15 +250,26 @@ mod tests {
 
     #[test]
     fn covering_everything_removes_the_stroke() {
-        let parts = pieces(erase(&line(), Point::new(50.0, 0.0), 80.0, EraserMode::Partial));
+        let parts = pieces(erase(
+            &line(),
+            Point::new(50.0, 0.0),
+            80.0,
+            EraserMode::Partial,
+        ));
         assert!(parts.is_empty());
     }
 
     #[test]
     fn untouched_when_far_away() {
-        assert_eq!(erase(&line(), Point::new(50.0, 20.0), 4.0, EraserMode::Partial), EraseResult::Untouched);
+        assert_eq!(
+            erase(&line(), Point::new(50.0, 20.0), 4.0, EraserMode::Partial),
+            EraseResult::Untouched
+        );
         // Berührung zählt inklusive Strichbreite: Abstand 5 = Radius 4 + halbe Breite 1.
-        assert_ne!(erase(&line(), Point::new(50.0, 4.9), 4.0, EraserMode::Partial), EraseResult::Untouched);
+        assert_ne!(
+            erase(&line(), Point::new(50.0, 4.9), 4.0, EraserMode::Partial),
+            EraseResult::Untouched
+        );
     }
 
     #[test]
@@ -268,14 +298,25 @@ mod tests {
     fn single_dot_is_removed() {
         let mut s = Stroke::new(StrokeStyle::default());
         s.push(StrokePoint::new(5.0, 5.0, 1.0), 0.0);
-        assert_eq!(erase(&s, Point::new(5.0, 6.0), 2.0, EraserMode::Partial), EraseResult::Replaced(Vec::new()));
+        assert_eq!(
+            erase(&s, Point::new(5.0, 6.0), 2.0, EraserMode::Partial),
+            EraseResult::Replaced(Vec::new())
+        );
     }
 
     #[test]
     fn segment_distance() {
-        let d = distance_to_segment(Point::new(5.0, 3.0), Point::new(0.0, 0.0), Point::new(10.0, 0.0));
+        let d = distance_to_segment(
+            Point::new(5.0, 3.0),
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+        );
         assert!((d - 3.0).abs() < 1e-6);
-        let d = distance_to_segment(Point::new(-4.0, 3.0), Point::new(0.0, 0.0), Point::new(10.0, 0.0));
+        let d = distance_to_segment(
+            Point::new(-4.0, 3.0),
+            Point::new(0.0, 0.0),
+            Point::new(10.0, 0.0),
+        );
         assert!((d - 5.0).abs() < 1e-6);
     }
 }

@@ -40,7 +40,10 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            pens: PenKind::ALL.iter().map(|&p| StrokeStyle::default_for(p)).collect(),
+            pens: PenKind::ALL
+                .iter()
+                .map(|&p| StrokeStyle::default_for(p))
+                .collect(),
             active_pen: PenKind::Fountain,
             smoothing: 0.4,
             favorites: vec![
@@ -105,22 +108,37 @@ impl Settings {
 
     /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
     fn sanitize(&mut self) {
-        self.smoothing = if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 1.0) } else { 0.4 };
-        self.eraser_size = if self.eraser_size.is_finite() { self.eraser_size.clamp(1.0, 100.0) } else { 8.0 };
-        self.scribble_sensitivity =
-            if self.scribble_sensitivity.is_finite() { self.scribble_sensitivity.clamp(0.0, 1.0) } else { 0.5 };
+        self.smoothing = if self.smoothing.is_finite() {
+            self.smoothing.clamp(0.0, 1.0)
+        } else {
+            0.4
+        };
+        self.eraser_size = if self.eraser_size.is_finite() {
+            self.eraser_size.clamp(1.0, 100.0)
+        } else {
+            8.0
+        };
+        self.scribble_sensitivity = if self.scribble_sensitivity.is_finite() {
+            self.scribble_sensitivity.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         for s in &mut self.pens {
             if !s.width.is_finite() || s.width <= 0.0 {
                 s.width = StrokeStyle::default_for(s.pen).width;
             }
-            s.pressure_sensitivity =
-                if s.pressure_sensitivity.is_finite() { s.pressure_sensitivity.clamp(0.0, 1.0) } else { 0.5 };
+            s.pressure_sensitivity = if s.pressure_sensitivity.is_finite() {
+                s.pressure_sensitivity.clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
         }
     }
 
     #[must_use]
     pub fn default_path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("de", "Schreibapp", "Schreibapp").map(|d| d.config_dir().join("settings.json"))
+        directories::ProjectDirs::from("de", "Schreibapp", "Schreibapp")
+            .map(|d| d.config_dir().join("settings.json"))
     }
 
     /// Lädt die Einstellungen; bei fehlender oder defekter Datei die Grundeinstellung.
@@ -172,7 +190,10 @@ mod tests {
         };
         assert!(s.add_favorite(Rgba::rgb(1, 2, 3)));
         assert!(!s.add_favorite(Rgba::rgb(1, 2, 3)));
-        s.presets.push(Preset { name: "Rot fein".into(), style: StrokeStyle::default_for(PenKind::Ballpoint) });
+        s.presets.push(Preset {
+            name: "Rot fein".into(),
+            style: StrokeStyle::default_for(PenKind::Ballpoint),
+        });
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
     }
@@ -195,8 +216,14 @@ mod tests {
     #[test]
     fn preset_switches_pen() {
         let mut s = Settings::default();
-        let style = StrokeStyle { width: 9.0, ..StrokeStyle::default_for(PenKind::Highlighter) };
-        s.apply_preset(&Preset { name: "x".into(), style: style.clone() });
+        let style = StrokeStyle {
+            width: 9.0,
+            ..StrokeStyle::default_for(PenKind::Highlighter)
+        };
+        s.apply_preset(&Preset {
+            name: "x".into(),
+            style: style.clone(),
+        });
         assert_eq!(s.active_pen, PenKind::Highlighter);
         assert_eq!(s.active_style(), style);
     }

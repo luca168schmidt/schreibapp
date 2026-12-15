@@ -76,8 +76,14 @@ mod tests {
     fn himetric_maps_linearly() {
         let device = [0, 0, 26_000, 17_000];
         let display = [100, 50, 2_700, 1_750];
-        assert_eq!(himetric_to_screen([0, 0], device, display), Some([100.0, 50.0]));
-        assert_eq!(himetric_to_screen([26_000, 17_000], device, display), Some([2_700.0, 1_750.0]));
+        assert_eq!(
+            himetric_to_screen([0, 0], device, display),
+            Some([100.0, 50.0])
+        );
+        assert_eq!(
+            himetric_to_screen([26_000, 17_000], device, display),
+            Some([2_700.0, 1_750.0])
+        );
         let [x, y] = himetric_to_screen([13_000, 8_500], device, display).unwrap();
         assert!((x - 1_400.0).abs() < 1e-3 && (y - 900.0).abs() < 1e-3);
         // Sub-Pixel-Genauigkeit bleibt erhalten.
@@ -88,11 +94,17 @@ mod tests {
 
     #[test]
     fn phases() {
-        assert_eq!(phase_from_flags(flags::DOWN | flags::INCONTACT), PenPhase::Down);
+        assert_eq!(
+            phase_from_flags(flags::DOWN | flags::INCONTACT),
+            PenPhase::Down
+        );
         assert_eq!(phase_from_flags(flags::INCONTACT), PenPhase::Move);
         assert_eq!(phase_from_flags(flags::UP), PenPhase::Up);
         assert_eq!(phase_from_flags(0), PenPhase::Hover);
-        assert_eq!(phase_from_flags(flags::CANCELED | flags::UP), PenPhase::Cancel);
+        assert_eq!(
+            phase_from_flags(flags::CANCELED | flags::UP),
+            PenPhase::Cancel
+        );
     }
 
     #[test]

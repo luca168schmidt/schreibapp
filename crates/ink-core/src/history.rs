@@ -12,16 +12,46 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, PartialEq)]
 pub enum Change {
     /// Fügt `items` ab Position `at` in die Ebene ein.
-    InsertItems { page: PageId, layer: LayerId, at: usize, items: Vec<Item> },
+    InsertItems {
+        page: PageId,
+        layer: LayerId,
+        at: usize,
+        items: Vec<Item>,
+    },
     /// Entfernt die (zusammenhängenden) `items` ab Position `at` aus der Ebene.
-    RemoveItems { page: PageId, layer: LayerId, at: usize, items: Vec<Item> },
+    RemoveItems {
+        page: PageId,
+        layer: LayerId,
+        at: usize,
+        items: Vec<Item>,
+    },
 }
 
 impl Change {
     fn inverse(&self) -> Self {
         match self.clone() {
-            Self::InsertItems { page, layer, at, items } => Self::RemoveItems { page, layer, at, items },
-            Self::RemoveItems { page, layer, at, items } => Self::InsertItems { page, layer, at, items },
+            Self::InsertItems {
+                page,
+                layer,
+                at,
+                items,
+            } => Self::RemoveItems {
+                page,
+                layer,
+                at,
+                items,
+            },
+            Self::RemoveItems {
+                page,
+                layer,
+                at,
+                items,
+            } => Self::InsertItems {
+                page,
+                layer,
+                at,
+                items,
+            },
         }
     }
 
@@ -33,7 +63,9 @@ impl Change {
 
     fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
         let (page_id, layer_id) = match self {
-            Self::InsertItems { page, layer, .. } | Self::RemoveItems { page, layer, .. } => (*page, *layer),
+            Self::InsertItems { page, layer, .. } | Self::RemoveItems { page, layer, .. } => {
+                (*page, *layer)
+            }
         };
         let layer = doc
             .pages
@@ -93,7 +125,9 @@ impl Transaction {
     }
 
     fn inverse(&self) -> Self {
-        Self { changes: self.changes.iter().rev().map(Change::inverse).collect() }
+        Self {
+            changes: self.changes.iter().rev().map(Change::inverse).collect(),
+        }
     }
 }
 
@@ -126,7 +160,11 @@ pub struct History {
 impl History {
     /// Führt eine Aktion aus und legt sie auf den Undo-Stapel. Leert den Redo-Stapel.
     /// Gibt die betroffenen Seiten zurück.
-    pub fn execute(&mut self, doc: &mut Document, tx: Transaction) -> Result<BTreeSet<PageId>, HistoryError> {
+    pub fn execute(
+        &mut self,
+        doc: &mut Document,
+        tx: Transaction,
+    ) -> Result<BTreeSet<PageId>, HistoryError> {
         if tx.changes.is_empty() {
             return Ok(BTreeSet::new());
         }
@@ -211,7 +249,12 @@ mod tests {
 
     fn insert(doc: &Document, at: usize, x: f32) -> Transaction {
         let p = &doc.pages[0];
-        Transaction::new(vec![Change::InsertItems { page: p.id, layer: p.layers[0].id, at, items: vec![stroke(x)] }])
+        Transaction::new(vec![Change::InsertItems {
+            page: p.id,
+            layer: p.layers[0].id,
+            at,
+            items: vec![stroke(x)],
+        }])
     }
 
     #[test]
@@ -252,8 +295,18 @@ mod tests {
         let (page, layer) = (doc.pages[0].id, doc.pages[0].layers[0].id);
         let old = doc.pages[0].layers[0].items.clone();
         let tx = Transaction::new(vec![
-            Change::RemoveItems { page, layer, at: 0, items: old },
-            Change::InsertItems { page, layer, at: 0, items: vec![stroke(5.0), stroke(6.0)] },
+            Change::RemoveItems {
+                page,
+                layer,
+                at: 0,
+                items: old,
+            },
+            Change::InsertItems {
+                page,
+                layer,
+                at: 0,
+                items: vec![stroke(5.0), stroke(6.0)],
+            },
         ]);
         let pages = h.execute(&mut doc, tx).unwrap();
         assert!(pages.contains(&page));
@@ -270,8 +323,18 @@ mod tests {
         let mut h = History::default();
         let (page, layer) = (doc.pages[0].id, doc.pages[0].layers[0].id);
         let tx = Transaction::new(vec![
-            Change::InsertItems { page, layer, at: 0, items: vec![stroke(1.0)] },
-            Change::InsertItems { page, layer, at: 99, items: vec![stroke(2.0)] },
+            Change::InsertItems {
+                page,
+                layer,
+                at: 0,
+                items: vec![stroke(1.0)],
+            },
+            Change::InsertItems {
+                page,
+                layer,
+                at: 99,
+                items: vec![stroke(2.0)],
+            },
         ]);
         assert_eq!(h.execute(&mut doc, tx), Err(HistoryError::OutOfRange));
         assert!(ids(&doc).is_empty());

@@ -135,9 +135,17 @@ impl PenInput {
         {
             let (tx, rx) = crossbeam_channel::unbounded();
             let shared = Arc::new(Shared::default());
-            let sink = Sink { tx, shared: Arc::clone(&shared), waker };
+            let sink = Sink {
+                tx,
+                shared: Arc::clone(&shared),
+                waker,
+            };
             let hook = windows::Hook::install(window, sink)?;
-            Ok(Self { rx, shared, _hook: hook })
+            Ok(Self {
+                rx,
+                shared,
+                _hook: hook,
+            })
         }
         #[cfg(not(windows))]
         {
@@ -186,10 +194,14 @@ mod tests {
         impl HasWindowHandle for NoWindow {
             fn window_handle(
                 &self,
-            ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+            ) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError>
+            {
                 Err(raw_window_handle::HandleError::Unavailable)
             }
         }
-        assert!(matches!(PenInput::attach(&NoWindow, Box::new(|| {})), Err(AttachError::Unsupported)));
+        assert!(matches!(
+            PenInput::attach(&NoWindow, Box::new(|| {})),
+            Err(AttachError::Unsupported)
+        ));
     }
 }

@@ -31,7 +31,10 @@ impl Stabilizer {
     #[must_use]
     pub fn new(strength: f32, units_per_screen_pt: f32) -> Self {
         let s = strength.clamp(0.0, 1.0);
-        Self { radius: s * s * MAX_STABILIZER_RADIUS * units_per_screen_pt.max(0.0), current: None }
+        Self {
+            radius: s * s * MAX_STABILIZER_RADIUS * units_per_screen_pt.max(0.0),
+            current: None,
+        }
     }
 
     /// Nimmt einen Rohpunkt entgegen und liefert den nächsten geglätteten Punkt,
@@ -55,7 +58,11 @@ impl Stabilizer {
             return None;
         }
         let pos = cur.pos() + d * ((dist - self.radius) / dist);
-        let next = StrokePoint { x: pos.x, y: pos.y, ..raw };
+        let next = StrokePoint {
+            x: pos.x,
+            y: pos.y,
+            ..raw
+        };
         self.current = Some(next);
         Some(next)
     }
@@ -125,7 +132,12 @@ fn gaussian_smooth(points: &[StrokePoint], sigma: f32) -> Vec<StrokePoint> {
                 j += 1;
                 add(j);
             }
-            StrokePoint { x: sx / sw, y: sy / sw, pressure: sp / sw, ..points[i] }
+            StrokePoint {
+                x: sx / sw,
+                y: sy / sw,
+                pressure: sp / sw,
+                ..points[i]
+            }
         })
         .collect()
 }
@@ -140,7 +152,9 @@ fn catmull_rom(p0: Point, p1: Point, p2: Point, p3: Point, t: f32) -> Point {
     let t2 = knot(t1, p1, p2);
     let t3 = knot(t2, p2, p3);
     let t = t1 + (t2 - t1) * t;
-    let lerp = |a: Point, b: Point, ta: f32, tb: f32| a * ((tb - t) / (tb - ta)) + b * ((t - ta) / (tb - ta));
+    let lerp = |a: Point, b: Point, ta: f32, tb: f32| {
+        a * ((tb - t) / (tb - ta)) + b * ((t - ta) / (tb - ta))
+    };
     let a1 = lerp(p0, p1, t0, t1);
     let a2 = lerp(p1, p2, t1, t2);
     let a3 = lerp(p2, p3, t2, t3);
@@ -160,8 +174,16 @@ pub fn catmull_rom_resample(points: &[StrokePoint], max_seg: f32) -> Vec<StrokeP
     for i in 0..n - 1 {
         let p1 = &points[i];
         let p2 = &points[i + 1];
-        let p0 = if i == 0 { p1.pos() * 2.0 - p2.pos() } else { points[i - 1].pos() };
-        let p3 = if i + 2 < n { points[i + 2].pos() } else { p2.pos() * 2.0 - p1.pos() };
+        let p0 = if i == 0 {
+            p1.pos() * 2.0 - p2.pos()
+        } else {
+            points[i - 1].pos()
+        };
+        let p3 = if i + 2 < n {
+            points[i + 2].pos()
+        } else {
+            p2.pos() * 2.0 - p1.pos()
+        };
         out.push(*p1);
         let len = p1.pos().distance(p2.pos());
         // Begrenzt auf höchstens 64 Unterteilungen pro Abschnitt.
@@ -189,7 +211,11 @@ pub const MAX_SMOOTH_SIGMA: f32 = 2.5;
 /// Glättet einen fertigen Strich. `strength` in `0..=1`; `units_per_screen_pt`
 /// rechnet Bildschirm- in Seitenkoordinaten um (1 / Zoom).
 #[must_use]
-pub fn smooth_points(points: &[StrokePoint], strength: f32, units_per_screen_pt: f32) -> Vec<StrokePoint> {
+pub fn smooth_points(
+    points: &[StrokePoint],
+    strength: f32,
+    units_per_screen_pt: f32,
+) -> Vec<StrokePoint> {
     let s = strength.clamp(0.0, 1.0);
     if s <= 0.0 || points.len() < 3 {
         return points.to_vec();
@@ -233,7 +259,12 @@ mod tests {
     fn smoothing_reduces_jitter_and_keeps_endpoints() {
         let pts = line_with_noise(60, 1.0);
         let out = smooth_points(&pts, 1.0, 1.0);
-        assert!(mean_abs_y(&out) < mean_abs_y(&pts) * 0.6, "{} vs {}", mean_abs_y(&out), mean_abs_y(&pts));
+        assert!(
+            mean_abs_y(&out) < mean_abs_y(&pts) * 0.6,
+            "{} vs {}",
+            mean_abs_y(&out),
+            mean_abs_y(&pts)
+        );
         assert_eq!(out.first(), pts.first());
         assert_eq!(out.last(), pts.last());
         // Stärkere Glättung glättet mehr.
@@ -251,7 +282,10 @@ mod tests {
         for p in &pts {
             assert!(out.iter().any(|q| q.pos().distance(p.pos()) < 1e-4));
         }
-        assert!(out.windows(2).all(|w| w[0].pos().distance(w[1].pos()) <= 1.6));
+        assert!(
+            out.windows(2)
+                .all(|w| w[0].pos().distance(w[1].pos()) <= 1.6)
+        );
         assert!(out.iter().all(|p| p.x.is_finite() && p.y.is_finite()));
     }
 
@@ -280,6 +314,9 @@ mod tests {
         // Bei Zoom 2 (0,5 Seiteneinheiten pro Bildschirmpunkt) ist die Schnur halb so lang.
         let mut st = Stabilizer::new(1.0, 0.5);
         st.push(StrokePoint::new(0.0, 0.0, 0.5));
-        assert!(st.push(StrokePoint::new(MAX_STABILIZER_RADIUS * 0.6, 0.0, 0.5)).is_some());
+        assert!(
+            st.push(StrokePoint::new(MAX_STABILIZER_RADIUS * 0.6, 0.0, 0.5))
+                .is_some()
+        );
     }
 }
