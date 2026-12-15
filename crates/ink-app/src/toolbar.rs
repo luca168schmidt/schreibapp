@@ -402,9 +402,10 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             (d.as_secs_f32() * 1000.0, st.rebuilt_chunks)
         });
         ui.label(format!(
-            "Radieren {:.2} ms (max {:.2}) · Netz {sync_ms:.2} ms, {chunks} Block/Blöcke",
+            "Radieren {:.2} ms (max {:.2}) · Netz {sync_ms:.2} ms, {chunks} Block/Blöcke · Vorschau: {}",
             app.debug.erase_last.as_secs_f32() * 1000.0,
             app.debug.erase_max.as_secs_f32() * 1000.0,
+            if app.debug.native_cursor { "Systemzeiger" } else { "Overlay" },
         ));
     });
 }

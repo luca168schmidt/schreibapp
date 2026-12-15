@@ -12,7 +12,7 @@ use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
 use ink_core::{Document, Point, Stroke, StrokePoint};
-use ink_input::{PenInput, PenPhase, PenSample};
+use ink_input::{PenCursor, PenInput, PenPhase, PenSample};
 use ink_render::{CanvasFrame, CanvasRenderer, ChunkDraw, PageDraw, PageView};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -77,6 +77,8 @@ pub(crate) struct DebugInfo {
     /// Dauer des letzten und längsten Radier-Ereignisses (seit Programmstart).
     pub(crate) erase_last: Duration,
     pub(crate) erase_max: Duration,
+    /// Radierer-Vorschau läuft gerade über den Systemzeiger.
+    pub(crate) native_cursor: bool,
 }
 
 impl DebugInfo {
@@ -858,11 +860,6 @@ impl SchreibApp {
                 wet,
             };
             painter.add(frame.into_paint_callback(canvas_rect));
-            if let Some(pos) = self.eraser_hover {
-                let r = (self.settings.eraser_size * 0.5 * self.camera.zoom).max(2.0);
-                painter.circle_filled(pos, r, Color32::from_white_alpha(40));
-                painter.circle_stroke(pos, r, egui::Stroke::new(1.5, Color32::from_gray(90)));
-            }
         } else {
             painter.text(
                 canvas_rect.center(),
@@ -872,6 +869,59 @@ impl SchreibApp {
                 ui.visuals().error_fg_color,
             );
         }
+        self.eraser_preview(&ctx, canvas_rect);
+    }
+
+    /// Radierer-Vorschau. Beim Schweben (Stift oder Maus) übernimmt der
+    /// Systemzeiger als Kreis: Das Betriebssystem zeichnet ihn an der jeweils
+    /// aktuellsten Position, unabhängig vom Rendern der App. Während der Stift
+    /// radiert (Kontakt), wird der Zeiger ausgeblendet und der Kreis als
+    /// leichtes Overlay im selben Frame wie das Radierergebnis gezeichnet, damit
+    /// beide exakt übereinstimmen. Ohne natives Backend immer Overlay.
+    fn eraser_preview(&mut self, ctx: &egui::Context, canvas_rect: Rect) {
+        let pos = self.eraser_hover.filter(|p| canvas_rect.contains(*p));
+        let diameter_pt = (self.settings.eraser_size * self.camera.zoom).max(4.0);
+        let pen_contact = self
+            .erasing
+            .as_ref()
+            .is_some_and(|e| e.source == InputSource::NativePen);
+        let mut overlay = pos.is_some();
+        if let Some(pen) = &self.pen {
+            let cursor = match pos {
+                None => PenCursor::Default,
+                Some(_) if pen_contact => PenCursor::Hidden,
+                Some(_) => {
+                    let px = (diameter_pt * ctx.pixels_per_point()).round();
+                    PenCursor::Circle {
+                        diameter_px: px.clamp(1.0, u32::MAX as f32) as u32,
+                    }
+                }
+            };
+            if pen.set_cursor(cursor) {
+                overlay = pen_contact && pos.is_some();
+            } else {
+                // Kreis zu groß für einen Systemzeiger: ausblenden und selbst zeichnen.
+                pen.set_cursor(PenCursor::Hidden);
+            }
+        }
+        self.debug.native_cursor = pos.is_some() && !overlay;
+        let Some(pos) = pos.filter(|_| overlay) else {
+            return;
+        };
+        let painter = ctx
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Middle,
+                egui::Id::unique("radierer-vorschau"),
+            ))
+            .with_clip_rect(canvas_rect);
+        let r = diameter_pt * 0.5;
+        painter.circle_filled(pos, r, Color32::from_white_alpha(40));
+        painter.circle_stroke(pos, r, egui::Stroke::new(1.5, Color32::from_gray(60)));
+        painter.circle_stroke(
+            pos,
+            (r - 1.5).max(0.5),
+            egui::Stroke::new(1.0, Color32::from_white_alpha(200)),
+        );
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {

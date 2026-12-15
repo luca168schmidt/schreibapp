@@ -3,17 +3,21 @@
 //! Alle `unsafe`-Blöcke dieser Crate befinden sich hier.
 
 use crate::convert::{self, pen};
-use crate::{AttachError, PenPhase, PenSample, Sink};
+use crate::{AttachError, PenCursor, PenPhase, PenSample, Shared, Sink};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
+use windows_sys::Win32::Graphics::Gdi::{
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+    DeleteObject, ScreenToClient,
+};
 use windows_sys::Win32::UI::Input::Pointer::{
     GetPointerDeviceRects, GetPointerPenInfoHistory, GetPointerType, POINTER_PEN_INFO,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    PT_PEN, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER,
-    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE,
+    CreateIconIndirect, DestroyCursor, GetCursorPos, HCURSOR, HTCLIENT, ICONINFO, IDC_ARROW,
+    LoadCursorW, PT_PEN, SetCursor, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
 };
 
 /// Eindeutige ID unseres Subclass-Hooks.
@@ -27,6 +31,8 @@ struct HookState {
     /// Zeiger-ID, deren Kontakt gerade von der Schreibfläche verbraucht wird.
     capturing: Option<u32>,
     history: Vec<POINTER_PEN_INFO>,
+    /// Zwischengespeicherter Kreis-Zeiger (Durchmesser, Handle).
+    circle: Option<(u32, HCURSOR)>,
 }
 
 /// Entfernt den Hook beim Drop wieder.
@@ -54,6 +60,7 @@ impl Hook {
             sink,
             capturing: None,
             history: vec![POINTER_PEN_INFO::default(); HISTORY_CAP],
+            circle: None,
         }));
         // SAFETY: `hwnd` ist ein gültiges Fenster dieses Threads; `state` bleibt
         // gültig, bis der Hook entfernt wird (Drop oder WM_NCDESTROY).
@@ -69,6 +76,21 @@ impl Hook {
     }
 }
 
+impl Hook {
+    /// Setzt den gewünschten Zeiger sofort, falls er gerade über der Schreibfläche steht.
+    pub(crate) fn apply_cursor(&self, shared: &Shared) {
+        // SAFETY: Wird vom UI-Thread aufgerufen, auf dem auch die Fensterprozedur
+        // läuft; sie ist in diesem Moment nicht aktiv (kein Aliasing).
+        let state = unsafe { &mut *self.state };
+        // SAFETY: gültiges Fenster dieses Threads.
+        unsafe {
+            if cursor_in_capture(self.hwnd, shared) {
+                set_cursor(state, shared.cursor());
+            }
+        }
+    }
+}
+
 impl Drop for Hook {
     fn drop(&mut self) {
         // SAFETY: Entfernt unseren Hook; schlägt fehl, wenn das Fenster bereits
@@ -76,7 +98,11 @@ impl Drop for Hook {
         let removed = unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID) };
         if removed != 0 {
             // SAFETY: Nach dem Entfernen greift die Fensterprozedur nicht mehr zu.
-            drop(unsafe { Box::from_raw(self.state) });
+            let state = unsafe { Box::from_raw(self.state) };
+            if let Some((_, h)) = state.circle {
+                // SAFETY: Handle stammt aus CreateIconIndirect und wird nicht mehr benutzt.
+                unsafe { DestroyCursor(h) };
+            }
         }
     }
 }
@@ -99,6 +125,19 @@ unsafe extern "system" fn subclass_proc(
             RemoveWindowSubclass(hwnd, Some(subclass_proc), id);
             drop(Box::from_raw(data as *mut HookState));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
+        }
+    }
+
+    if msg == WM_SETCURSOR && data != 0 && loword(lparam as WPARAM) == HTCLIENT {
+        // SAFETY: siehe unten (HookState, UI-Thread).
+        let state = unsafe { &mut *(data as *mut HookState) };
+        let shared = std::sync::Arc::clone(&state.sink.shared);
+        let wanted = shared.cursor();
+        // SAFETY: gültiges Fenster dieses Threads.
+        if wanted != PenCursor::Default && unsafe { cursor_in_capture(hwnd, &shared) } {
+            // SAFETY: wie oben.
+            unsafe { set_cursor(state, wanted) };
+            return 1;
         }
     }
 
@@ -206,6 +245,116 @@ unsafe fn handle_pointer(state: &mut HookState, hwnd: HWND, msg: u32, wparam: WP
         state.capturing = None;
     }
     consume
+}
+
+/// Steht der Systemzeiger über der Schreibfläche?
+unsafe fn cursor_in_capture(hwnd: HWND, shared: &Shared) -> bool {
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: gültige Ausgabezeiger, gültiges Fenster.
+    unsafe {
+        if GetCursorPos(&mut p) == 0 || ScreenToClient(hwnd, &mut p) == 0 {
+            return false;
+        }
+    }
+    shared.capture_contains([p.x as f32, p.y as f32])
+}
+
+unsafe fn set_cursor(state: &mut HookState, wanted: PenCursor) {
+    // SAFETY: Systemaufrufe mit gültigen bzw. Null-Handles.
+    unsafe {
+        match wanted {
+            PenCursor::Default => {
+                SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+            }
+            PenCursor::Hidden => {
+                SetCursor(std::ptr::null_mut());
+            }
+            PenCursor::Circle { diameter_px } => {
+                let handle = match state.circle {
+                    Some((d, h)) if d == diameter_px => Some(h),
+                    _ => create_circle_cursor(diameter_px).inspect(|&h| {
+                        if let Some((_, old)) = state.circle.replace((diameter_px, h)) {
+                            SetCursor(h);
+                            DestroyCursor(old);
+                        }
+                    }),
+                };
+                SetCursor(handle.unwrap_or(std::ptr::null_mut()));
+            }
+        }
+    }
+}
+
+/// Erzeugt einen runden Zeiger (dunkler Ring mit hellem Innenrand, leicht
+/// gefüllt) mit Hotspot in der Mitte. Kantenglättung über den Alphakanal.
+fn create_circle_cursor(diameter_px: u32) -> Option<HCURSOR> {
+    let size = diameter_px.clamp(4, PenCursor::MAX_DIAMETER_PX) + 4;
+    let n = size as usize;
+    let c = size as f32 / 2.0;
+    let r = diameter_px as f32 / 2.0;
+    let mut pixels = vec![0u32; n * n];
+    for y in 0..n {
+        for x in 0..n {
+            let d = ((x as f32 + 0.5 - c).powi(2) + (y as f32 + 0.5 - c).powi(2)).sqrt();
+            // Abstand zur Ringmitte → Deckung des 1,5 px breiten dunklen Rings.
+            let dark = (1.25 - (d - r).abs()).clamp(0.0, 1.0);
+            // Heller Ring direkt innen für Kontrast auf dunkler Tinte.
+            let light = (1.0 - (d - (r - 1.5)).abs()).clamp(0.0, 1.0) * (1.0 - dark);
+            let fill = if d < r - 1.5 { 0.12 } else { 0.0 };
+            let a = (dark * 0.9 + light * 0.8 + fill).min(1.0);
+            if a <= 0.0 {
+                continue;
+            }
+            let v = ((light * 0.8 + fill) * 255.0 / a.max(1e-3)).clamp(40.0, 255.0) as u32;
+            let v = if dark > light { 60 } else { v };
+            let a8 = (a * 255.0) as u32;
+            pixels[y * n + x] = (a8 << 24) | (v << 16) | (v << 8) | v;
+        }
+    }
+    let side = i32::try_from(size).ok()?;
+    let info = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: side,
+            biHeight: -side,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+    // SAFETY: gültige BITMAPINFO; `bits` erhält einen Zeiger auf n*n*4 Bytes.
+    unsafe {
+        let color = CreateDIBSection(
+            std::ptr::null_mut(),
+            &info,
+            DIB_RGB_COLORS,
+            &mut bits,
+            std::ptr::null_mut(),
+            0,
+        );
+        if color.is_null() || bits.is_null() {
+            return None;
+        }
+        std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast::<u32>(), n * n);
+        let mask_bytes = vec![0u8; n.div_ceil(16) * 2 * n];
+        let mask = CreateBitmap(side, side, 1, 1, mask_bytes.as_ptr().cast());
+        let icon = ICONINFO {
+            fIcon: 0,
+            xHotspot: size / 2,
+            yHotspot: size / 2,
+            hbmMask: mask,
+            hbmColor: color,
+        };
+        let cursor = CreateIconIndirect(&icon);
+        DeleteObject(color);
+        if !mask.is_null() {
+            DeleteObject(mask);
+        }
+        (!cursor.is_null()).then_some(cursor)
+    }
 }
 
 unsafe fn device_rects(device: HANDLE) -> Option<([i32; 4], [i32; 4])> {

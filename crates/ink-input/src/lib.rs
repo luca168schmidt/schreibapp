@@ -89,12 +89,35 @@ impl std::fmt::Display for AttachError {
 
 impl std::error::Error for AttachError {}
 
+/// Mauszeiger über der Schreibfläche (nur mit nativem Backend wirksam).
+///
+/// Der Systemzeiger wird vom Betriebssystem an der jeweils aktuellsten
+/// Position gezeichnet (Hardware-Cursor), unabhängig davon, wie schnell die
+/// App rendert. Für die Radierer-Vorschau beim Schweben ist das die Variante
+/// mit der geringsten Latenz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PenCursor {
+    /// Normaler Zeiger der UI.
+    #[default]
+    Default,
+    /// Kein Zeiger (die App zeichnet selbst eine Vorschau).
+    Hidden,
+    /// Kreis mit diesem Durchmesser in physischen Pixeln.
+    Circle { diameter_px: u32 },
+}
+
+impl PenCursor {
+    /// Größter Kreis, der als Systemzeiger dargestellt wird.
+    pub const MAX_DIAMETER_PX: u32 = 240;
+}
+
 /// Zustand, den sich App und Fenster-Hook teilen.
 #[derive(Default)]
 pub(crate) struct Shared {
     /// Bereich (Client-Pixel: x0, y0, x1, y1), in dem Stift-Kontakte verbraucht werden.
     capture_rect: Mutex<Option<[f32; 4]>>,
     pen_in_range: AtomicBool,
+    cursor: Mutex<PenCursor>,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -106,6 +129,10 @@ impl Shared {
 
     pub(crate) fn set_in_range(&self, v: bool) {
         self.pen_in_range.store(v, Ordering::Relaxed);
+    }
+
+    pub(crate) fn cursor(&self) -> PenCursor {
+        self.cursor.lock().map(|g| *g).unwrap_or_default()
     }
 }
 
@@ -165,6 +192,36 @@ impl PenInput {
     #[must_use]
     pub fn pen_in_range(&self) -> bool {
         self.shared.pen_in_range.load(Ordering::Relaxed)
+    }
+
+    /// Legt den Zeiger über der Schreibfläche fest. Gibt `true` zurück, wenn
+    /// das Backend ihn darstellen kann (sonst muss die App selbst zeichnen).
+    pub fn set_cursor(&self, cursor: PenCursor) -> bool {
+        if let PenCursor::Circle { diameter_px } = cursor
+            && (diameter_px == 0 || diameter_px > PenCursor::MAX_DIAMETER_PX)
+        {
+            return false;
+        }
+        let changed = match self.shared.cursor.lock() {
+            Ok(mut g) => {
+                let changed = *g != cursor;
+                *g = cursor;
+                changed
+            }
+            Err(_) => return false,
+        };
+        #[cfg(windows)]
+        {
+            if changed {
+                self._hook.apply_cursor(&self.shared);
+            }
+            true
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = changed;
+            false
+        }
     }
 
     /// Alle seit dem letzten Aufruf eingegangenen Punkte in zeitlicher Reihenfolge.
