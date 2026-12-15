@@ -521,3 +521,8 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 **Vorlagen-Elemente**
 - ⋯ → „Koordinatensystem, Tabelle, Zahlenstrahl …“ öffnet einen Dialog mit Werten und Live-Vorschau. Koordinatensystem: x/y-Bereich, Schritt, Einheit in cm, Gitter und Beschriftung an/aus. Tabelle: Zeilen, Spalten, Zellgröße, abgesetzte Kopfzeile. Zahlenstrahl: Bereich, Schritt, Einheit, Beschriftung.
 - Eingefügt wird als gewöhnliche Striche und Textfelder (Zahlen mit echtem Minuszeichen, Komma als Dezimaltrenner), mittig in der Ansicht und gleich mit dem Lasso ausgewählt. So funktionieren Verschieben, Skalieren, Radieren, Undo und Export ohne Sonderfälle. Nachträglich die Parameter ändern geht dadurch nicht; dafür einfach löschen und neu einfügen (bewusst einfach gehalten).
+
+**Lineal**
+- Symbol in der Werkzeugleiste blendet ein 20 × 1,8 cm großes Lineal mittig in der Ansicht ein (mm/cm-Skala, Winkelanzeige). Es gehört nicht zum Dokument und wird nicht gespeichert oder exportiert.
+- Mitte ziehen (Stift, Maus oder Finger) verschiebt es; der runde Knopf am rechten Ende dreht es, nahe Vielfachen von 15° rastet es ein (±2°).
+- Ein Strich, der innerhalb von 18 Bildschirmpixeln einer Längskante beginnt, wird auf diese Kante projiziert und bleibt exakt gerade. Die Formerkennung durch Halten ist für solche Striche aus.

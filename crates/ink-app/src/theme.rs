@@ -103,6 +103,7 @@ pub(crate) enum Icon {
     Trash,
     Crop,
     Text,
+    Ruler,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -375,6 +376,27 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 ],
                 s,
             );
+        }
+        Icon::Ruler => {
+            let rr = Rect::from_center_size(c, vec2(w * 0.86, w * 0.34));
+            let rot = egui::emath::Rot2::from_angle(-0.6);
+            let corners = [
+                rr.left_top(),
+                rr.right_top(),
+                rr.right_bottom(),
+                rr.left_bottom(),
+            ]
+            .map(|p| c + rot * (p - c));
+            let mut ring = corners.to_vec();
+            ring.push(corners[0]);
+            line(painter, &ring, s);
+            for k in 1..6 {
+                let t = k as f32 / 6.0;
+                let a = corners[0] + (corners[1] - corners[0]) * t;
+                let len = if k % 3 == 0 { 0.5 } else { 0.3 };
+                let b = a + (corners[3] - corners[0]) * len;
+                line(painter, &[a, b], Stroke::new(s.width * 0.8, color));
+            }
         }
         Icon::Text => {
             let a = w * 0.3;

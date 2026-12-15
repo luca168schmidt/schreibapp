@@ -2,6 +2,7 @@
 
 mod insert;
 mod lasso;
+mod ruler;
 mod templates_ui;
 pub(crate) mod text;
 
@@ -39,6 +40,8 @@ enum InputSource {
     NativePen,
     /// Maus/Touchpad bzw. Stift über egui (ohne Neigung).
     Pointer,
+    /// Finger (nur zum Verschieben des Lineals).
+    Touch,
 }
 
 struct ActiveStroke {
@@ -57,6 +60,8 @@ struct ActiveStroke {
     still_at: Point,
     /// Erkannte Form: der Strich ist eingerastet und folgt dem Stift nicht mehr.
     shape: Option<Shape>,
+    /// Lineal-Kante (Punkt, Richtung), auf die alle Punkte gelegt werden.
+    ruler_edge: Option<(Point, Point)>,
 }
 
 /// Laufende Radierbewegung. Änderungen werden live angewendet und beim
@@ -233,6 +238,9 @@ pub struct SchreibApp {
     pub(crate) crop_mode: bool,
     /// Textfeld in Bearbeitung.
     pub(crate) text_edit: Option<text::TextEditing>,
+    /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
+    ruler: Option<ruler::Ruler>,
+    ruler_drag: Option<ruler::RulerDrag>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
     pub(crate) template_dialog: Option<ink_core::templates::Template>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
@@ -332,6 +340,8 @@ impl SchreibApp {
             crop_mode: false,
             text_edit: None,
             template_dialog: None,
+            ruler: None,
+            ruler_drag: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -1317,6 +1327,13 @@ impl SchreibApp {
     ) {
         self.commit_stroke();
         self.end_erase();
+        let ruler_edge = self.ruler_edge_near(page, p.pos());
+        let mut p = p;
+        if let Some((on, dir)) = ruler_edge {
+            let q = ruler::project(p.pos(), on, dir);
+            p.x = q.x;
+            p.y = q.y;
+        }
         let mut stabilizer = Stabilizer::new(self.settings.smoothing, self.units_per_screen_pt());
         let mut stroke = Stroke::new(self.settings.active_style());
         if let Some(first) = stabilizer.push(p) {
@@ -1335,10 +1352,16 @@ impl SchreibApp {
             still_since: Instant::now(),
             still_at: p.pos(),
             shape: None,
+            ruler_edge,
         });
     }
 
-    fn extend_stroke(&mut self, p: StrokePoint) {
+    fn extend_stroke(&mut self, mut p: StrokePoint) {
+        if let Some((on, dir)) = self.active.as_ref().and_then(|a| a.ruler_edge) {
+            let q = ruler::project(p.pos(), on, dir);
+            p.x = q.x;
+            p.y = q.y;
+        }
         let unit = self.units_per_screen_pt();
         let min = MIN_POINT_DISTANCE_SCREEN * unit;
         if let Some(a) = &mut self.active {
@@ -1366,7 +1389,7 @@ impl SchreibApp {
         let unit = self.units_per_screen_pt();
         let tolerance = self.settings.shape_tolerance;
         let a = self.active.as_mut()?;
-        if a.shape.is_some() {
+        if a.shape.is_some() || a.ruler_edge.is_some() {
             return None;
         }
         let held = a.still_since.elapsed();
@@ -1400,7 +1423,7 @@ impl SchreibApp {
         let Some(mut active) = self.active.take() else {
             return;
         };
-        let snapped = active.shape.is_some();
+        let snapped = active.shape.is_some() || active.ruler_edge.is_some();
         if !snapped {
             if let Some(end) = active.stabilizer.finish(active.last_raw) {
                 active.stroke.push(end, 0.0);
@@ -1559,6 +1582,16 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    if !s.eraser
+                        && self.ruler_down(
+                            canvas_rect,
+                            screen,
+                            InputSource::NativePen,
+                            u64::from(s.pointer_id),
+                        )
+                    {
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Text {
                         self.text_down(canvas_rect, slots, screen);
                         continue;
@@ -1585,6 +1618,14 @@ impl SchreibApp {
                     }
                 }
                 PenPhase::Move | PenPhase::Up | PenPhase::Cancel => {
+                    if self.ruler_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
+                        if s.phase == PenPhase::Move {
+                            self.ruler_move(canvas_rect, screen);
+                        } else {
+                            self.ruler_up();
+                        }
+                        continue;
+                    }
                     if let Some(l) = &self.lasso
                         && l.source == InputSource::NativePen
                         && l.pointer_id == s.pointer_id
@@ -1652,9 +1693,25 @@ impl SchreibApp {
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
-                egui::Event::Touch { phase, .. } => match phase {
-                    egui::TouchPhase::Start | egui::TouchPhase::Move => self.touch_active = true,
-                    egui::TouchPhase::End | egui::TouchPhase::Cancel => self.touch_active = false,
+                egui::Event::Touch { id, phase, pos, .. } => match phase {
+                    egui::TouchPhase::Start => {
+                        self.touch_active = true;
+                        if canvas_rect.contains(pos) && self.ruler_drag.is_none() {
+                            self.ruler_down(canvas_rect, pos, InputSource::Touch, id.0);
+                        }
+                    }
+                    egui::TouchPhase::Move => {
+                        self.touch_active = true;
+                        if self.ruler_dragging(InputSource::Touch, id.0) {
+                            self.ruler_move(canvas_rect, pos);
+                        }
+                    }
+                    egui::TouchPhase::End | egui::TouchPhase::Cancel => {
+                        self.touch_active = false;
+                        if self.ruler_dragging(InputSource::Touch, id.0) {
+                            self.ruler_up();
+                        }
+                    }
                 },
                 egui::Event::PointerButton {
                     pos,
@@ -1670,6 +1727,9 @@ impl SchreibApp {
                             || self.lasso.is_some()
                             || !response.hovered()
                         {
+                            continue;
+                        }
+                        if self.ruler_down(canvas_rect, pos, InputSource::Pointer, 0) {
                             continue;
                         }
                         if self.settings.tool == Tool::Lasso {
@@ -1712,9 +1772,15 @@ impl SchreibApp {
                         .is_some_and(|l| l.source == InputSource::Pointer)
                     {
                         self.lasso_up();
+                    } else if self.ruler_dragging(InputSource::Pointer, 0) {
+                        self.ruler_up();
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if self.ruler_dragging(InputSource::Pointer, 0) {
+                        self.ruler_move(canvas_rect, pos);
+                        continue;
+                    }
                     if self
                         .lasso
                         .as_ref()
@@ -1783,7 +1849,7 @@ impl SchreibApp {
         }
 
         // Finger: verschieben statt schreiben.
-        if self.touch_active && response.dragged() {
+        if self.touch_active && response.dragged() && self.ruler_drag.is_none() {
             self.tab.camera.offset += response.drag_delta();
         }
     }
@@ -2017,6 +2083,7 @@ impl SchreibApp {
                 Pos2::new(origin.x + p.x * z, origin.y + p.y * z)
             });
         }
+        self.ruler_overlay(&painter, canvas_rect);
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.eraser_preview(&ctx, canvas_rect);

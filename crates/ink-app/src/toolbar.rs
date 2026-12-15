@@ -162,6 +162,15 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.set_tool(Tool::Lasso);
             egui::Popup::close_all(ui.ctx());
         }
+        if icon_button(ui, Icon::Ruler, app.ruler_visible())
+            .on_hover_text(
+                "Lineal – in der Mitte ziehen zum Verschieben, Knopf zum Drehen; \
+                 an der Kante zeichnen ergibt gerade Linien",
+            )
+            .clicked()
+        {
+            app.toggle_ruler();
+        }
         divider(ui);
 
         if app.settings.tool != Tool::Eraser {
