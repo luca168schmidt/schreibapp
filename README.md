@@ -24,7 +24,11 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Radierer: punktuell (Strich wird geteilt, Standard) oder ganzer Strich, einstellbare Größe | ✅ |
 | Radierer-Rückseite des Stifts radiert automatisch mit dem zuletzt gewählten Modus | ✅ |
 | Durchstreichen-Löschen (Kritzeln über Geschriebenem), an/aus, Empfindlichkeit | ✅ |
-| Seiten, Papiervorlagen, Seitenleiste | Meilenstein 4 |
+| Radierer flüssig auch bei großem Kreis; Vorschau als Systemzeiger ohne Nachlauf | ✅ |
+| Mehrere Seiten: einfügen, duplizieren, löschen, umsortieren (Ziehen), alles rückgängig machbar | ✅ |
+| Papiervorlagen: Blanko, Liniert, Kariert, Gepunktet, Millimeter, Notenlinien, Cornell; Abstand, Papier-/Linienfarbe; jederzeit änderbar (eine oder alle Seiten) | ✅ |
+| Formate A4, A5, US Letter, Endlos (wächst beim Schreiben) | ✅ |
+| Seitenleiste mit Miniaturen (ein-/ausblendbar) | ✅ |
 | PDF-Import/-Export | Meilenstein 5 |
 | Tabs, Bibliothek, Autosave | Meilenstein 6 |
 | Formerkennung, Lasso, Bilder, Text | Meilenstein 7 |

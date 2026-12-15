@@ -307,6 +307,55 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
   Löschgeste erkannt.
 - Undo/Redo stellt nach Radieren und Durchstreichen den exakten Ausgangszustand wieder her.
 
+### 8.2 Eigene Entscheidungen zu Radierer-Performance und M4 (15.12.2026, ohne Rückfrage getroffen)
+
+**Radierer-Performance (nach Lucas Test von M3)**
+- Netze pro Seite in **Blöcken à 32 Striche in Zeichenreihenfolge** statt räumlicher Kacheln:
+  So bleibt die Überdeckungsreihenfolge exakt erhalten. Nur geänderte Blöcke werden neu
+  tesselliert und hochgeladen.
+- Grobtest über ein **zwischengespeichertes `Vec<Rect>`** statt R-Baum/Grid: Bei ~2 000 Strichen
+  dauert ein Durchlauf wenige Mikrosekunden, ein Index brächte keinen messbaren Vorteil. Bei
+  Bedarf (z. B. sehr große Endlos-Seiten) kann später ein Grid ergänzt werden.
+- Kein eigener Worker-Thread: Die Arbeit pro Frame liegt unter 2 ms (Messung auf dem Surface).
+
+**Radierer-Vorschau**
+- Beim **Schweben** (Stift oder Maus) wird die Vorschau als **runder Systemzeiger** gezeigt
+  (Windows zeichnet ihn an der aktuellsten Position, ohne auf das App-Rendering zu warten).
+- Beim **Radieren mit Kontakt** wird der Zeiger ausgeblendet und der Kreis als Overlay im selben
+  Frame wie das Radierergebnis gezeichnet, damit Kreis und radierte Stelle exakt übereinstimmen.
+- Kreise über 240 px und andere Plattformen: immer Overlay. Andere Werkzeuge haben bisher keine
+  Vorschau; sobald eine dazukommt, nutzt sie denselben Weg (`PenInput::set_cursor`).
+
+**Meilenstein 4**
+- **Aktuelle Seite** = Seite in der Mitte der Ansicht. Das Menü „Seite …“ wirkt auf sie oder,
+  per Häkchen, auf alle Seiten.
+- **Neue Seiten** übernehmen Format und Vorlage der Seite davor (wie bei GoodNotes).
+- **Die letzte Seite** kann nicht gelöscht werden.
+- **Abstände** als feste Auswahl (z. B. 6–10 mm liniert, 4–10 mm kariert) statt Schieberegler:
+  Jede Wahl ergibt genau einen Undo-Schritt.
+- **Vorlagen-Maße:**
+  - Liniert: erste Linie 20 mm vom oberen Rand, rote Randlinie bei 25 mm.
+  - Kariert/Gepunktet: Raster auf der Seite zentriert.
+  - Millimeter: Linien bei 1/5/10 mm in drei Stärken.
+  - Notenlinien: Abstand = gewählter Linienabstand, Systeme im 12-fachen Abstand.
+  - Cornell: Kopfzeile, Stichwortspalte 30 % der Breite, Zusammenfassung 20 % der Höhe.
+- **Farben:** Papierfarben (Weiß, Creme, Hellgrau, Dunkel) und Linienfarben als Vorauswahl.
+  Freie Farbwahl folgt mit den Einstellungen in M8.
+- **Endlos-Format:** A4-Breite, wächst um je eine A4-Höhe, sobald ins letzte Viertel geschrieben
+  wird (im selben Undo-Schritt wie der Strich).
+- **Darstellung:**
+  - Vorlagen werden mit egui-Formen unter der Tinte gezeichnet, nur der sichtbare Teil. Raster
+    feiner als 4 Bildschirmpunkte entfallen.
+  - Miniaturen nutzen denselben GPU-Renderer und dieselben Block-Puffer wie die Hauptfläche
+    (kein zweites Rendern auf der CPU). Endlos-Seiten werden in der Miniatur abgeschnitten.
+- **Seitenleiste:**
+  - 150 pt breit, ein-/ausblendbar (gespeichert).
+  - Umsortieren per Ziehen oder Kontextmenü „Nach oben/unten“.
+- **Noch offen in M4:** Querformat/benutzerdefiniertes Format in der Oberfläche (Datenmodell
+  kann es bereits), freie Farbwahl für Papier und Linien, Mehrfachauswahl in der Seitenleiste.
+
+---
+
 ## 9. Qualität & Arbeitsweise
 
 - Workspace-Lints: `clippy::unwrap_used`, `clippy::expect_used`, `clippy::panic` = deny

@@ -47,7 +47,8 @@ Künftige Versionen ergänzen `assets/` (Original-PDFs, Bilder, per SHA-256 bena
 }
 ```
 
-`size.type`: `a4`, `a5`, `letter` oder `custom` (mit `width`/`height` in Punkt).
+`size.type`: `a4`, `a5`, `letter`, `custom` (mit `width`/`height` in Punkt) oder `endless`
+(Endlos-Seite; `width`/`height` in Punkt, die Höhe wächst beim Schreiben).
 
 ### `pages/<page-id>.msgpack`
 
