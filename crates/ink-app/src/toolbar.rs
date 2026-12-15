@@ -130,6 +130,30 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 scribble_controls(app, ui);
             });
         }
+        let texting = app.settings.tool == Tool::Text;
+        let resp = icon_button(ui, Icon::Text, texting).on_hover_text(
+            "Text – auf die Seite tippen und schreiben; nochmal tippen für die Größe",
+        );
+        if resp.clicked() && !texting {
+            app.set_tool(Tool::Text);
+            egui::Popup::close_all(ui.ctx());
+        } else if texting {
+            popover(&resp, |ui| {
+                ui.strong("Text");
+                let mut size = app.settings.text_size;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut size, 8.0..=72.0)
+                            .suffix(" pt")
+                            .max_decimals(0)
+                            .text("Größe"),
+                    )
+                    .changed()
+                {
+                    app.set_text_size(size);
+                }
+            });
+        }
         let lasso = app.settings.tool == Tool::Lasso;
         let resp = icon_button(ui, Icon::Lasso, lasso).on_hover_text(
             "Lasso – einkreisen, dann verschieben, skalieren, drehen, umfärben, kopieren",
@@ -573,6 +597,10 @@ fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
 fn set_color(app: &mut SchreibApp, c: Rgba) {
     // Mit Lasso-Auswahl färbt die Farbe die Auswahl um, nicht den Stift.
     if app.recolor_selection(c) {
+        return;
+    }
+    if app.settings.tool == Tool::Text {
+        app.set_text_color(c);
         return;
     }
     let style = app.settings.active_style_mut();

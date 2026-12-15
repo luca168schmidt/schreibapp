@@ -168,6 +168,90 @@ impl PageSize {
 pub enum Item {
     Stroke(Stroke),
     Image(ImageItem),
+    Text(TextItem),
+}
+
+/// Textfeld. `lines` sind die umbrochenen Zeilen (von der App beim Bearbeiten
+/// berechnet), damit Anzeige und Export dieselben Zeilen haben.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextItem {
+    pub id: ItemId,
+    pub text: String,
+    #[serde(default)]
+    pub lines: Vec<String>,
+    /// Schriftgröße in Punkt (vor der Platzierung).
+    pub font_size: f32,
+    pub color: crate::color::Rgba,
+    /// Umbruchbreite in lokalen Punkten.
+    pub width: f32,
+    /// Bildet lokale Koordinaten (Punkt, Ursprung oben links, y nach unten) auf die Seite ab.
+    pub placement: Affine,
+}
+
+impl TextItem {
+    /// Zeilenabstand relativ zur Schriftgröße.
+    pub const LINE_HEIGHT: f32 = 1.3;
+
+    #[must_use]
+    pub fn new(
+        text: String,
+        lines: Vec<String>,
+        font_size: f32,
+        color: crate::color::Rgba,
+        width: f32,
+        at: Point,
+    ) -> Self {
+        Self {
+            id: ItemId::new(),
+            text,
+            lines,
+            font_size,
+            color,
+            width,
+            placement: Affine::translate(at),
+        }
+    }
+
+    #[must_use]
+    pub fn line_height(&self) -> f32 {
+        self.font_size * Self::LINE_HEIGHT
+    }
+
+    /// Höhe des Textblocks in lokalen Punkten (mindestens eine Zeile).
+    #[must_use]
+    pub fn height(&self) -> f32 {
+        self.lines.len().max(1) as f32 * self.line_height()
+    }
+
+    /// Ecken des Textfelds auf der Seite (oben links, oben rechts, unten rechts, unten links).
+    #[must_use]
+    pub fn corners(&self) -> [Point; 4] {
+        let (w, h) = (self.width, self.height());
+        [
+            self.placement.apply(Point::new(0.0, 0.0)),
+            self.placement.apply(Point::new(w, 0.0)),
+            self.placement.apply(Point::new(w, h)),
+            self.placement.apply(Point::new(0.0, h)),
+        ]
+    }
+
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        let mut r = Rect::EMPTY;
+        for c in self.corners() {
+            r.include_point(c);
+        }
+        r
+    }
+
+    /// Liegt der Seitenpunkt `p` im Textfeld?
+    #[must_use]
+    pub fn contains(&self, p: Point) -> bool {
+        self.placement.inverse().is_some_and(|inv| {
+            let q = inv.apply(p);
+            (0.0..=self.width).contains(&q.x) && (0.0..=self.height()).contains(&q.y)
+        })
+    }
 }
 
 /// Eingefügtes Bild. Die Bilddaten liegen als Asset im Dokument.
@@ -289,6 +373,7 @@ impl Item {
         match self {
             Self::Stroke(s) => s.id,
             Self::Image(i) => i.id,
+            Self::Text(t) => t.id,
         }
     }
 
@@ -297,6 +382,7 @@ impl Item {
         match self {
             Self::Stroke(s) => s.bounds(),
             Self::Image(i) => i.bounds(),
+            Self::Text(t) => t.bounds(),
         }
     }
 }

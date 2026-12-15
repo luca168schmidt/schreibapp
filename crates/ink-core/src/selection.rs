@@ -35,6 +35,11 @@ impl Item {
                 i.placement = i.placement.then(*t);
                 Self::Image(i)
             }
+            Self::Text(x) => {
+                let mut x = x.clone();
+                x.placement = x.placement.then(*t);
+                Self::Text(x)
+            }
         }
     }
 
@@ -51,6 +56,14 @@ impl Item {
                 Self::Stroke(s)
             }
             Self::Image(_) => self.clone(),
+            Self::Text(x) => {
+                let mut x = x.clone();
+                x.color = Rgba {
+                    a: x.color.a,
+                    ..color
+                };
+                Self::Text(x)
+            }
         }
     }
 
@@ -67,6 +80,11 @@ impl Item {
                 let mut i = i.clone();
                 i.id = ItemId::new();
                 Self::Image(i)
+            }
+            Self::Text(x) => {
+                let mut x = x.clone();
+                x.id = ItemId::new();
+                Self::Text(x)
             }
         }
     }
@@ -91,21 +109,27 @@ impl Item {
             }
             Self::Image(img) => {
                 // 3×3 Stichproben über die Bildfläche.
-                let mut inside = 0;
-                for gy in 0..3 {
-                    for gx in 0..3 {
-                        let q = img
-                            .placement
-                            .apply(Point::new(0.1 + 0.4 * gx as f32, 0.1 + 0.4 * gy as f32));
-                        if point_in_polygon(q, lasso) {
-                            inside += 1;
-                        }
-                    }
-                }
-                inside as f32 >= LASSO_MIN_INSIDE * 9.0
+                grid_inside(lasso, |u, v| img.placement.apply(Point::new(u, v)))
+            }
+            Self::Text(t) => {
+                let (w, h) = (t.width, t.height());
+                grid_inside(lasso, |u, v| t.placement.apply(Point::new(u * w, v * h)))
             }
         }
     }
+}
+
+/// 3×3 Stichproben (Koordinaten 0…1 über die Fläche) – genug davon im Lasso?
+fn grid_inside(lasso: &[Point], at: impl Fn(f32, f32) -> Point) -> bool {
+    let mut inside = 0;
+    for gy in 0..3 {
+        for gx in 0..3 {
+            if point_in_polygon(at(0.1 + 0.4 * gx as f32, 0.1 + 0.4 * gy as f32), lasso) {
+                inside += 1;
+            }
+        }
+    }
+    inside as f32 >= LASSO_MIN_INSIDE * 9.0
 }
 
 /// Anteil der Punkte eines Strichs, die im Lasso liegen müssen.
@@ -406,5 +430,38 @@ mod tests {
         let mut doc = doc_with(vec![a]);
         doc.pages[0].layers[0].visible = false;
         assert!(lasso_hits(&doc.pages[0], &square(0.0, 0.0, 50.0, 50.0)).is_empty());
+    }
+
+    #[test]
+    fn text_is_selected_moved_scaled_and_recolored() {
+        use crate::document::TextItem;
+        let t = TextItem::new(
+            "Hallo Welt".into(),
+            vec!["Hallo Welt".into()],
+            20.0,
+            Rgba::BLACK,
+            100.0,
+            Point::new(50.0, 50.0),
+        );
+        let id = t.id;
+        let mut doc = doc_with(vec![Item::Text(t)]);
+        let hits = lasso_hits(&doc.pages[0], &square(40.0, 40.0, 160.0, 90.0));
+        assert_eq!(hits, vec![id]);
+        let ids: HashSet<_> = hits.into_iter().collect();
+        let t2 = Affine::scale_about(Point::new(50.0, 50.0), 2.0, 2.0);
+        let (tx, ids) = transform_items(&doc.pages[0], &ids, &t2);
+        let mut history = History::default();
+        assert!(history.execute(&mut doc, tx).is_ok());
+        let (tx, _) = recolor_items(&doc.pages[0], &ids, Rgba::rgb(0, 0, 200));
+        assert!(history.execute(&mut doc, tx).is_ok());
+        let Item::Text(t) = &doc.pages[0].layers[0].items[0] else {
+            panic!("Text erwartet")
+        };
+        let b = t.bounds();
+        assert!((b.max.x - 250.0).abs() < 1e-3, "{b:?}");
+        assert!((b.max.y - (50.0 + 2.0 * 26.0)).abs() < 1e-3, "{b:?}");
+        assert_eq!(t.color.b, 200);
+        assert!(t.contains(Point::new(200.0, 90.0)));
+        assert!(!t.contains(Point::new(260.0, 90.0)));
     }
 }

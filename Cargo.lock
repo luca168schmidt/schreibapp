@@ -1753,6 +1753,7 @@ name = "ink-pdf"
 version = "0.1.0"
 dependencies = [
  "crossbeam-channel",
+ "epaint_default_fonts",
  "image",
  "ink-core",
  "ink-format",

@@ -7,7 +7,7 @@
 use crate::engine::{Engine, geom_of};
 use crate::geom::PageGeom;
 use crate::{PdfError, Result};
-use ink_core::document::{Document, ImageItem, Item, Page};
+use ink_core::document::{Document, ImageItem, Item, Page, TextItem};
 use ink_core::geom::{Point, Rect};
 use ink_core::outline::{Shape, circle_beziers, stroke_shapes};
 use ink_core::paper::PaperMark;
@@ -45,6 +45,20 @@ impl Engine {
         }
         let pdfium = self.pdfium();
         let mut out = pdfium.create_new_pdf()?;
+        // Schrift nur einbetten, wenn es Textfelder gibt (dieselbe wie in der App).
+        let has_text = indices.iter().any(|&i| {
+            doc.pages[i]
+                .visible_items()
+                .any(|it| matches!(it, Item::Text(_)))
+        });
+        let font = if has_text {
+            Some(
+                out.fonts_mut()
+                    .load_true_type_from_bytes(epaint_default_fonts::UBUNTU_LIGHT, true)?,
+            )
+        } else {
+            None
+        };
         for &i in &indices {
             let page = &doc.pages[i];
             let dest = out.pages().len();
@@ -69,7 +83,7 @@ impl Engine {
                 let (w, h) = page.size.dimensions();
                 PageGeom::unrotated(w, h)
             };
-            write_page(&out, &mut target, doc, page, &geom)?;
+            write_page(&out, &mut target, doc, page, font, &geom)?;
             target.regenerate_content()?;
         }
         Ok(out.save_to_bytes()?)
@@ -132,6 +146,7 @@ fn write_page<'a>(
     target: &mut PdfPage<'a>,
     doc: &Document,
     page: &Page,
+    font: Option<PdfFontToken>,
     geom: &PageGeom,
 ) -> Result<()> {
     let tpl = page.background.template();
@@ -180,6 +195,53 @@ fn write_page<'a>(
                 write_stroke(out, target, s, geom)?;
             }
         }
+    }
+    // Text liegt (wie in der App) über der Handschrift.
+    if let Some(font) = font {
+        for layer in page.layers.iter().filter(|l| l.visible) {
+            for item in &layer.items {
+                if let Item::Text(t) = item {
+                    write_text(out, target, t, font, geom)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Textfeld Zeile für Zeile. Die Matrix bildet den Textraum (Grundlinie,
+/// y nach oben) über die Platzierung auf die PDF-Seite ab.
+fn write_text<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    t: &TextItem,
+    font: PdfFontToken,
+    geom: &PageGeom,
+) -> Result<()> {
+    let lh = t.line_height();
+    let to_pdf = |x: f32, y: f32| {
+        let q = t.placement.apply(Point::new(x, y));
+        geom.app_to_pdf(q.x, q.y)
+    };
+    let lines: Vec<&str> = if t.lines.is_empty() {
+        t.text.lines().collect()
+    } else {
+        t.lines.iter().map(String::as_str).collect()
+    };
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.trim_end_matches(['\n', '\r']);
+        if line.trim().is_empty() {
+            continue;
+        }
+        // Grundlinie: Zeilenoberkante + Oberlänge (≈ 0,8 × Schriftgröße) + halber Zusatzabstand.
+        let base = i as f32 * lh + t.font_size * 0.8 + (lh - t.font_size) * 0.5;
+        let o = to_pdf(0.0, base);
+        let ex = to_pdf(1.0, base);
+        let up = to_pdf(0.0, base - 1.0);
+        let mut obj = PdfPageTextObject::new(out, line, font, pts(t.font_size))?;
+        obj.set_fill_color(color(t.color))?;
+        obj.transform(ex.0 - o.0, ex.1 - o.1, up.0 - o.0, up.1 - o.1, o.0, o.1)?;
+        target.objects_mut().add_text_object(obj)?;
     }
     Ok(())
 }

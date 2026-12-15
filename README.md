@@ -38,7 +38,7 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Formerkennung: Linie, Pfeil, Kreis, Ellipse, Dreieck, Rechteck, Vieleck (Strich zeichnen, Stift kurz halten) | ✅ |
 | Lasso: verschieben, skalieren, drehen, umfärben, kopieren, ausschneiden, einfügen, duplizieren, löschen | ✅ |
 | Bilder: einfügen (Menü, Ziehen, Strg+V), verschieben/skalieren/drehen, verlustfrei zuschneiden, im Export | ✅ |
-| Textfelder | Meilenstein 7 |
+| Textfelder: Größe, Farbe, Umbruch; per Lasso verschieben/skalieren/drehen; als echter Text im PDF | ✅ |
 | Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
 
 ## Bedienung

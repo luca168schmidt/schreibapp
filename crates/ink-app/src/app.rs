@@ -2,6 +2,7 @@
 
 mod insert;
 mod lasso;
+pub(crate) mod text;
 
 use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::{PreviewMode, Settings, Tool};
@@ -229,6 +230,8 @@ pub struct SchreibApp {
     pub(crate) images: crate::images::ImageCache,
     /// Zuschneiden des ausgewählten Bildes aktiv.
     pub(crate) crop_mode: bool,
+    /// Textfeld in Bearbeitung.
+    pub(crate) text_edit: Option<text::TextEditing>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -324,6 +327,7 @@ impl SchreibApp {
             last_canvas: Rect::NOTHING,
             images: crate::images::ImageCache::default(),
             crop_mode: false,
+            text_edit: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -772,6 +776,7 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+        self.commit_text();
         self.finish_background_preview();
         if self.tab.dirty {
             self.save_now();
@@ -1237,6 +1242,7 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+        self.commit_text();
         match self.tab.history.undo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -1251,6 +1257,7 @@ impl SchreibApp {
     pub(crate) fn redo(&mut self) {
         self.finish_background_preview();
         self.lasso_up();
+        self.commit_text();
         match self.tab.history.redo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -1548,6 +1555,10 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    if !s.eraser && self.settings.tool == Tool::Text {
+                        self.text_down(canvas_rect, slots, screen);
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Lasso {
                         self.lasso_down(
                             canvas_rect,
@@ -1659,6 +1670,10 @@ impl SchreibApp {
                         }
                         if self.settings.tool == Tool::Lasso {
                             self.lasso_down(canvas_rect, slots, pos, InputSource::Pointer, 0);
+                            continue;
+                        }
+                        if self.settings.tool == Tool::Text {
+                            self.text_down(canvas_rect, slots, pos);
                             continue;
                         }
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
@@ -1986,7 +2001,20 @@ impl SchreibApp {
                 ui.visuals().error_fg_color,
             );
         }
+        // Text liegt über der Handschrift.
+        let skip = self.editing_text_id();
+        for slot in &slots {
+            let Some(page) = self.tab.doc.pages.get(slot.index) else {
+                continue;
+            };
+            let z = self.tab.camera.zoom;
+            let origin = self.tab.camera.doc_to_screen(canvas_rect, slot.rect.min);
+            text::paint_page_text(&painter, page, z, skip, |p: Point| {
+                Pos2::new(origin.x + p.x * z, origin.y + p.y * z)
+            });
+        }
         self.lasso_overlay(&painter, canvas_rect, &slots);
+        self.text_overlay(&ctx, canvas_rect, &slots);
         self.eraser_preview(&ctx, canvas_rect);
     }
 

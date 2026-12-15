@@ -90,6 +90,9 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+        if tool != Tool::Text {
+            self.commit_text();
+        }
         if tool != Tool::Lasso {
             self.tab.selection = None;
             self.crop_mode = false;

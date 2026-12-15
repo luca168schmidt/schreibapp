@@ -102,6 +102,7 @@ pub(crate) enum Icon {
     Duplicate,
     Trash,
     Crop,
+    Text,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -371,6 +372,33 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                     pos2(c.x - a - w * 0.12, c.y - a),
                     pos2(c.x + a, c.y - a),
                     pos2(c.x + a, c.y + a + w * 0.12),
+                ],
+                s,
+            );
+        }
+        Icon::Text => {
+            let a = w * 0.3;
+            let top = c.y - w * 0.3;
+            line(
+                painter,
+                &[
+                    pos2(c.x - a, top + w * 0.08),
+                    pos2(c.x - a, top),
+                    pos2(c.x + a, top),
+                    pos2(c.x + a, top + w * 0.08),
+                ],
+                s,
+            );
+            line(
+                painter,
+                &[pos2(c.x, top), pos2(c.x, c.y + w * 0.32)],
+                Stroke::new(s.width * 1.2, color),
+            );
+            line(
+                painter,
+                &[
+                    pos2(c.x - w * 0.1, c.y + w * 0.32),
+                    pos2(c.x + w * 0.1, c.y + w * 0.32),
                 ],
                 s,
             );

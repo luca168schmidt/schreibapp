@@ -507,3 +507,11 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - Anzeige: Dekodieren im Hintergrund, Textur höchstens 4096 px (Speicher/GPU). Die Datei enthält das Original in voller Auflösung.
 - Dateiformat Version 3 (Element `image`, Assets `png`/`jpg`). Alte App-Versionen lehnen Version-3-Dateien ab.
 - Die Lasso-Aktionen sind jetzt Symbole (Kopieren, Ausschneiden, Duplizieren, Löschen, Zuschneiden, Einfügen), damit die Leiste auch mit Auswahl auf den Surface-Bildschirm passt.
+
+**Textfelder**
+- Eigenes Text-Werkzeug („T“ in der Leiste). Auf die Seite tippen legt ein Textfeld an (Umbruchbreite 260 pt bzw. bis kurz vor den rechten Rand), Tippen auf ein vorhandenes Feld bearbeitet es. Abschließen durch Tippen daneben, Werkzeugwechsel oder Esc. Leere Felder verschwinden; ein Feld leeren löscht es.
+- Größe im Popover des Text-Werkzeugs (8–72 pt, Standard 16), Farbe über die Farbleiste. Verschieben, Skalieren (auch die Schrift), Drehen, Umfärben, Kopieren und Löschen über das Lasso, genau wie bei Strichen und Bildern.
+- Bearbeitet wird unverdreht in einem Eingabefeld über der Seite; gedrehter Text wird nach dem Abschließen wieder gedreht angezeigt.
+- Die umbrochenen Zeilen werden mitgespeichert, damit Anzeige und PDF-Export gleich umbrechen. Schrift ist die App-Schrift (Ubuntu Light); im PDF eingebettet und als echter, durchsuchbarer Text (Umlaute getestet).
+- Text liegt über der Handschrift (Bilder darunter). Der Radierer lässt Text in Ruhe.
+- Tastatur: Ohne angesteckte Tastatur auf dem Surface die Bildschirmtastatur über die Taskleiste öffnen; ob Windows sie automatisch öffnet, prüfen wir beim Test. Wenn nicht, kommt ein automatisches Öffnen später dazu.

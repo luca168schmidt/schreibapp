@@ -310,6 +310,12 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         };
                         painter.add(frame.into_paint_callback(visible));
                     }
+                    if let Some(page) = app.tab.doc.pages.get(i) {
+                        let origin = rect.min;
+                        crate::app::text::paint_page_text(&painter, page, scale, None, |p| {
+                            egui::pos2(origin.x + p.x * scale, origin.y + p.y * scale)
+                        });
+                    }
                     let is_current = i == app.tab.current_page;
                     let stroke = if is_current || in_selection {
                         egui::Stroke::new(2.5, ui.visuals().selection.bg_fill)

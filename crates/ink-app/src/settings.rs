@@ -39,6 +39,10 @@ pub struct Settings {
     pub shape_enabled: bool,
     /// Toleranz der Formerkennung `0..=1` (höher = großzügiger).
     pub shape_tolerance: f32,
+    /// Schriftgröße neuer Textfelder in Punkt.
+    pub text_size: f32,
+    /// Farbe neuer Textfelder.
+    pub text_color: Rgba,
     /// Seitenleiste mit Miniaturen anzeigen.
     pub show_sidebar: bool,
     /// Art der Radierer-Vorschau.
@@ -80,6 +84,7 @@ pub enum Tool {
     Pen,
     Eraser,
     Lasso,
+    Text,
 }
 
 /// Wie der Radierer-Kreis angezeigt wird.
@@ -132,6 +137,8 @@ impl Default for Settings {
             scribble_sensitivity: 0.5,
             shape_enabled: true,
             shape_tolerance: 0.5,
+            text_size: 16.0,
+            text_color: Rgba::rgb(0x1F, 0x2A, 0x44),
             show_sidebar: true,
             preview: PreviewMode::default(),
             predict_ms: DEFAULT_PREDICT_MS,
@@ -218,6 +225,11 @@ impl Settings {
             self.scribble_sensitivity.clamp(0.0, 1.0)
         } else {
             0.5
+        };
+        self.text_size = if self.text_size.is_finite() {
+            self.text_size.clamp(6.0, 144.0)
+        } else {
+            16.0
         };
         self.shape_tolerance = if self.shape_tolerance.is_finite() {
             self.shape_tolerance.clamp(0.0, 1.0)

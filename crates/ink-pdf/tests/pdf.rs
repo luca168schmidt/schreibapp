@@ -342,3 +342,32 @@ fn export_places_images_with_crop_and_orientation() {
     );
     assert!(near(at(150, 400), [255, 255, 255]), "Rest weiß");
 }
+
+#[test]
+fn export_writes_text_fields_as_real_text() {
+    use ink_core::document::TextItem;
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Text");
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .push(Item::Text(TextItem::new(
+            "Grüße aus Köln\nZweite Zeile".into(),
+            vec!["Grüße aus Köln".into(), "Zweite Zeile".into()],
+            24.0,
+            Rgba::BLACK,
+            300.0,
+            ink_core::Point::new(100.0, 100.0),
+        )));
+    let bytes = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    let out = asset(bytes);
+    e.open(&out).unwrap();
+    let text = e.page_text(&out.id, 0).unwrap();
+    assert!(text.contains("Grüße aus Köln"), "{text:?}");
+    assert!(text.contains("Zweite Zeile"), "{text:?}");
+    // Erste Zeile oben (y ≈ 100–131), zweite darunter; Text ist dunkel gerendert.
+    let first = (100..135).any(|y| dark(pixel(&mut e, &out, 0, 108.0, y as f32)));
+    let second = (131..166).any(|y| dark(pixel(&mut e, &out, 0, 108.0, y as f32)));
+    assert!(first && second);
+    assert!(!(170..200).any(|y| dark(pixel(&mut e, &out, 0, 108.0, y as f32))));
+}

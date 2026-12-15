@@ -78,6 +78,7 @@ MessagePack mit benannten Feldern (`rmp_serde::encode::write_named`):
 { layers: [ [Item, …], … ] }      // gleiche Reihenfolge wie layers in document.json
 Item   = { type: "stroke", id, style, points }
        | { type: "image", id, asset, px: [w, h], crop: [u0, v0, u1, v1], placement }
+       | { type: "text", id, text, lines: [String], font_size, color: {r,g,b,a}, width, placement }
 style  = { pen: "fountain"|"ballpoint"|"pencil"|"highlighter", color: {r,g,b,a}, width, pressure_sensitivity }
 points = [ { x, y, pressure, tilt_x, tilt_y, t_ms }, … ]
 placement = { a, b, c, d, tx, ty }   // x' = a·x + c·y + tx, y' = b·x + d·y + ty
@@ -87,6 +88,13 @@ Bilder: `crop` ist der sichtbare Ausschnitt in Bildkoordinaten (0…1, y nach un
 `placement` bildet das Einheitsquadrat (also den Ausschnitt) auf die Seite ab; damit sind
 Verschieben, Skalieren und Drehen ohne Neuberechnung des Bildes möglich. Bilder liegen in der
 Anzeige und im Export immer unter der Handschrift.
+
+Textfelder: `text` ist der eingegebene Text, `lines` die von der App umbrochenen Zeilen
+(Anzeige und Export verwenden sie, damit beide gleich umbrechen). `width` ist die
+Umbruchbreite, `font_size` die Schriftgröße, beides in lokalen Punkten; `placement` bildet
+lokale Koordinaten (Ursprung oben links, y nach unten) auf die Seite ab. Zeilenabstand
+1,3 × Schriftgröße. Schrift: Ubuntu Light (im PDF-Export eingebettet). Text liegt über der
+Handschrift.
 
 ## Einheiten
 
