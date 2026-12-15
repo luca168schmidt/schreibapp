@@ -1,9 +1,8 @@
 //! Werkzeugleisten und Statusleiste.
 
 use crate::app::{PendingAction, SchreibApp};
-use crate::canvas;
 use crate::settings::{Preset, PreviewMode};
-use egui::containers::menu::{MenuButton, MenuConfig};
+use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
 use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
 use ink_core::eraser::EraserMode;
 use ink_core::{PenKind, Rgba};
@@ -33,74 +32,294 @@ pub(crate) fn swatch(ui: &mut egui::Ui, c: Rgba, selected: bool, size: f32) -> e
     resp
 }
 
-pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let ctx = ui.ctx().clone();
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Neu").on_hover_text("Strg+N").clicked() {
-            app.request(&ctx, PendingAction::New);
-        }
-        if ui.button("Öffnen …").on_hover_text("Strg+O").clicked() {
-            app.request(&ctx, PendingAction::Open);
-        }
-        if ui.button("Speichern").on_hover_text("Strg+S").clicked() {
-            app.save(false);
-        }
-        if ui
-            .button("Speichern unter …")
-            .on_hover_text("Strg+Umschalt+S")
+fn pen_icon(pen: PenKind, tip: Color32) -> Icon {
+    match pen {
+        PenKind::Fountain => Icon::Fountain(tip),
+        PenKind::Ballpoint => Icon::Ballpoint(tip),
+        PenKind::Pencil => Icon::Pencil(tip),
+        PenKind::Highlighter => Icon::Highlighter(tip),
+    }
+}
+
+/// Popover unter einem Knopf; bleibt offen, bis daneben getippt wird.
+fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
+    egui::Popup::menu(resp)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(260.0);
+            content(ui);
+        });
+}
+
+/// Eine schlanke Werkzeugleiste: links Ansicht/Rückgängig, Mitte Werkzeuge und
+/// Farben, rechts Seite, Suche und Menü. Einstellungen liegen in Popovers.
+pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
+            .on_hover_text("Seitenleiste ein-/ausblenden")
             .clicked()
         {
-            app.save(true);
+            app.settings.show_sidebar = !app.settings.show_sidebar;
+            app.settings_changed();
         }
-        ui.separator();
-        if ui
-            .add_enabled(app.tab.history.can_undo(), egui::Button::new("Rückgängig"))
-            .on_hover_text("Strg+Z")
-            .clicked()
-        {
+        let undo = ui
+            .add_enabled_ui(app.tab.history.can_undo(), |ui| {
+                icon_button(ui, Icon::Undo, false)
+            })
+            .inner
+            .on_hover_text("Rückgängig (Strg+Z)");
+        if undo.clicked() {
             app.undo();
         }
-        if ui
-            .add_enabled(app.tab.history.can_redo(), egui::Button::new("Wiederholen"))
-            .on_hover_text("Strg+Y / Strg+Umschalt+Z")
-            .clicked()
-        {
+        let redo = ui
+            .add_enabled_ui(app.tab.history.can_redo(), |ui| {
+                icon_button(ui, Icon::Redo, false)
+            })
+            .inner
+            .on_hover_text("Wiederholen (Strg+Y)");
+        if redo.clicked() {
             app.redo();
         }
-        ui.separator();
-        if ui.button("−").on_hover_text("Verkleinern").clicked() {
-            app.tab.camera.zoom = (app.tab.camera.zoom / 1.25).max(canvas::MIN_ZOOM);
+        divider(ui);
+
+        // Werkzeuge: erneutes Tippen auf das aktive Werkzeug öffnet seine Einstellungen.
+        for pen in PenKind::ALL {
+            let selected = !app.settings.eraser_active && app.settings.active_pen == pen;
+            let style = app
+                .settings
+                .pens
+                .iter()
+                .find(|s| s.pen == pen)
+                .cloned()
+                .unwrap_or_else(|| ink_core::StrokeStyle::default_for(pen));
+            let mut tip = to_color32(style.color);
+            if pen == PenKind::Highlighter {
+                tip = tip.to_opaque();
+            }
+            let resp = icon_button(ui, pen_icon(pen, tip), selected).on_hover_text(format!(
+                "{}{}",
+                pen.label(),
+                if selected {
+                    " – nochmal tippen für Einstellungen"
+                } else {
+                    ""
+                }
+            ));
+            if resp.clicked() && !selected {
+                app.settings.active_pen = pen;
+                app.settings.eraser_active = false;
+                app.settings_changed();
+                egui::Popup::close_all(ui.ctx());
+            } else if selected {
+                popover(&resp, |ui| pen_settings(app, ui));
+            }
         }
-        ui.label(format!("{:.0} %", app.tab.camera.zoom * 100.0));
-        if ui.button("+").on_hover_text("Vergrößern").clicked() {
-            app.tab.camera.zoom = (app.tab.camera.zoom * 1.25).min(canvas::MAX_ZOOM);
-        }
-        if ui.button("Seitenbreite").on_hover_text("Strg+0").clicked() {
-            app.tab.needs_fit = true;
-        }
-        ui.separator();
-        if ui
-            .toggle_value(&mut app.settings.show_sidebar, "Seiten")
-            .on_hover_text("Seitenleiste ein-/ausblenden")
-            .changed()
-        {
+        let resp = icon_button(ui, Icon::Eraser, app.settings.eraser_active).on_hover_text(
+            "Radierer – die Rückseite des Stifts radiert immer mit dem hier gewählten Modus",
+        );
+        if resp.clicked() && !app.settings.eraser_active {
+            app.settings.eraser_active = true;
             app.settings_changed();
+            egui::Popup::close_all(ui.ctx());
+        } else if app.settings.eraser_active {
+            popover(&resp, |ui| {
+                ui.strong("Radierer");
+                eraser_controls(app, ui);
+                ui.separator();
+                scribble_controls(app, ui);
+            });
         }
-        crate::pages_ui::page_menu(app, ui);
-        ui.separator();
-        pdf_controls(app, ui);
-        ui.separator();
-        if ui
-            .toggle_value(&mut app.settings.show_diagnostics, "Stift-Diagnose")
-            .changed()
-        {
-            app.settings_changed();
+        divider(ui);
+
+        if !app.settings.eraser_active {
+            color_row(app, ui);
         }
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
+            popover(&more, |ui| more_menu(app, ui));
+            let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
+            if has_pdf {
+                let search =
+                    icon_button(ui, Icon::Search, app.search_open).on_hover_text("Im PDF suchen");
+                if search.clicked() {
+                    app.search_open = !app.search_open;
+                }
+            }
+            crate::pages_ui::page_menu(app, ui);
+            let zoom = ui
+                .add(
+                    egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false),
+                )
+                .on_hover_text("Auf Seitenbreite einpassen (Strg+0)");
+            if zoom.clicked() {
+                app.tab.needs_fit = true;
+            }
+            if has_pdf && app.search_open {
+                search_controls(app, ui);
+            }
+        });
     });
 }
 
-/// PDF importieren, exportieren, durchsuchen.
-fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+/// Aktuelle Farbe (öffnet den Farbwähler) und Favoriten.
+fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let current = app.settings.active_style().color;
+    let favorites = app.settings.favorites.clone();
+    let mut in_favorites = false;
+    for (i, fav) in favorites.iter().enumerate() {
+        let same = fav.r == current.r && fav.g == current.g && fav.b == current.b;
+        in_favorites |= same;
+        let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, 28.0)
+            .on_hover_text(format!("{fav} – Rechtsklick entfernt"));
+        if resp.clicked() {
+            set_color(app, *fav);
+        }
+        if resp.secondary_clicked() {
+            app.settings.favorites.remove(i);
+            app.settings_changed();
+        }
+    }
+    if !in_favorites {
+        color_dot(ui, to_color32(current).to_opaque(), true, 28.0);
+    }
+    let picker =
+        icon_button_sized(ui, Icon::Plus, false, 28.0).on_hover_text("Eigene Farbe wählen");
+    popover(&picker, |ui| color_picker(app, ui));
+}
+
+/// Einstellungen des aktiven Stifts.
+fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    ui.strong(app.settings.active_pen.label());
+    ui.add_space(4.0);
+    let mut changed = false;
+    egui::Grid::new("stift-einstellungen")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            let style = app.settings.active_style_mut();
+            let max = if style.pen == PenKind::Highlighter {
+                40.0
+            } else {
+                15.0
+            };
+            ui.label("Breite");
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut style.width, 0.3..=max)
+                        .suffix(" pt")
+                        .max_decimals(1),
+                )
+                .changed();
+            ui.end_row();
+            ui.label("Druck");
+            changed |= ui
+                .add(egui::Slider::new(&mut style.pressure_sensitivity, 0.0..=1.0).max_decimals(2))
+                .on_hover_text("0 = gleichmäßige Breite, 1 = Breite folgt vollständig dem Druck")
+                .changed();
+            ui.end_row();
+            ui.label("Glättung");
+            let mut pct = app.settings.smoothing * 100.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                        .suffix(" %")
+                        .max_decimals(0),
+                )
+                .changed()
+            {
+                app.settings.smoothing = pct / 100.0;
+                changed = true;
+            }
+            ui.end_row();
+        });
+    if changed {
+        app.settings_changed();
+    }
+    ui.separator();
+    scribble_controls(app, ui);
+    ui.separator();
+    presets_menu(app, ui);
+}
+
+/// „⋯“-Menü: Datei, Import/Export, Ansicht.
+fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let mut close = false;
+    if ui
+        .add(egui::Button::new("Neue Notiz").shortcut_text("Strg+N"))
+        .clicked()
+    {
+        app.request(&ctx, PendingAction::New);
+        close = true;
+    }
+    if ui
+        .add(egui::Button::new("Öffnen …").shortcut_text("Strg+O"))
+        .clicked()
+    {
+        app.request(&ctx, PendingAction::Open);
+        close = true;
+    }
+    if ui
+        .add(egui::Button::new("Jetzt speichern").shortcut_text("Strg+S"))
+        .clicked()
+    {
+        app.save(false);
+        close = true;
+    }
+    if ui
+        .add(egui::Button::new("Speichern unter …").shortcut_text("Strg+Umschalt+S"))
+        .clicked()
+    {
+        app.save(true);
+        close = true;
+    }
+    ui.separator();
+    pdf_menu(app, ui, &mut close);
+    ui.separator();
+    if ui
+        .checkbox(
+            &mut app.settings.show_diagnostics,
+            "Stift-Diagnose anzeigen",
+        )
+        .changed()
+    {
+        app.settings_changed();
+    }
+    let before = (app.settings.preview, app.settings.predict_ms);
+    ui.horizontal(|ui| {
+        ui.label("Radierer-Vorschau");
+        egui::ComboBox::from_id_salt("vorschau-art")
+            .selected_text(app.settings.preview.label())
+            .show_ui(ui, |ui| {
+                for m in PreviewMode::ALL {
+                    ui.selectable_value(&mut app.settings.preview, m, m.label());
+                }
+            });
+    });
+    if app.settings.preview == PreviewMode::Prognose {
+        ui.horizontal(|ui| {
+            ui.label("Vorlauf");
+            ui.add(
+                egui::DragValue::new(&mut app.settings.predict_ms)
+                    .range(0.0..=60.0)
+                    .speed(0.5)
+                    .suffix(" ms"),
+            );
+        });
+    }
+    if before != (app.settings.preview, app.settings.predict_ms) {
+        app.settings_changed();
+    }
+    if close {
+        ui.close();
+    }
+}
+
+/// PDF importieren und exportieren (im „⋯“-Menü).
+fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
     let why = app.pdf.unavailable.clone();
     let ok = app.pdf.available();
     let hover = |r: egui::Response, text: &str| match &why {
@@ -109,122 +328,95 @@ fn pdf_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     };
     if hover(
         ui.add_enabled(ok, egui::Button::new("PDF importieren …")),
-        "PDF öffnen: in ein leeres Dokument oder nach der aktuellen Seite einfügen",
+        "In eine leere Notiz oder nach der aktuellen Seite einfügen",
     )
     .clicked()
     {
         app.import_pdf_dialog();
+        *close = true;
     }
     let cur = app.tab.current_page;
     let sel = app.selected_indices();
     ui.add_enabled_ui(ok, |ui| {
-        MenuButton::new("Exportieren …")
-            .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClick))
-            .ui(ui, |ui| {
-                if ui.button("Als PDF (alle Seiten)").clicked() {
-                    app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default()));
-                }
-                let (label, pages) = if sel.len() > 1 {
-                    (
-                        format!("Als PDF ({} ausgewählte Seiten)", sel.len()),
-                        sel.clone(),
-                    )
-                } else {
-                    (format!("Als PDF (nur Seite {})", cur + 1), vec![cur])
-                };
+        ui.menu_button("Exportieren", |ui| {
+            if ui.button("Als PDF (alle Seiten)").clicked() {
+                app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default()));
+                *close = true;
+            }
+            let (label, pages) = if sel.len() > 1 {
+                (
+                    format!("Als PDF ({} ausgewählte Seiten)", sel.len()),
+                    sel.clone(),
+                )
+            } else {
+                (format!("Als PDF (nur Seite {})", cur + 1), vec![cur])
+            };
+            if ui.button(label).clicked() {
+                app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
+                    pages: Some(pages),
+                }));
+                *close = true;
+            }
+            ui.separator();
+            for (label, dpi) in [
+                ("Seite als PNG (150 dpi)", 150.0),
+                ("Seite als PNG (300 dpi)", 300.0),
+            ] {
                 if ui.button(label).clicked() {
-                    app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
-                        pages: Some(pages),
-                    }));
+                    app.export_dialog(ink_pdf::ExportKind::Png { page: cur, dpi });
+                    *close = true;
                 }
-                ui.separator();
-                for (label, dpi) in [
-                    ("Seite als PNG (150 dpi)", 150.0),
-                    ("Seite als PNG (300 dpi)", 300.0),
-                ] {
-                    if ui.button(label).clicked() {
-                        app.export_dialog(ink_pdf::ExportKind::Png { page: cur, dpi });
-                    }
-                }
-            });
+            }
+        });
     });
-    if ok && !app.tab.doc.used_assets().is_empty() {
-        let resp = ui.add(
-            egui::TextEdit::singleline(&mut app.search_input)
-                .hint_text("Im PDF suchen")
-                .desired_width(130.0),
-        );
-        let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if enter || ui.button("Suchen").clicked() {
-            let q = app.search_input.clone();
-            if let Err(e) = app.pdf.search(&app.tab.doc, &q) {
-                app.set_status(e, true);
-            }
-        }
-        let n = app.pdf.hits.len();
-        if app.pdf.searching {
-            ui.spinner();
-        } else if n > 0 {
-            if ui
-                .small_button("<")
-                .on_hover_text("Vorheriger Treffer")
-                .clicked()
-            {
-                let i = (app.pdf.hit_cursor + n - 1) % n;
-                app.show_hit(i);
-            }
-            ui.label(format!("{}/{n}", app.pdf.hit_cursor + 1));
-            if ui
-                .small_button(">")
-                .on_hover_text("Nächster Treffer")
-                .clicked()
-            {
-                let i = (app.pdf.hit_cursor + 1) % n;
-                app.show_hit(i);
-            }
-        }
-    }
 }
 
-pub fn pen_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    ui.horizontal_wrapped(|ui| {
-        for pen in PenKind::ALL {
-            let selected = !app.settings.eraser_active && app.settings.active_pen == pen;
-            if ui.selectable_label(selected, pen.label()).clicked() {
-                app.settings.active_pen = pen;
-                app.settings.eraser_active = false;
-                app.settings_changed();
-            }
-        }
+/// Suchfeld mit Trefferzahl (rechts in der Leiste, von rechts nach links aufgebaut).
+fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let n = app.pdf.hits.len();
+    if app.pdf.searching {
+        ui.spinner();
+    } else if n > 0 {
         if ui
-            .selectable_label(app.settings.eraser_active, "Radierer")
-            .on_hover_text(
-                "Die Radierer-Rückseite des Stifts radiert immer, mit dem hier gewählten Modus.",
-            )
+            .small_button(">")
+            .on_hover_text("Nächster Treffer")
             .clicked()
         {
-            app.settings.eraser_active = true;
-            app.settings_changed();
+            let i = (app.pdf.hit_cursor + 1) % n;
+            app.show_hit(i);
         }
-        ui.separator();
-
-        if app.settings.eraser_active {
-            eraser_controls(app, ui);
-        } else {
-            pen_controls(app, ui);
+        ui.label(format!("{}/{n}", app.pdf.hit_cursor + 1));
+        if ui
+            .small_button("<")
+            .on_hover_text("Vorheriger Treffer")
+            .clicked()
+        {
+            let i = (app.pdf.hit_cursor + n - 1) % n;
+            app.show_hit(i);
         }
-        ui.separator();
-        scribble_controls(app, ui);
-    });
+    }
+    let resp = ui.add(
+        egui::TextEdit::singleline(&mut app.search_input)
+            .hint_text("Im PDF suchen")
+            .desired_width(150.0),
+    );
+    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        let q = app.search_input.clone();
+        if let Err(e) = app.pdf.search(&app.tab.doc, &q) {
+            app.set_status(e, true);
+        }
+    }
 }
 
 fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = false;
-    for mode in [EraserMode::Partial, EraserMode::WholeStroke] {
-        changed |= ui
-            .selectable_value(&mut app.settings.eraser_mode, mode, mode.label())
-            .changed();
-    }
+    ui.horizontal(|ui| {
+        for mode in [EraserMode::Partial, EraserMode::WholeStroke] {
+            changed |= ui
+                .selectable_value(&mut app.settings.eraser_mode, mode, mode.label())
+                .changed();
+        }
+    });
     ui.label("Größe");
     changed |= ui
         .add(
@@ -265,71 +457,6 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-fn pen_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    {
-        let current = app.settings.active_style().color;
-        swatch(ui, current, false, 20.0);
-        color_menu(app, ui);
-
-        // Favoriten: Klick wählt, Rechtsklick entfernt.
-        let favorites = app.settings.favorites.clone();
-        for (i, fav) in favorites.iter().enumerate() {
-            let same = fav.r == current.r && fav.g == current.g && fav.b == current.b;
-            let resp =
-                swatch(ui, *fav, same, 16.0).on_hover_text(format!("{fav} – Rechtsklick entfernt"));
-            if resp.clicked() {
-                set_color(app, *fav);
-            }
-            if resp.secondary_clicked() {
-                app.settings.favorites.remove(i);
-                app.settings_changed();
-            }
-        }
-        ui.separator();
-
-        let mut changed = false;
-        {
-            let style = app.settings.active_style_mut();
-            ui.label("Breite");
-            let max = if style.pen == PenKind::Highlighter {
-                40.0
-            } else {
-                15.0
-            };
-            changed |= ui
-                .add(
-                    egui::Slider::new(&mut style.width, 0.3..=max)
-                        .suffix(" pt")
-                        .max_decimals(1),
-                )
-                .changed();
-            ui.label("Druck");
-            changed |= ui
-                .add(egui::Slider::new(&mut style.pressure_sensitivity, 0.0..=1.0).max_decimals(2))
-                .on_hover_text("0 = gleichmäßige Breite, 1 = Breite folgt vollständig dem Druck")
-                .changed();
-        }
-        ui.label("Glättung");
-        let mut pct = app.settings.smoothing * 100.0;
-        if ui
-            .add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
-                    .suffix(" %")
-                    .max_decimals(0),
-            )
-            .changed()
-        {
-            app.settings.smoothing = pct / 100.0;
-            changed = true;
-        }
-        if changed {
-            app.settings_changed();
-        }
-        ui.separator();
-        presets_menu(app, ui);
-    }
-}
-
 fn set_color(app: &mut SchreibApp, c: Rgba) {
     let style = app.settings.active_style_mut();
     // Der Textmarker behält seine Transparenz, wenn eine deckende Favoritenfarbe gewählt wird.
@@ -342,10 +469,8 @@ fn set_color(app: &mut SchreibApp, c: Rgba) {
     app.settings_changed();
 }
 
-fn color_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    MenuButton::new("Farbe …").config(config).ui(ui, |ui| {
-        ui.set_min_width(220.0);
+fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    {
         let mut c = to_color32(app.settings.active_style().color);
         if egui::color_picker::color_picker_color32(
             ui,
@@ -379,13 +504,12 @@ fn color_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.settings_changed();
             }
         }
-    });
+    }
 }
 
 fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let config = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-    MenuButton::new("Presets …").config(config).ui(ui, |ui| {
-        ui.set_min_width(240.0);
+    ui.strong("Presets");
+    {
         if app.settings.presets.is_empty() {
             ui.weak("Noch keine Presets gespeichert.");
         }
@@ -417,7 +541,6 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         {
             app.settings.apply_preset(&p);
             app.settings_changed();
-            ui.close();
         }
         if let Some(i) = remove {
             app.settings.presets.remove(i);
@@ -444,30 +567,16 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.settings_changed();
             }
         });
-    });
+    }
 }
 
 pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        if let Some((msg, err, at)) = &app.status
-            && at.elapsed() < Duration::from_secs(8)
-        {
-            let color = if *err {
-                ui.visuals().error_fg_color
-            } else {
-                ui.visuals().text_color()
-            };
-            ui.colored_label(color, msg);
-            ui.separator();
-        }
         let strokes: usize = app.tab.doc.pages.iter().map(ink_core::Page::item_count).sum();
         ui.label(format!(
             "{} Seite(n), {strokes} Striche",
             app.tab.doc.pages.len()
         ));
-        if !app.settings.show_diagnostics {
-            return;
-        }
         ui.separator();
         ui.label(format!("Eingabe: {}", app.pen_backend));
         ui.separator();
@@ -505,27 +614,6 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.debug.erase_max.as_secs_f32() * 1000.0,
             if app.debug.native_cursor { "Systemzeiger" } else { "Overlay" },
         ));
-        ui.separator();
-        let before = (app.settings.preview, app.settings.predict_ms);
-        egui::ComboBox::from_id_salt("vorschau-art")
-            .selected_text(app.settings.preview.label())
-            .show_ui(ui, |ui| {
-                for m in PreviewMode::ALL {
-                    ui.selectable_value(&mut app.settings.preview, m, m.label());
-                }
-            });
-        if app.settings.preview == PreviewMode::Prognose {
-            ui.add(
-                egui::DragValue::new(&mut app.settings.predict_ms)
-                    .range(0.0..=60.0)
-                    .speed(0.5)
-                    .suffix(" ms"),
-            )
-            .on_hover_text("Vorlaufzeit der Vorhersage");
-        }
-        if before != (app.settings.preview, app.settings.predict_ms) {
-            app.settings_changed();
-        }
     });
 }
 
@@ -539,14 +627,13 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let pointer = ui.ctx().pointer_interact_pos();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if ui
-            .selectable_label(app.show_library, "Bibliothek")
-            .on_hover_text("Alle Notizen und Ordner")
+        if icon_button_sized(ui, Icon::Library, app.show_library, 30.0)
+            .on_hover_text("Bibliothek: alle Notizen und Ordner")
             .clicked()
         {
             library = true;
         }
-        ui.separator();
+        ui.add_space(4.0);
         egui::ScrollArea::horizontal()
             .auto_shrink([true, true])
             .max_width(ui.available_width() - 40.0)
@@ -558,23 +645,41 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         };
                         let label = format!("{}{title}", if dirty { "• " } else { "" });
                         let frame = egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(6, 2))
-                            .corner_radius(4.0)
+                            .inner_margin(egui::Margin {
+                                left: 12,
+                                right: 4,
+                                top: 4,
+                                bottom: 4,
+                            })
+                            .corner_radius(8.0)
                             .fill(if active {
-                                ui.visuals().selection.bg_fill.gamma_multiply(0.5)
+                                Color32::WHITE
                             } else {
-                                ui.visuals().faint_bg_color
+                                Color32::TRANSPARENT
+                            })
+                            .shadow(if active {
+                                egui::Shadow {
+                                    offset: [0, 1],
+                                    blur: 4,
+                                    spread: 0,
+                                    color: Color32::from_black_alpha(25),
+                                }
+                            } else {
+                                egui::Shadow::NONE
                             });
                         let inner = frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 let r = ui.add(
-                                    egui::Label::new(egui::RichText::new(label).strong())
-                                        .truncate()
-                                        .selectable(false)
-                                        .sense(Sense::click_and_drag()),
+                                    egui::Label::new(if active {
+                                        egui::RichText::new(label).strong()
+                                    } else {
+                                        egui::RichText::new(label)
+                                    })
+                                    .truncate()
+                                    .selectable(false)
+                                    .sense(Sense::click_and_drag()),
                                 );
-                                let x = ui
-                                    .add(egui::Button::new("×").frame(false).small())
+                                let x = icon_button_sized(ui, Icon::Close, false, 18.0)
                                     .on_hover_text("Schließen (Strg+W)");
                                 (r, x)
                             })
@@ -595,8 +700,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                 });
             });
-        if ui
-            .button("+")
+        if icon_button_sized(ui, Icon::Plus, false, 28.0)
             .on_hover_text("Neue Notiz (Strg+N)")
             .clicked()
         {
@@ -632,4 +736,44 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         app.request(&ctx, PendingAction::New);
     }
+}
+
+/// Meldung unten in der Mitte, verschwindet nach 6 s (Fehler nach 10 s).
+pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
+    let Some((msg, err, at)) = &app.status else {
+        return;
+    };
+    let limit = Duration::from_secs(if *err { 10 } else { 6 });
+    if at.elapsed() >= limit {
+        app.status = None;
+        return;
+    }
+    let (msg, err) = (msg.clone(), *err);
+    egui::Area::new(egui::Id::unique("meldung"))
+        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+        .interactable(true)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            let fill = if err {
+                Color32::from_rgb(0xB3, 0x26, 0x1E)
+            } else {
+                Color32::from_rgb(0x2B, 0x2D, 0x33)
+            };
+            let resp = egui::Frame::new()
+                .fill(fill.gamma_multiply(0.94))
+                .corner_radius(10.0)
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(640.0);
+                    ui.add(egui::Label::new(
+                        egui::RichText::new(msg).color(Color32::WHITE),
+                    ));
+                })
+                .response
+                .interact(Sense::click());
+            if resp.clicked() {
+                app.status = None;
+            }
+        });
+    ctx.request_repaint_after(Duration::from_millis(500));
 }

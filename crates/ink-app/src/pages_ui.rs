@@ -2,7 +2,6 @@
 
 use crate::app::SchreibApp;
 use crate::toolbar::{swatch, to_color32};
-use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Painter, PopupCloseBehavior, Pos2, Rect, Sense, Vec2};
 use ink_core::pages;
 use ink_core::paper::{PaperKind, PaperMark, PaperTemplate};
@@ -184,20 +183,21 @@ fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
 /// sortiert um, Rechtsklick öffnet das Kontextmenü.
 pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action: Option<PageAction> = None;
-    ui.add_space(4.0);
+    ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.strong("Seiten");
-        if ui
-            .button("+ Seite")
-            .on_hover_text("Neue Seite nach der aktuellen")
-            .clicked()
-        {
-            action = Some(PageAction::InsertAt(app.tab.current_page + 1));
-        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if crate::theme::icon_button_sized(ui, crate::theme::Icon::Plus, false, 26.0)
+                .on_hover_text("Neue Seite nach der aktuellen")
+                .clicked()
+            {
+                action = Some(PageAction::InsertAt(app.tab.current_page + 1));
+            }
+        });
     });
     ui.horizontal(|ui| {
         if ui
-            .selectable_label(app.select_mode, "Auswählen")
+            .selectable_label(app.select_mode, egui::RichText::new("Auswählen").small())
             .on_hover_text("Seiten antippen, um mehrere auszuwählen (auch Strg/Umschalt + Klick)")
             .clicked()
         {
@@ -466,9 +466,12 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let size = page.size;
     let n = app.tab.doc.pages.len();
     let mut action: Option<PageAction> = None;
-    MenuButton::new("Seite …")
-        .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside))
-        .ui(ui, |ui| {
+    let button = crate::theme::icon_button(ui, crate::theme::Icon::Page, false)
+        .on_hover_text("Seite: Vorlage, Format, Farben");
+    egui::Popup::menu(&button)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            ui.set_min_width(300.0);
             let selected = app.tab.page_selection.len();
             if selected > 0 {
                 ui.label(format!("Auswahl: {selected} Seite(n)"));

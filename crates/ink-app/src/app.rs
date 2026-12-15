@@ -231,6 +231,8 @@ pub struct SchreibApp {
     pub(crate) pdf: crate::pdf_view::PdfView,
     /// Eingabefeld der PDF-Suche.
     pub(crate) search_input: String,
+    /// Suchfeld in der Werkzeugleiste sichtbar.
+    pub(crate) search_open: bool,
 }
 
 impl SchreibApp {
@@ -307,7 +309,9 @@ impl SchreibApp {
             preset_name: String::new(),
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
+            search_open: false,
         };
+        crate::theme::apply(&cc.egui_ctx);
         if let Some(log) = &mut app.latency {
             log.header(&format!(
                 "present={} ppp={:.2} stift={} vorschau={:?} vorhersage_ms={}",
@@ -1717,11 +1721,7 @@ impl SchreibApp {
         }
 
         let painter = ui.painter_at(canvas_rect);
-        painter.rect_filled(
-            canvas_rect,
-            0.0,
-            Color32::from_gray(if ui.visuals().dark_mode { 40 } else { 200 }),
-        );
+        painter.rect_filled(canvas_rect, 0.0, crate::theme::DESK);
 
         let mut pages = Vec::new();
         for slot in &slots {
@@ -2123,7 +2123,17 @@ impl eframe::App for SchreibApp {
             }
         }
 
-        egui::Panel::top("tabs").show(ui, |ui| crate::toolbar::tab_bar(self, ui));
+        egui::Panel::top("tabs")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::TAB_BAR)
+                    .inner_margin(egui::Margin::symmetric(8, 5)),
+            )
+            .show(ui, |ui| crate::toolbar::tab_bar(self, ui));
+        if self.settings.show_diagnostics {
+            egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
+        }
+        crate::toolbar::toast(self, &ctx);
         if self.show_library || self.tab.is_placeholder() {
             self.show_library = true;
             // Stift wirkt in der Bibliothek wie eine Maus; nichts aufstauen.
@@ -2132,17 +2142,19 @@ impl eframe::App for SchreibApp {
                 pen.drain().for_each(drop);
             }
             self.eraser_hover = None;
-            egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
             egui::CentralPanel::default().show(ui, |ui| crate::library::library_ui(self, ui));
         } else {
-            egui::Panel::top("toolbar").show(ui, |ui| {
-                ui.add_space(2.0);
-                crate::toolbar::file_row(self, ui);
-                ui.separator();
-                crate::toolbar::pen_row(self, ui);
-                ui.add_space(2.0);
-            });
-            egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
+            egui::Panel::top("toolbar")
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::BAR)
+                        .inner_margin(egui::Margin::symmetric(8, 4))
+                        .stroke(egui::Stroke::new(
+                            1.0,
+                            egui::Color32::from_rgb(0xDD, 0xDE, 0xE3),
+                        )),
+                )
+                .show(ui, |ui| crate::toolbar::toolbar(self, ui));
             if self.settings.show_sidebar {
                 egui::Panel::left("seitenleiste")
                     .resizable(false)

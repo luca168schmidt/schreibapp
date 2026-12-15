@@ -442,6 +442,22 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - **Nicht in M6**: Papierkorb leeren/wiederherstellen in der App (Ordner im Explorer öffnen genügt
   vorerst), Suche/Sortierung in der Bibliothek, Notizen per Ziehen in Ordner verschieben.
 
+### 8.5 Schlanke Oberfläche (15.12.2026, Luca: „UI schlank und modern“)
+
+- Helles, ruhiges Farbschema (Leisten fast weiß, Akzent Blau #2F6FED, abgerundete Ecken, weiche
+  Schatten), Schreibtisch-Grau hinter den Seiten.
+- **Eine** Werkzeugleiste statt zwei Zeilen: links Seitenleiste, Rückgängig, Wiederholen; Mitte
+  Stifte und Radierer als gezeichnete Symbole (Spitze in der aktuellen Farbe), dann Farbpunkte
+  (Favoriten) und „+“ für eigene Farben; rechts Zoom (antippen = Seitenbreite), Seite, Suche, „⋯“.
+- Einstellungen in Popovers: **aktives Werkzeug nochmal antippen** → Breite, Druck, Glättung,
+  Durchstreichen, Presets (beim Radierer: Modus, Größe). „⋯“ enthält Neu/Öffnen/Speichern,
+  PDF-Import/Export, Stift-Diagnose und Radierer-Vorschau.
+- Statuszeile nur noch mit eingeschalteter Stift-Diagnose (einmalig ausgeschaltet über `ui_rev`);
+  Meldungen erscheinen als kurze Einblendung unten in der Mitte.
+- Tabs als ruhige Reiter (aktiver weiß), Bibliothek als Symbol ganz links; Bibliothek mit großer
+  Überschrift und blauem „+ Neue Notiz“.
+- Symbole werden als Vektorformen gezeichnet (die Standardschrift hat viele Symbole nicht).
+
 ---
 
 ## 9. Qualität & Arbeitsweise

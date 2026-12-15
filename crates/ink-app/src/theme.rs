@@ -1,0 +1,346 @@
+//! Aussehen: helles, ruhiges Farbschema und gezeichnete Symbole.
+//!
+//! Die Symbole werden als Vektorformen gezeichnet (keine Schrift-Glyphen,
+//! die in der Standardschrift teils fehlen) und bleiben bei jeder
+//! Bildschirmskalierung scharf.
+
+use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Vec2, pos2, vec2};
+
+/// Akzentfarbe (Auswahl, aktive Werkzeuge).
+pub(crate) const ACCENT: Color32 = Color32::from_rgb(0x2F, 0x6F, 0xED);
+/// Hintergrund der Leisten.
+pub(crate) const BAR: Color32 = Color32::from_rgb(0xF7, 0xF7, 0xF9);
+/// Tab-Leiste (etwas dunkler als die Werkzeugleiste).
+pub(crate) const TAB_BAR: Color32 = Color32::from_rgb(0xEC, 0xEC, 0xF0);
+/// Fläche hinter den Seiten.
+pub(crate) const DESK: Color32 = Color32::from_rgb(0xE4, 0xE5, 0xEA);
+const INK: Color32 = Color32::from_rgb(0x2B, 0x2D, 0x33);
+const MUTED: Color32 = Color32::from_rgb(0x6B, 0x6F, 0x7A);
+const LINE: Color32 = Color32::from_rgb(0xDD, 0xDE, 0xE3);
+
+/// Größe der Symbol-Knöpfe (gut mit Stift und Finger zu treffen).
+pub(crate) const ICON_BUTTON: f32 = 34.0;
+
+pub(crate) fn apply(ctx: &egui::Context) {
+    ctx.set_theme(egui::Theme::Light);
+    ctx.style_mut_of(egui::Theme::Light, |style| {
+        let v = &mut style.visuals;
+        v.panel_fill = BAR;
+        v.window_fill = Color32::WHITE;
+        v.extreme_bg_color = Color32::from_rgb(0xF1, 0xF2, 0xF5);
+        v.faint_bg_color = Color32::from_rgb(0xF0, 0xF1, 0xF4);
+        v.window_corner_radius = CornerRadius::same(12);
+        v.menu_corner_radius = CornerRadius::same(10);
+        v.window_stroke = Stroke::new(1.0, LINE);
+        v.window_shadow = egui::Shadow {
+            offset: [0, 6],
+            blur: 24,
+            spread: 0,
+            color: Color32::from_black_alpha(28),
+        };
+        v.popup_shadow = v.window_shadow;
+        v.selection.bg_fill = ACCENT.gamma_multiply(0.25);
+        v.selection.stroke = Stroke::new(1.5, ACCENT);
+        v.hyperlink_color = ACCENT;
+        v.override_text_color = Some(INK);
+        let r = CornerRadius::same(8);
+        for w in [
+            &mut v.widgets.noninteractive,
+            &mut v.widgets.inactive,
+            &mut v.widgets.hovered,
+            &mut v.widgets.active,
+            &mut v.widgets.open,
+        ] {
+            w.corner_radius = r;
+        }
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LINE);
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, MUTED);
+        v.widgets.inactive.bg_fill = Color32::from_rgb(0xEC, 0xED, 0xF1);
+        v.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xEC, 0xED, 0xF1);
+        v.widgets.inactive.bg_stroke = Stroke::NONE;
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, INK);
+        v.widgets.hovered.bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
+        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
+        v.widgets.hovered.bg_stroke = Stroke::NONE;
+        v.widgets.hovered.fg_stroke = Stroke::new(1.5, INK);
+        v.widgets.active.bg_fill = Color32::from_rgb(0xD6, 0xD9, 0xE1);
+        v.widgets.active.weak_bg_fill = Color32::from_rgb(0xD6, 0xD9, 0xE1);
+        v.widgets.active.bg_stroke = Stroke::NONE;
+        v.widgets.open.weak_bg_fill = Color32::from_rgb(0xE2, 0xE4, 0xEA);
+
+        let s = &mut style.spacing;
+        s.item_spacing = vec2(6.0, 6.0);
+        s.button_padding = vec2(10.0, 5.0);
+        s.interact_size.y = 28.0;
+        s.slider_width = 160.0;
+        s.menu_margin = egui::Margin::same(10);
+        s.window_margin = egui::Margin::same(14);
+    });
+}
+
+/// Gezeichnete Symbole.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Icon {
+    Undo,
+    Redo,
+    Fountain(Color32),
+    Ballpoint(Color32),
+    Pencil(Color32),
+    Highlighter(Color32),
+    Eraser,
+    More,
+    Sidebar,
+    Search,
+    Library,
+    Plus,
+    Close,
+    Page,
+}
+
+/// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
+pub(crate) fn icon_button(ui: &mut egui::Ui, icon: Icon, selected: bool) -> egui::Response {
+    icon_button_sized(ui, icon, selected, ICON_BUTTON)
+}
+
+pub(crate) fn icon_button_sized(
+    ui: &mut egui::Ui,
+    icon: Icon,
+    selected: bool,
+    size: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let enabled = ui.is_enabled();
+    let painter = ui.painter();
+    if selected {
+        painter.rect_filled(rect, 8.0, ACCENT.gamma_multiply(0.16));
+    } else if resp.hovered() && enabled {
+        painter.rect_filled(rect, 8.0, Color32::from_black_alpha(14));
+    }
+    let color = if !enabled {
+        Color32::from_gray(185)
+    } else if selected {
+        ACCENT
+    } else {
+        INK
+    };
+    paint(painter, rect.shrink(size * 0.2), icon, color);
+    resp
+}
+
+fn line(painter: &egui::Painter, pts: &[Pos2], stroke: Stroke) {
+    painter.add(Shape::line(pts.to_vec(), stroke));
+}
+
+fn arc(c: Pos2, r: f32, from: f32, to: f32, n: usize) -> Vec<Pos2> {
+    (0..=n)
+        .map(|i| {
+            let t = from + (to - from) * i as f32 / n as f32;
+            c + vec2(t.cos(), t.sin()) * r
+        })
+        .collect()
+}
+
+/// Senkrechter Stift: Körper, Spitze in `tip`-Farbe.
+fn pen_shape(painter: &egui::Painter, r: Rect, body: Color32, tip: Color32, kind: u8) {
+    let w = r.width();
+    let cx = r.center().x;
+    let s = Stroke::new(w * 0.07, body);
+    let half = if kind == 3 { w * 0.2 } else { w * 0.14 };
+    let body_top = r.top() + r.height() * 0.38;
+    let body_rect = Rect::from_min_max(pos2(cx - half, body_top), pos2(cx + half, r.bottom()));
+    painter.rect_stroke(body_rect, w * 0.05, s, egui::StrokeKind::Middle);
+    let tip_top = r.top() + r.height() * 0.02;
+    match kind {
+        // Füller: Feder mit Schlitz.
+        0 => {
+            let pts = vec![
+                pos2(cx - half, body_top),
+                pos2(cx, tip_top),
+                pos2(cx + half, body_top),
+            ];
+            painter.add(Shape::convex_polygon(pts, tip, s));
+            line(
+                painter,
+                &[pos2(cx, tip_top + w * 0.12), pos2(cx, body_top - w * 0.05)],
+                Stroke::new(w * 0.05, Color32::WHITE),
+            );
+        }
+        // Kugelschreiber: schlanke Spitze.
+        1 => {
+            let pts = vec![
+                pos2(cx - half, body_top),
+                pos2(cx - w * 0.03, tip_top + w * 0.06),
+                pos2(cx + w * 0.03, tip_top + w * 0.06),
+                pos2(cx + half, body_top),
+            ];
+            painter.add(Shape::convex_polygon(pts, Color32::TRANSPARENT, s));
+            painter.circle_filled(pos2(cx, tip_top + w * 0.08), w * 0.07, tip);
+            painter.rect_filled(
+                Rect::from_min_max(
+                    pos2(cx - half, body_top + w * 0.08),
+                    pos2(cx + half, body_top + w * 0.22),
+                ),
+                0.0,
+                tip,
+            );
+        }
+        // Bleistift: Holz und Mine.
+        2 => {
+            let wood = vec![
+                pos2(cx - half, body_top),
+                pos2(cx, tip_top),
+                pos2(cx + half, body_top),
+            ];
+            painter.add(Shape::convex_polygon(
+                wood,
+                Color32::from_rgb(0xF0, 0xD5, 0xA8),
+                s,
+            ));
+            let lead = vec![
+                pos2(cx - w * 0.06, tip_top + w * 0.14),
+                pos2(cx, tip_top),
+                pos2(cx + w * 0.06, tip_top + w * 0.14),
+            ];
+            painter.add(Shape::convex_polygon(lead, tip, Stroke::NONE));
+        }
+        // Textmarker: breite, schräge Spitze.
+        _ => {
+            let pts = vec![
+                pos2(cx - half, body_top),
+                pos2(cx - half * 0.7, tip_top + w * 0.12),
+                pos2(cx + half * 0.7, tip_top),
+                pos2(cx + half, body_top),
+            ];
+            painter.add(Shape::convex_polygon(pts, tip, s));
+        }
+    }
+}
+
+pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32) {
+    let w = r.width();
+    let s = Stroke::new((w * 0.08).max(1.4), color);
+    let c = r.center();
+    match icon {
+        Icon::Undo | Icon::Redo => {
+            let flip = if icon == Icon::Redo { -1.0 } else { 1.0 };
+            let center = pos2(c.x, c.y + w * 0.08);
+            let rad = w * 0.32;
+            let mut pts = arc(center, rad, -std::f32::consts::PI, 0.4, 16);
+            for p in &mut pts {
+                p.x = c.x + (p.x - c.x) * flip;
+            }
+            line(painter, &pts, s);
+            let tip = pts[0];
+            let a = w * 0.18;
+            line(
+                painter,
+                &[
+                    pos2(tip.x - a * 0.9 * flip, tip.y - a * 0.5),
+                    tip,
+                    pos2(tip.x + a * 0.6 * flip, tip.y - a * 0.9),
+                ],
+                s,
+            );
+        }
+        Icon::Fountain(t) => pen_shape(painter, r, color, t, 0),
+        Icon::Ballpoint(t) => pen_shape(painter, r, color, t, 1),
+        Icon::Pencil(t) => pen_shape(painter, r, color, t, 2),
+        Icon::Highlighter(t) => pen_shape(painter, r, color, t, 3),
+        Icon::Eraser => {
+            let body = Rect::from_center_size(c, vec2(w * 0.5, w * 0.9));
+            painter.rect_stroke(body, w * 0.1, s, egui::StrokeKind::Middle);
+            let top = Rect::from_min_max(body.min, pos2(body.max.x, body.min.y + w * 0.32));
+            painter.rect_filled(top, w * 0.1, Color32::from_rgb(0xF2, 0x8B, 0x9B));
+            painter.rect_stroke(top, w * 0.1, s, egui::StrokeKind::Middle);
+        }
+        Icon::More => {
+            for dx in [-0.3, 0.0, 0.3] {
+                painter.circle_filled(c + vec2(w * dx, 0.0), w * 0.075, color);
+            }
+        }
+        Icon::Sidebar => {
+            let b = Rect::from_center_size(c, vec2(w * 0.9, w * 0.75));
+            painter.rect_stroke(b, w * 0.1, s, egui::StrokeKind::Middle);
+            line(
+                painter,
+                &[
+                    pos2(b.left() + w * 0.3, b.top()),
+                    pos2(b.left() + w * 0.3, b.bottom()),
+                ],
+                s,
+            );
+        }
+        Icon::Search => {
+            let cc = c - vec2(w * 0.08, w * 0.08);
+            painter.circle_stroke(cc, w * 0.28, s);
+            line(
+                painter,
+                &[cc + vec2(w * 0.2, w * 0.2), cc + vec2(w * 0.45, w * 0.45)],
+                Stroke::new(s.width * 1.3, color),
+            );
+        }
+        Icon::Library => {
+            let g = w * 0.36;
+            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let rr = Rect::from_center_size(c + vec2(dx, dy) * g * 0.62, Vec2::splat(g));
+                painter.rect_stroke(rr, w * 0.07, s, egui::StrokeKind::Middle);
+            }
+        }
+        Icon::Plus => {
+            let a = w * 0.36;
+            line(painter, &[c - vec2(a, 0.0), c + vec2(a, 0.0)], s);
+            line(painter, &[c - vec2(0.0, a), c + vec2(0.0, a)], s);
+        }
+        Icon::Close => {
+            let a = w * 0.28;
+            line(painter, &[c - vec2(a, a), c + vec2(a, a)], s);
+            line(painter, &[c + vec2(-a, a), c + vec2(a, -a)], s);
+        }
+        Icon::Page => {
+            let b = Rect::from_center_size(c, vec2(w * 0.66, w * 0.86));
+            painter.rect_stroke(b, w * 0.06, s, egui::StrokeKind::Middle);
+            for k in 1..4 {
+                let y = b.top() + b.height() * k as f32 / 4.0;
+                line(
+                    painter,
+                    &[pos2(b.left() + w * 0.12, y), pos2(b.right() - w * 0.12, y)],
+                    Stroke::new(s.width * 0.7, color),
+                );
+            }
+        }
+    }
+}
+
+/// Runder Farbpunkt; ausgewählt mit Ring.
+pub(crate) fn color_dot(
+    ui: &mut egui::Ui,
+    c: Color32,
+    selected: bool,
+    size: f32,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let painter = ui.painter();
+    let r = size * 0.32;
+    if selected {
+        painter.circle_stroke(rect.center(), r + 3.5, Stroke::new(2.0, ACCENT));
+    } else if resp.hovered() {
+        painter.circle_stroke(rect.center(), r + 3.0, Stroke::new(1.0, LINE));
+    }
+    painter.circle_filled(rect.center(), r, Color32::WHITE);
+    painter.circle_filled(rect.center(), r, c);
+    painter.circle_stroke(
+        rect.center(),
+        r,
+        Stroke::new(1.0, Color32::from_black_alpha(40)),
+    );
+    resp
+}
+
+/// Dünne senkrechte Trennlinie.
+pub(crate) fn divider(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(vec2(9.0, 22.0), Sense::hover());
+    ui.painter().line_segment(
+        [rect.center_top(), rect.center_bottom()],
+        Stroke::new(1.0, LINE),
+    );
+}

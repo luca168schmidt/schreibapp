@@ -55,7 +55,13 @@ pub struct Settings {
     pub library_folder: Option<PathBuf>,
     /// Rotierende Backups beim Speichern anlegen.
     pub backups: bool,
+    /// Stand der Oberflächen-Voreinstellungen (siehe [`UI_REV`]); fehlt er, 0.
+    #[serde(default)]
+    pub ui_rev: u32,
 }
+
+/// 1: schlanke Oberfläche – Stift-Diagnose standardmäßig aus.
+pub const UI_REV: u32 = 1;
 
 /// Vorhersage-Vorlauf, aus Lucas Latenz-Messung abgeleitet (Anzeige-Weg ≈ 25 ms).
 pub const DEFAULT_PREDICT_MS: f32 = 24.0;
@@ -104,7 +110,7 @@ impl Default for Settings {
                 Rgba::BLACK,
             ],
             presets: Vec::new(),
-            show_diagnostics: true,
+            show_diagnostics: false,
             eraser_active: false,
             eraser_mode: EraserMode::Partial,
             eraser_size: 8.0,
@@ -119,6 +125,7 @@ impl Default for Settings {
             active_tab: None,
             library_folder: None,
             backups: true,
+            ui_rev: UI_REV,
         }
     }
 }
@@ -167,6 +174,10 @@ impl Settings {
 
     /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
     fn sanitize(&mut self) {
+        if self.ui_rev < UI_REV {
+            self.show_diagnostics = false;
+            self.ui_rev = UI_REV;
+        }
         if self.preview_rev < PREVIEW_REV {
             self.preview = PreviewMode::Prognose;
             self.predict_ms = DEFAULT_PREDICT_MS;

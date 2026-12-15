@@ -11,6 +11,7 @@ mod pages_ui;
 mod pdf_view;
 mod settings;
 mod storage;
+mod theme;
 mod toolbar;
 
 use egui_wgpu::wgpu;

@@ -378,12 +378,10 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action = None;
 
     egui::Frame::NONE
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::symmetric(24, 18))
         .show(ui, |ui| {
-            // Kopfzeile: Pfad (anklickbar) und Aktionen.
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("Bibliothek");
-                ui.separator();
+            // Kopfzeile: Ordnerpfad als Überschrift, rechts die Aktionen.
+            ui.horizontal(|ui| {
                 let mut crumbs = vec![root.clone()];
                 if let Ok(rel) = dir.strip_prefix(&root) {
                     let mut acc = root.clone();
@@ -392,9 +390,10 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         crumbs.push(acc.clone());
                     }
                 }
+                let last = crumbs.len() - 1;
                 for (i, c) in crumbs.iter().enumerate() {
                     if i > 0 {
-                        ui.label("›");
+                        ui.label(egui::RichText::new("›").size(22.0).weak());
                     }
                     let name = if i == 0 {
                         "Alle Notizen".to_owned()
@@ -402,43 +401,54 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         c.file_name()
                             .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
                     };
+                    let text = egui::RichText::new(name).size(22.0);
+                    let text = if i == last { text.strong() } else { text.weak() };
                     if ui
-                        .selectable_label(*c == dir, name)
+                        .add(egui::Label::new(text).sense(Sense::click()).selectable(false))
                         .clicked()
+                        && i != last
                     {
                         action = Some(Action::Enter(c.clone()));
                     }
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let primary = egui::Button::new(
+                        egui::RichText::new("+ Neue Notiz").color(Color32::WHITE).strong(),
+                    )
+                    .fill(crate::theme::ACCENT);
+                    if ui.add(primary).clicked() {
+                        action = Some(Action::NewNote);
+                    }
+                    if ui.button("Neuer Ordner").clicked() {
+                        app.library.dialog = Some(Dialog::NewFolder {
+                            name: "Neuer Ordner".into(),
+                        });
+                    }
+                    if ui
+                        .add_enabled(app.pdf.available(), egui::Button::new("PDF importieren"))
+                        .on_hover_text("Legt aus der PDF eine neue Notiz in diesem Ordner an")
+                        .clicked()
+                    {
+                        action = Some(Action::ImportPdf);
+                    }
+                    if ui
+                        .button("Öffnen …")
+                        .on_hover_text("Notiz von woanders öffnen")
+                        .clicked()
+                    {
+                        app.open_dialog();
+                    }
+                });
             });
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("+ Neue Notiz").clicked() {
-                    action = Some(Action::NewNote);
-                }
-                if ui.button("+ Neuer Ordner").clicked() {
-                    app.library.dialog = Some(Dialog::NewFolder {
-                        name: "Neuer Ordner".into(),
-                    });
-                }
-                if ui
-                    .add_enabled(app.pdf.available(), egui::Button::new("PDF importieren …"))
-                    .on_hover_text("Legt aus der PDF eine neue Notiz in diesem Ordner an")
-                    .clicked()
-                {
-                    action = Some(Action::ImportPdf);
-                }
-                if ui.button("Öffnen …").on_hover_text("Notiz von woanders öffnen").clicked() {
-                    app.open_dialog();
-                }
-                ui.separator();
-                ui.label("Speicherordner:")
-                    .on_hover_text(root.display().to_string());
-                ui.monospace(root.display().to_string());
-                if ui.button("Ändern …").clicked() {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                ui.weak(format!("Gespeichert in {}", root.display()));
+                if ui.link("ändern").clicked() {
                     action = Some(Action::ChooseLibrary);
                 }
+                ui.weak("·");
                 if ui
-                    .checkbox(&mut app.settings.backups, "Backups")
+                    .checkbox(&mut app.settings.backups, egui::RichText::new("Backups").weak())
                     .on_hover_text(format!(
                         "Beim Speichern alle {} min eine Kopie in {} (die letzten {})",
                         crate::storage::BACKUP_INTERVAL.as_secs() / 60,
@@ -450,10 +460,10 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     app.settings_changed();
                 }
             });
+            ui.add_space(10.0);
             if let Some(e) = &app.library.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
-            ui.separator();
 
             let entries = app.library.entries.clone();
             if entries.is_empty() {
@@ -487,7 +497,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect.expand(2.0));
     if resp.hovered() {
-        painter.rect_filled(rect.expand(2.0), 6.0, visuals.widgets.hovered.weak_bg_fill);
+        painter.rect_filled(rect.expand(2.0), 10.0, Color32::from_black_alpha(10));
     }
     let img_rect = Rect::from_min_size(
         rect.min + Vec2::new(6.0, 6.0),
