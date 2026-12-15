@@ -355,12 +355,21 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
   - Vorlagen werden mit egui-Formen unter der Tinte gezeichnet, nur der sichtbare Teil. Raster
     feiner als 4 Bildschirmpunkte entfallen.
   - Miniaturen nutzen denselben GPU-Renderer und dieselben Block-Puffer wie die Hauptfläche
-    (kein zweites Rendern auf der CPU). Endlos-Seiten werden in der Miniatur abgeschnitten.
+    (kein zweites Rendern auf der CPU).
 - **Seitenleiste:**
   - 150 pt breit, ein-/ausblendbar (gespeichert).
   - Umsortieren per Ziehen oder Kontextmenü „Nach oben/unten“.
-- **Noch offen in M4:** Querformat/benutzerdefiniertes Format in der Oberfläche (Datenmodell
-  kann es bereits), freie Farbwahl für Papier und Linien, Mehrfachauswahl in der Seitenleiste.
+- **M4-Reste (15.12.2026, nach Lucas Freigabe „mach weiter“):**
+  - Endlos-Seiten: Beim Scrollen bis zu **10 leere A4-Längen** unter dem Inhalt (vorher 2); Luca
+    wollte „nicht unbegrenzt, aber schon groß“. Miniatur behält volle Breite und wächst nach unten.
+  - **Querformat**: Formatwahl behält die Ausrichtung; Querformat wird als `Custom` mit
+    vertauschten Maßen gespeichert (kein neues Dateiformat nötig) und als „A4 quer“ angezeigt.
+    Endlos quer = A4-Höhe als Breite. **Eigenes Maß** 50–2000 mm.
+  - **Freie Farben**: Farbwähler im Seiten-Menü wirkt live; ein Ziehen = ein Undo-Schritt.
+  - **Mehrfachauswahl**: Knopf „Auswählen“ (für den Stift), alternativ Strg-/Umschalt-Klick.
+    Duplizieren und Löschen der Auswahl je ein Undo-Schritt (eine Seite bleibt immer);
+    Vorlage/Format/Farbe im Seiten-Menü wirken auf die Auswahl. Ziehen sortiert weiter einzeln um.
+  - Miniaturen zeigen feine Raster (unter 4 Bildschirmpunkten) bewusst nicht.
 
 ---
 

@@ -79,6 +79,11 @@ pub fn paint_paper(
 /// Aktionen aus Seitenleiste und Menü (nach dem Zeichnen ausgeführt).
 enum PageAction {
     Show(usize),
+    /// Auswahl ändern: `toggle` (Strg/Auswahlmodus) oder `range` (Umschalt).
+    Select { index: usize, toggle: bool, range: bool },
+    DuplicateSelection,
+    DeleteSelection,
+    ClearSelection,
     InsertAt(usize),
     Duplicate(usize),
     Delete(usize),
@@ -87,7 +92,43 @@ enum PageAction {
 
 fn run(app: &mut SchreibApp, action: PageAction) {
     match action {
-        PageAction::Show(i) => app.scroll_to_page(i),
+        PageAction::Show(i) => {
+            app.page_selection.clear();
+            app.select_anchor = Some(i);
+            app.scroll_to_page(i);
+        }
+        PageAction::Select {
+            index,
+            toggle,
+            range,
+        } => select(app, index, toggle, range),
+        PageAction::ClearSelection => {
+            app.page_selection.clear();
+            app.select_mode = false;
+        }
+        PageAction::DuplicateSelection => {
+            let sel = app.selected_indices();
+            if let Some(tx) = pages::duplicate_many(&app.doc, &sel) {
+                let n = sel.len();
+                app.apply(tx, "Seiten duplizieren");
+                app.set_status(format!("{n} Seite(n) dupliziert"), false);
+            }
+        }
+        PageAction::DeleteSelection => {
+            let sel = app.selected_indices();
+            match pages::delete_many(&app.doc, &sel) {
+                Some(tx) => {
+                    let n = sel.len();
+                    app.apply(tx, "Seiten löschen");
+                    app.page_selection.clear();
+                    app.set_status(
+                        format!("{n} Seite(n) gelöscht (Rückgängig mit Strg+Z)"),
+                        false,
+                    );
+                }
+                None => app.set_status("Mindestens eine Seite muss bleiben", true),
+            }
+        }
         PageAction::InsertAt(at) => {
             let tx = pages::insert_blank(&app.doc, at);
             app.apply(tx, "Seite einfügen");
@@ -115,6 +156,23 @@ fn run(app: &mut SchreibApp, action: PageAction) {
     }
 }
 
+fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
+    let Some(id) = app.doc.pages.get(index).map(|p| p.id) else {
+        return;
+    };
+    if range && let Some(anchor) = app.select_anchor {
+        let (a, b) = (anchor.min(index), anchor.max(index));
+        for p in app.doc.pages.iter().take(b + 1).skip(a) {
+            app.page_selection.insert(p.id);
+        }
+    } else if toggle {
+        if !app.page_selection.remove(&id) {
+            app.page_selection.insert(id);
+        }
+        app.select_anchor = Some(index);
+    }
+}
+
 /// Seitenleiste: Miniaturen aller Seiten. Klick springt zur Seite, Ziehen
 /// sortiert um, Rechtsklick öffnet das Kontextmenü.
 pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
@@ -130,6 +188,34 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             action = Some(PageAction::InsertAt(app.current_page + 1));
         }
     });
+    ui.horizontal(|ui| {
+        if ui
+            .selectable_label(app.select_mode, "Auswählen")
+            .on_hover_text("Seiten antippen, um mehrere auszuwählen (auch Strg/Umschalt + Klick)")
+            .clicked()
+        {
+            app.select_mode = !app.select_mode;
+            if !app.select_mode {
+                app.page_selection.clear();
+            }
+        }
+    });
+    let selected = app.page_selection.len();
+    if selected > 0 {
+        ui.label(format!("{selected} ausgewählt"));
+        ui.horizontal_wrapped(|ui| {
+            if ui.small_button("Duplizieren").clicked() {
+                action = Some(PageAction::DuplicateSelection);
+            }
+            if ui.small_button("Löschen").clicked() {
+                action = Some(PageAction::DeleteSelection);
+            }
+            if ui.small_button("Aufheben").clicked() {
+                action = Some(PageAction::ClearSelection);
+            }
+        });
+        ui.weak("Vorlage und Format im Menü „Seite …“ gelten für die Auswahl.");
+    }
     ui.separator();
     let frame_nr = ui.ctx().cumulative_pass_nr();
     let n = app.doc.pages.len();
@@ -142,6 +228,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 };
                 let (w, h) = page.size.dimensions();
                 let endless = matches!(page.size, PageSize::Endless { .. });
+                let in_selection = app.page_selection.contains(&page.id);
                 let scale = thumb_scale(w, h, endless);
                 let thumb_w = w * scale;
                 let thumb_h = h * scale;
@@ -156,6 +243,13 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 if ui.is_rect_visible(outer) {
                     let painter = ui.painter_at(outer);
                     let paper = page.background.paper_color();
+                    if in_selection {
+                        painter.rect_filled(
+                            rect.expand(4.0),
+                            3.0,
+                            ui.visuals().selection.bg_fill.gamma_multiply(0.35),
+                        );
+                    }
                     painter.rect_filled(rect, 1.0, to_color32(paper));
                     paint_paper(
                         &painter,
@@ -187,13 +281,20 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         };
                         painter.add(frame.into_paint_callback(visible));
                     }
-                    let selected = i == app.current_page;
-                    let stroke = if selected {
+                    let is_current = i == app.current_page;
+                    let stroke = if is_current || in_selection {
                         egui::Stroke::new(2.5, ui.visuals().selection.bg_fill)
                     } else {
                         egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
                     };
                     painter.rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Outside);
+                    if in_selection {
+                        let c = Pos2::new(rect.max.x - 10.0, rect.min.y + 10.0);
+                        painter.circle_filled(c, 8.0, ui.visuals().selection.bg_fill);
+                        let mark = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
+                        painter.line_segment([c + Vec2::new(-4.0, 0.0), c + Vec2::new(-1.0, 3.0)], mark);
+                        painter.line_segment([c + Vec2::new(-1.0, 3.0), c + Vec2::new(4.0, -3.0)], mark);
+                    }
                     // Ablagemarke beim Umsortieren per Ziehen.
                     if resp.dnd_hover_payload::<usize>().is_some() {
                         let y = rect.min.y - 3.0;
@@ -222,7 +323,22 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     let to = if from < i { i - 1 } else { i };
                     action = Some(PageAction::Move { from, to });
                 } else if resp.clicked() {
-                    action = Some(PageAction::Show(i));
+                    let mods = ui.input(|inp| inp.modifiers);
+                    action = Some(if mods.shift {
+                        PageAction::Select {
+                            index: i,
+                            toggle: false,
+                            range: true,
+                        }
+                    } else if mods.command || app.select_mode {
+                        PageAction::Select {
+                            index: i,
+                            toggle: true,
+                            range: false,
+                        }
+                    } else {
+                        PageAction::Show(i)
+                    });
                 }
                 resp.context_menu(|ui| {
                     if ui.button("Neue Seite davor").clicked() {
@@ -271,11 +387,16 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Seiten, auf die das Seiten-Menü wirkt: alle, die Auswahl oder die aktuelle Seite.
 fn targets(app: &SchreibApp) -> Vec<usize> {
     if app.apply_to_all {
-        (0..app.doc.pages.len()).collect()
-    } else {
+        return (0..app.doc.pages.len()).collect();
+    }
+    let sel = app.selected_indices();
+    if sel.is_empty() {
         vec![app.current_page]
+    } else {
+        sel
     }
 }
 
@@ -316,7 +437,12 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     MenuButton::new("Seite …")
         .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
-            ui.label(format!("Seite {} von {n}", cur + 1));
+            let selected = app.page_selection.len();
+            if selected > 0 {
+                ui.label(format!("Auswahl: {selected} Seite(n)"));
+            } else {
+                ui.label(format!("Seite {} von {n}", cur + 1));
+            }
             ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
             ui.separator();
             ui.strong("Vorlage");

@@ -71,6 +71,59 @@ pub fn delete_at(doc: &Document, index: usize) -> Option<Transaction> {
     }]))
 }
 
+/// Sortierte, eindeutige, gültige Seitenindizes.
+fn normalized(doc: &Document, indices: &[usize]) -> Vec<usize> {
+    let mut v: Vec<usize> = indices
+        .iter()
+        .copied()
+        .filter(|&i| i < doc.pages.len())
+        .collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+/// Löscht mehrere Seiten in einem Undo-Schritt. Mindestens eine Seite bleibt
+/// immer übrig; wären alle betroffen, passiert nichts (`None`).
+#[must_use]
+pub fn delete_many(doc: &Document, indices: &[usize]) -> Option<Transaction> {
+    let idx = normalized(doc, indices);
+    if idx.is_empty() || idx.len() >= doc.pages.len() {
+        return None;
+    }
+    // Von hinten nach vorn, damit die Indizes gültig bleiben.
+    let changes = idx
+        .iter()
+        .rev()
+        .filter_map(|&i| {
+            Some(Change::RemovePage {
+                at: i,
+                page: Box::new(doc.pages.get(i)?.clone()),
+            })
+        })
+        .collect();
+    Some(Transaction::new(changes))
+}
+
+/// Dupliziert mehrere Seiten in einem Undo-Schritt. Die Kopien stehen in der
+/// ursprünglichen Reihenfolge direkt hinter der letzten ausgewählten Seite.
+#[must_use]
+pub fn duplicate_many(doc: &Document, indices: &[usize]) -> Option<Transaction> {
+    let idx = normalized(doc, indices);
+    let last = *idx.last()?;
+    let changes = idx
+        .iter()
+        .enumerate()
+        .filter_map(|(k, &i)| {
+            Some(Change::InsertPage {
+                at: last + 1 + k,
+                page: Box::new(duplicate(doc.pages.get(i)?)),
+            })
+        })
+        .collect();
+    Some(Transaction::new(changes))
+}
+
 /// Verschiebt die Seite `from` an Position `to`.
 #[must_use]
 pub fn move_to(doc: &Document, from: usize, to: usize) -> Option<Transaction> {
@@ -393,5 +446,29 @@ mod tests {
         let same = d.pages[2].background.clone();
         prev.set(&mut d, &[2], &same);
         assert!(prev.finish(&d).changes.is_empty());
+    }
+
+    #[test]
+    fn delete_and_duplicate_many_in_one_undo_step() {
+        let mut d = doc3();
+        let mut h = History::default();
+        d.pages.push(Page::default());
+        let ids: Vec<_> = d.pages.iter().map(|p| p.id).collect();
+        // Duplizieren von 0 und 2 → Kopien hinter Seite 2, in Reihenfolge.
+        run(&mut d, &mut h, |d| duplicate_many(d, &[2, 0, 2]).unwrap());
+        assert_eq!(d.pages.len(), 6);
+        assert_eq!(d.pages[3].layers[0].items.len(), d.pages[0].layers[0].items.len());
+        assert_ne!(d.pages[3].id, ids[0]);
+        assert_eq!(d.pages[5].id, ids[3]);
+        h.undo(&mut d);
+        assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
+        // Löschen von 1 und 3 in einem Schritt, Undo stellt Reihenfolge wieder her.
+        run(&mut d, &mut h, |d| delete_many(d, &[3, 1, 99]).unwrap());
+        assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), vec![ids[0], ids[2]]);
+        h.undo(&mut d);
+        assert_eq!(d.pages.iter().map(|p| p.id).collect::<Vec<_>>(), ids);
+        // Alle Seiten löschen geht nicht.
+        assert!(delete_many(&d, &[0, 1, 2, 3]).is_none());
+        assert!(delete_many(&d, &[]).is_none());
     }
 }

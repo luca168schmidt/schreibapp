@@ -128,6 +128,12 @@ pub struct SchreibApp {
     pub(crate) custom_size_mm: [f32; 2],
     /// Farbwähler im Seiten-Menü bearbeitet die Linienfarbe (sonst Papier).
     pub(crate) color_edit_lines: bool,
+    /// Mehrfachauswahl in der Seitenleiste.
+    pub(crate) page_selection: BTreeSet<PageId>,
+    /// Auswahlmodus der Seitenleiste (Tippen wählt statt zu springen).
+    pub(crate) select_mode: bool,
+    /// Ausgangspunkt für Bereichsauswahl mit Umschalt.
+    pub(crate) select_anchor: Option<usize>,
     /// Laufende Live-Vorschau des Hintergrunds (Farbwähler): Originale je Seite.
     live_bg: pages::BackgroundPreview,
     /// Beim nächsten Frame zu dieser Seite scrollen.
@@ -204,6 +210,9 @@ impl SchreibApp {
             apply_to_all: false,
             custom_size_mm: [210.0, 297.0],
             color_edit_lines: false,
+            page_selection: BTreeSet::new(),
+            select_mode: false,
+            select_anchor: None,
             live_bg: pages::BackgroundPreview::default(),
             scroll_target: None,
             hover_recv: None,
@@ -381,6 +390,17 @@ impl SchreibApp {
         }
     }
 
+    /// Indizes der ausgewählten Seiten in Dokumentreihenfolge.
+    pub(crate) fn selected_indices(&self) -> Vec<usize> {
+        self.doc
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| self.page_selection.contains(&p.id))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     /// Hintergrund live ändern (z. B. beim Ziehen im Farbwähler), ohne für jeden
     /// Zwischenschritt einen Undo-Eintrag anzulegen. Abschluss mit
     /// [`Self::finish_background_preview`].
@@ -401,6 +421,7 @@ impl SchreibApp {
     fn after_structure_change(&mut self) {
         let ids: std::collections::HashSet<PageId> = self.doc.pages.iter().map(|p| p.id).collect();
         self.meshes.retain(|id, _| ids.contains(id));
+        self.page_selection.retain(|id| ids.contains(id));
         self.current_page = self
             .current_page
             .min(self.doc.pages.len().saturating_sub(1));
