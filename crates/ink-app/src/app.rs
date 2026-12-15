@@ -2,6 +2,7 @@
 
 mod insert;
 mod lasso;
+mod templates_ui;
 pub(crate) mod text;
 
 use crate::canvas::{self, Camera, PageSlot};
@@ -232,6 +233,8 @@ pub struct SchreibApp {
     pub(crate) crop_mode: bool,
     /// Textfeld in Bearbeitung.
     pub(crate) text_edit: Option<text::TextEditing>,
+    /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
+    pub(crate) template_dialog: Option<ink_core::templates::Template>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -328,6 +331,7 @@ impl SchreibApp {
             images: crate::images::ImageCache::default(),
             crop_mode: false,
             text_edit: None,
+            template_dialog: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -1530,7 +1534,7 @@ impl SchreibApp {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
         // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
-        let capture = (!ctx.any_popup_open()).then_some([
+        let capture = (!ctx.any_popup_open() && self.template_dialog.is_none()).then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
@@ -2324,6 +2328,7 @@ impl eframe::App for SchreibApp {
             egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         }
         crate::toolbar::toast(self, &ctx);
+        self.template_dialog_ui(&ctx);
         if self.show_library || self.tab.is_placeholder() {
             self.show_library = true;
             // Stift wirkt in der Bibliothek wie eine Maus; nichts aufstauen.

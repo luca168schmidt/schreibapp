@@ -515,3 +515,9 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - Die umbrochenen Zeilen werden mitgespeichert, damit Anzeige und PDF-Export gleich umbrechen. Schrift ist die App-Schrift (Ubuntu Light); im PDF eingebettet und als echter, durchsuchbarer Text (Umlaute getestet).
 - Text liegt über der Handschrift (Bilder darunter). Der Radierer lässt Text in Ruhe.
 - Tastatur: Ohne angesteckte Tastatur auf dem Surface die Bildschirmtastatur über die Taskleiste öffnen; ob Windows sie automatisch öffnet, prüfen wir beim Test. Wenn nicht, kommt ein automatisches Öffnen später dazu.
+
+### 8.7 Eigene Entscheidungen zu M8 (16.12.2026, Luca: „Kannst du mit M8 weitermachen“)
+
+**Vorlagen-Elemente**
+- ⋯ → „Koordinatensystem, Tabelle, Zahlenstrahl …“ öffnet einen Dialog mit Werten und Live-Vorschau. Koordinatensystem: x/y-Bereich, Schritt, Einheit in cm, Gitter und Beschriftung an/aus. Tabelle: Zeilen, Spalten, Zellgröße, abgesetzte Kopfzeile. Zahlenstrahl: Bereich, Schritt, Einheit, Beschriftung.
+- Eingefügt wird als gewöhnliche Striche und Textfelder (Zahlen mit echtem Minuszeichen, Komma als Dezimaltrenner), mittig in der Ansicht und gleich mit dem Lasso ausgewählt. So funktionieren Verschieben, Skalieren, Radieren, Undo und Export ohne Sonderfälle. Nachträglich die Parameter ändern geht dadurch nicht; dafür einfach löschen und neu einfügen (bewusst einfach gehalten).

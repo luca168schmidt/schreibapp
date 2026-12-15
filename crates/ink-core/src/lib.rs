@@ -21,6 +21,7 @@ pub mod selection;
 pub mod shapes;
 pub mod smoothing;
 pub mod stroke;
+pub mod templates;
 pub mod tessellate;
 
 pub use color::Rgba;

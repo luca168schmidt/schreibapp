@@ -1,0 +1,278 @@
+//! Dialog „Element einfügen“: Koordinatensystem, Tabelle, Zahlenstrahl.
+
+use super::SchreibApp;
+use super::lasso::Selection;
+use crate::settings::Tool;
+use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
+use ink_core::Point;
+use ink_core::document::Item;
+use ink_core::selection;
+use ink_core::templates::{CoordSystem, NumberLine, Table, Template};
+
+const CM: f32 = 72.0 / 2.54;
+
+fn to_color32(c: ink_core::Rgba) -> Color32 {
+    Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
+}
+
+fn bounds(items: &[Item]) -> ink_core::Rect {
+    let mut r = ink_core::Rect::EMPTY;
+    for it in items {
+        let b = it.bounds();
+        if !b.is_empty() {
+            r.include_point(b.min);
+            r.include_point(b.max);
+        }
+    }
+    r
+}
+
+/// Vorschau der Elemente, eingepasst in `area`.
+fn preview(painter: &egui::Painter, area: Rect, items: &[Item]) {
+    painter.rect_filled(area, 6.0, Color32::WHITE);
+    let b = bounds(items);
+    if b.is_empty() {
+        painter.text(
+            area.center(),
+            egui::Align2::CENTER_CENTER,
+            "Ungültige Werte",
+            egui::FontId::proportional(14.0),
+            Color32::GRAY,
+        );
+        return;
+    }
+    let inner = area.shrink(14.0);
+    let s = (inner.width() / b.width().max(1.0)).min(inner.height() / b.height().max(1.0));
+    let off = inner.center().to_vec2()
+        - vec2((b.min.x + b.max.x) * 0.5 * s, (b.min.y + b.max.y) * 0.5 * s);
+    let map = |p: Point| pos2(p.x * s, p.y * s) + off;
+    for it in items {
+        match it {
+            Item::Stroke(st) => {
+                let pts: Vec<Pos2> = st.points.iter().map(|p| map(p.pos())).collect();
+                let w = (st.style.width * s).clamp(0.5, 3.0);
+                painter.add(egui::Shape::line(
+                    pts,
+                    Stroke::new(w, to_color32(st.style.color)),
+                ));
+            }
+            Item::Text(t) => {
+                let size = t.font_size * s;
+                if size >= 4.0 {
+                    painter.text(
+                        map(t.placement.apply(Point::new(0.0, 0.0))),
+                        egui::Align2::LEFT_TOP,
+                        &t.text,
+                        egui::FontId::proportional(size),
+                        to_color32(t.color),
+                    );
+                }
+            }
+            Item::Image(_) => {}
+        }
+    }
+}
+
+fn num(
+    ui: &mut egui::Ui,
+    label: &str,
+    v: &mut f32,
+    speed: f32,
+    range: std::ops::RangeInclusive<f32>,
+) {
+    ui.label(label);
+    ui.add(
+        egui::DragValue::new(v)
+            .speed(speed)
+            .range(range)
+            .max_decimals(2),
+    );
+}
+
+fn cm(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusive<f32>) {
+    let mut c = *v / CM;
+    ui.label(label);
+    if ui
+        .add(
+            egui::DragValue::new(&mut c)
+                .speed(0.05)
+                .range(range)
+                .suffix(" cm")
+                .max_decimals(2),
+        )
+        .changed()
+    {
+        *v = c * CM;
+    }
+}
+
+impl SchreibApp {
+    pub(crate) fn open_template_dialog(&mut self) {
+        self.template_dialog = Some(Template::Coord(CoordSystem::default()));
+    }
+
+    /// Dialog zeichnen (falls offen).
+    pub(crate) fn template_dialog_ui(&mut self, ctx: &egui::Context) {
+        let Some(mut tpl) = self.template_dialog.take() else {
+            return;
+        };
+        let mut insert = false;
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("vorlage-dialog")).show(ctx, |ui| {
+            ui.set_width(520.0);
+            ui.heading("Element einfügen");
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .selectable_label(matches!(tpl, Template::Coord(_)), "Koordinatensystem")
+                    .clicked()
+                {
+                    tpl = Template::Coord(CoordSystem::default());
+                }
+                if ui
+                    .selectable_label(matches!(tpl, Template::Table(_)), "Tabelle")
+                    .clicked()
+                {
+                    tpl = Template::Table(Table::default());
+                }
+                if ui
+                    .selectable_label(matches!(tpl, Template::NumberLine(_)), "Zahlenstrahl")
+                    .clicked()
+                {
+                    tpl = Template::NumberLine(NumberLine::default());
+                }
+            });
+            ui.separator();
+            egui::Grid::new("vorlage-werte")
+                .num_columns(4)
+                .spacing(vec2(10.0, 6.0))
+                .show(ui, |ui| match &mut tpl {
+                    Template::Coord(c) => {
+                        num(ui, "x von", &mut c.x_min, 0.5, -1000.0..=1000.0);
+                        num(ui, "bis", &mut c.x_max, 0.5, -1000.0..=1000.0);
+                        ui.end_row();
+                        num(ui, "y von", &mut c.y_min, 0.5, -1000.0..=1000.0);
+                        num(ui, "bis", &mut c.y_max, 0.5, -1000.0..=1000.0);
+                        ui.end_row();
+                        num(ui, "Schritt", &mut c.step, 0.1, 0.01..=1000.0);
+                        cm(ui, "Einheit", &mut c.unit, 0.1..=10.0);
+                        ui.end_row();
+                        ui.checkbox(&mut c.grid, "Gitter");
+                        ui.checkbox(&mut c.labels, "Beschriftung");
+                        ui.end_row();
+                    }
+                    Template::Table(t) => {
+                        ui.label("Zeilen");
+                        ui.add(egui::DragValue::new(&mut t.rows).range(1..=60));
+                        ui.label("Spalten");
+                        ui.add(egui::DragValue::new(&mut t.cols).range(1..=30));
+                        ui.end_row();
+                        cm(ui, "Zellbreite", &mut t.cell_w, 0.3..=15.0);
+                        cm(ui, "Zellhöhe", &mut t.cell_h, 0.3..=10.0);
+                        ui.end_row();
+                        ui.checkbox(&mut t.header, "Kopfzeile absetzen");
+                        ui.end_row();
+                    }
+                    Template::NumberLine(n) => {
+                        num(ui, "von", &mut n.min, 0.5, -1000.0..=1000.0);
+                        num(ui, "bis", &mut n.max, 0.5, -1000.0..=1000.0);
+                        ui.end_row();
+                        num(ui, "Schritt", &mut n.step, 0.1, 0.01..=1000.0);
+                        cm(ui, "Einheit", &mut n.unit, 0.1..=10.0);
+                        ui.end_row();
+                        ui.checkbox(&mut n.labels, "Beschriftung");
+                        ui.end_row();
+                    }
+                });
+            ui.add_space(6.0);
+            let items = tpl.build();
+            let (rect, _) = ui.allocate_exact_size(vec2(520.0, 240.0), egui::Sense::hover());
+            preview(ui.painter(), rect, &items);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                let ok = !items.is_empty();
+                if ui
+                    .add_enabled(
+                        ok,
+                        egui::Button::new("Einfügen")
+                            .fill(crate::theme::ACCENT.gamma_multiply(0.2)),
+                    )
+                    .clicked()
+                {
+                    insert = true;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    close = true;
+                }
+            });
+        });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            close = true;
+        }
+        if insert {
+            self.insert_template(&tpl);
+        } else if !close {
+            self.template_dialog = Some(tpl);
+        }
+    }
+
+    /// Fügt die Vorlage in der Mitte der Ansicht ein und wählt sie aus.
+    fn insert_template(&mut self, tpl: &Template) {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        self.commit_text();
+        let items = tpl.build();
+        let b = bounds(&items);
+        if b.is_empty() {
+            return;
+        }
+        let page_idx = self
+            .tab
+            .current_page
+            .min(self.tab.doc.pages.len().saturating_sub(1));
+        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let Some(slot) = slots.get(page_idx) else {
+            return;
+        };
+        let canvas = self.last_canvas;
+        let Some(page) = self.tab.doc.pages.get(page_idx) else {
+            return;
+        };
+        let (pw, ph) = page.size.dimensions();
+        let target = if canvas.width() > 0.0 {
+            self.tab.camera.page_point(canvas, slot, canvas.center())
+        } else {
+            Point::new(pw * 0.5, ph * 0.3)
+        };
+        let half = Point::new(b.width() * 0.5, b.height() * 0.5);
+        let target = Point::new(
+            target
+                .x
+                .clamp(half.x.min(pw * 0.5), (pw - half.x).max(pw * 0.5)),
+            target
+                .y
+                .clamp(half.y.min(ph * 0.5), (ph - half.y).max(ph * 0.5)),
+        );
+        let offset = target - (b.min + b.max) * 0.5;
+        let Some((tx, ids)) = selection::paste_items(page, &items, offset) else {
+            return;
+        };
+        match self.tab.history.execute(&mut self.tab.doc, tx) {
+            Ok(pages) => {
+                self.invalidate(&pages);
+                self.tab.dirty = true;
+                if self.settings.tool != Tool::Lasso {
+                    self.settings.tool = Tool::Lasso;
+                    self.settings_changed();
+                }
+                self.tab.selection = Some(Selection {
+                    page: page_idx,
+                    ids: ids.into_iter().collect(),
+                });
+                self.set_status(format!("{} eingefügt", tpl.label()), false);
+            }
+            Err(e) => self.set_status(format!("Einfügen fehlgeschlagen: {e}"), true),
+        }
+    }
+}

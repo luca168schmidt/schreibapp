@@ -321,6 +321,13 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         close = true;
         app.insert_image_dialog();
     }
+    if ui
+        .button("Koordinatensystem, Tabelle, Zahlenstrahl …")
+        .clicked()
+    {
+        close = true;
+        app.open_template_dialog();
+    }
     pdf_menu(app, ui, &mut close);
     ui.separator();
     if ui
