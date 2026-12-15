@@ -1,0 +1,258 @@
+//! Export als PDF (Striche als Vektorpfade) und PNG.
+//!
+//! PDF-Seiten werden aus dem eingebetteten Original übernommen, Papierseiten
+//! neu angelegt (Papierfarbe und Muster als Vektoren). Striche werden als
+//! gefüllte Pfade mit Nonzero-Regel geschrieben: ein Pfadobjekt pro Strich.
+
+use crate::engine::{Engine, geom_of};
+use crate::geom::PageGeom;
+use crate::{PdfError, Result};
+use ink_core::document::{Document, Item, Page};
+use ink_core::geom::{Point, Rect};
+use ink_core::outline::{Shape, circle_beziers, stroke_shapes};
+use ink_core::paper::PaperMark;
+use ink_core::{PaperKind, PenKind, Rgba, Stroke};
+use pdfium_render::prelude::*;
+
+/// Einstellungen für den Export.
+#[derive(Debug, Clone, Default)]
+pub struct ExportOptions {
+    /// Zu exportierende Seiten (Indizes); `None` = alle.
+    pub pages: Option<Vec<usize>>,
+}
+
+fn color(c: Rgba) -> PdfColor {
+    PdfColor::new(c.r, c.g, c.b, c.a)
+}
+
+fn pts(v: f32) -> PdfPoints {
+    PdfPoints::new(v)
+}
+
+impl Engine {
+    /// Exportiert das Dokument als PDF und gibt die Bytes zurück.
+    pub fn export_pdf(&mut self, doc: &Document, opts: &ExportOptions) -> Result<Vec<u8>> {
+        let indices: Vec<usize> = match &opts.pages {
+            Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
+            None => (0..doc.pages.len()).collect(),
+        };
+        // Benötigte PDFs öffnen.
+        for i in &indices {
+            if let Some((id, _)) = doc.pages[*i].background.pdf() {
+                let asset = doc.assets.get(id).ok_or(PdfError::MissingAsset)?;
+                self.open(asset)?;
+            }
+        }
+        let pdfium = self.pdfium();
+        let mut out = pdfium.create_new_pdf()?;
+        for &i in &indices {
+            let page = &doc.pages[i];
+            let dest = out.pages().len();
+            let mut target = match page.background.pdf() {
+                Some((id, src_page)) => {
+                    let src = self.doc(id)?;
+                    let idx = PdfPageIndex::try_from(src_page)
+                        .map_err(|_| PdfError::NoSuchPage(src_page))?;
+                    out.pages_mut().copy_page_from_document(src, idx, dest)?;
+                    out.pages().get(dest)?
+                }
+                None => {
+                    let (w, h) = page.size.dimensions();
+                    out.pages_mut()
+                        .create_page_at_end(PdfPagePaperSize::Custom(pts(w), pts(h)))?
+                }
+            };
+            target.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+            let geom = if page.background.pdf().is_some() {
+                geom_of(&target)
+            } else {
+                let (w, h) = page.size.dimensions();
+                PageGeom::unrotated(w, h)
+            };
+            write_page(&out, &mut target, page, &geom)?;
+            target.regenerate_content()?;
+        }
+        Ok(out.save_to_bytes()?)
+    }
+
+    /// Rendert eine Seite des Dokuments (wie im Export) als PNG mit `dpi`.
+    pub fn export_png(&mut self, doc: &Document, page_index: usize, dpi: f32) -> Result<Vec<u8>> {
+        let bytes = self.export_pdf(
+            doc,
+            &ExportOptions {
+                pages: Some(vec![page_index]),
+            },
+        )?;
+        let pdf = self
+            .pdfium()
+            .load_pdf_from_byte_vec(bytes, None)
+            .map_err(|e| PdfError::Pdfium(format!("{e:?}")))?;
+        let page = pdf.pages().get(0)?;
+        let config = PdfRenderConfig::new()
+            .scale_page_by_factor(dpi.clamp(36.0, 1200.0) / 72.0)
+            .set_clear_color(PdfColor::WHITE)
+            .render_annotations(true);
+        let image = page.render_with_config(&config)?.as_image()?;
+        let mut png = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .map_err(|e| PdfError::Image(e.to_string()))?;
+        Ok(png)
+    }
+}
+
+/// Papier, Muster und Striche einer Seite schreiben.
+fn write_page<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    page: &Page,
+    geom: &PageGeom,
+) -> Result<()> {
+    let tpl = page.background.template();
+    let (w, h) = page.size.dimensions();
+    let is_pdf = page.background.pdf().is_some();
+    // Papierfarbe (nur bei Papierseiten und nicht-weißem Papier).
+    if !is_pdf && tpl.paper_color != Rgba::WHITE {
+        let mut rect = PdfPagePathObject::new(
+            out,
+            pts(0.0),
+            pts(0.0),
+            None,
+            None,
+            Some(color(tpl.paper_color)),
+        )?;
+        polygon(
+            &mut rect,
+            geom,
+            &[
+                Point::new(0.0, 0.0),
+                Point::new(w, 0.0),
+                Point::new(w, h),
+                Point::new(0.0, h),
+            ],
+        )?;
+        target.objects_mut().add_path_object(rect)?;
+    }
+    // Muster.
+    if tpl.kind != PaperKind::Blank {
+        let full = Rect::new(Point::ZERO, Point::new(w, h));
+        let marks = tpl.marks(w, h, full, 0.0);
+        write_marks(out, target, &marks, geom)?;
+    }
+    // Striche, Ebene für Ebene.
+    for layer in page.layers.iter().filter(|l| l.visible) {
+        for item in &layer.items {
+            match item {
+                Item::Stroke(s) => write_stroke(out, target, s, geom)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn move_to(p: &mut PdfPagePathObject<'_>, geom: &PageGeom, q: Point) -> Result<()> {
+    let (x, y) = geom.app_to_pdf(q.x, q.y);
+    Ok(p.move_to(pts(x), pts(y))?)
+}
+
+fn line_to(p: &mut PdfPagePathObject<'_>, geom: &PageGeom, q: Point) -> Result<()> {
+    let (x, y) = geom.app_to_pdf(q.x, q.y);
+    Ok(p.line_to(pts(x), pts(y))?)
+}
+
+fn polygon(p: &mut PdfPagePathObject<'_>, geom: &PageGeom, poly: &[Point]) -> Result<()> {
+    let Some((first, rest)) = poly.split_first() else {
+        return Ok(());
+    };
+    move_to(p, geom, *first)?;
+    for q in rest {
+        line_to(p, geom, *q)?;
+    }
+    Ok(p.close_path()?)
+}
+
+fn circle(p: &mut PdfPagePathObject<'_>, geom: &PageGeom, c: Point, r: f32) -> Result<()> {
+    let (start, segs) = circle_beziers(c, r);
+    move_to(p, geom, start)?;
+    for [c1, c2, e] in segs {
+        let (x1, y1) = geom.app_to_pdf(c1.x, c1.y);
+        let (x2, y2) = geom.app_to_pdf(c2.x, c2.y);
+        let (x3, y3) = geom.app_to_pdf(e.x, e.y);
+        p.bezier_to(pts(x3), pts(y3), pts(x1), pts(y1), pts(x2), pts(y2))?;
+    }
+    Ok(p.close_path()?)
+}
+
+fn write_stroke<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    s: &Stroke,
+    geom: &PageGeom,
+) -> Result<()> {
+    if s.points.is_empty() {
+        return Ok(());
+    }
+    let c = s.style.color;
+    let fill = match s.style.pen {
+        // Bleistift: Körnung als leichte Transparenz angenähert.
+        PenKind::Pencil => Rgba { a: 220, ..c },
+        _ => c,
+    };
+    let mut path = PdfPagePathObject::new(out, pts(0.0), pts(0.0), None, None, Some(color(fill)))?;
+    path.set_fill_and_stroke_mode(PdfPathFillMode::Winding, false)?;
+    for shape in stroke_shapes(s) {
+        match shape {
+            Shape::Disc { center, radius } => circle(&mut path, geom, center, radius)?,
+            Shape::Quad(q) => polygon(&mut path, geom, &q)?,
+        }
+    }
+    if s.style.pen == PenKind::Highlighter {
+        path.set_blend_mode(PdfPageObjectBlendMode::Multiply)?;
+    }
+    target.objects_mut().add_path_object(path)?;
+    Ok(())
+}
+
+/// Linien gleicher Farbe/Stärke und Punkte gleicher Farbe in je einem Pfadobjekt.
+fn write_marks<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    marks: &[PaperMark],
+    geom: &PageGeom,
+) -> Result<()> {
+    let mut groups: Vec<(Rgba, Option<u32>, Vec<PaperMark>)> = Vec::new();
+    for m in marks {
+        let key = match *m {
+            PaperMark::Line { width, color, .. } => (color, Some(width.to_bits())),
+            PaperMark::Dot { color, .. } => (color, None),
+        };
+        match groups.iter_mut().find(|g| g.0 == key.0 && g.1 == key.1) {
+            Some(g) => g.2.push(*m),
+            None => groups.push((key.0, key.1, vec![*m])),
+        }
+    }
+    for (c, width, items) in groups {
+        let mut path = match width {
+            Some(bits) => PdfPagePathObject::new(
+                out,
+                pts(0.0),
+                pts(0.0),
+                Some(color(c)),
+                Some(pts(f32::from_bits(bits))),
+                None,
+            )?,
+            None => PdfPagePathObject::new(out, pts(0.0), pts(0.0), None, None, Some(color(c)))?,
+        };
+        for m in items {
+            match m {
+                PaperMark::Line { a, b, .. } => {
+                    move_to(&mut path, geom, a)?;
+                    line_to(&mut path, geom, b)?;
+                }
+                PaperMark::Dot { c, r, .. } => circle(&mut path, geom, c, r)?,
+            }
+        }
+        target.objects_mut().add_path_object(path)?;
+    }
+    Ok(())
+}

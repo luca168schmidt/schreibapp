@@ -175,7 +175,7 @@ fn opaque(c: Rgba) -> [f32; 4] {
 }
 
 /// Radius an Punkt `i` inklusive stiftspezifischer Effekte.
-fn radius_at(points: &[StrokePoint], i: usize, style: &StrokeStyle) -> f32 {
+pub(crate) fn radius_at(points: &[StrokePoint], i: usize, style: &StrokeStyle) -> f32 {
     let p = &points[i];
     let base = style.width_at(p.pressure) * 0.5;
     let r = match style.pen {

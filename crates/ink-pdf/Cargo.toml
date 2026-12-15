@@ -1,0 +1,20 @@
+[package]
+name = "ink-pdf"
+description = "PDF-Anbindung der Schreibapp (pdfium): Import, Kachel-Rendering, Export, Textsuche"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ink-core.workspace = true
+pdfium-render = { version = "0.9.7", default-features = false, features = ["image_latest", "pdfium_latest", "thread_safe"] }
+thiserror.workspace = true
+tracing.workspace = true
+crossbeam-channel.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

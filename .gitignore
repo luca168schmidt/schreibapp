@@ -1,3 +1,4 @@
 /target
 *.snote.tmp
 pdfium.dll
+/vendor/pdfium/

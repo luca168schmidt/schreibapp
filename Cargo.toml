@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ink-core", "crates/ink-format", "crates/ink-input", "crates/ink-render", "crates/ink-app"]
+members = ["crates/ink-core", "crates/ink-format", "crates/ink-input", "crates/ink-render", "crates/ink-pdf", "crates/ink-app"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ ink-core = { path = "crates/ink-core" }
 ink-format = { path = "crates/ink-format" }
 ink-input = { path = "crates/ink-input" }
 ink-render = { path = "crates/ink-render" }
+ink-pdf = { path = "crates/ink-pdf" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

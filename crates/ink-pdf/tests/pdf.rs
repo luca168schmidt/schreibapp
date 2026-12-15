@@ -1,0 +1,228 @@
+//! Tests mit echter pdfium-Bibliothek. Ohne Bibliothek werden sie mit
+//! Hinweis übersprungen (Bibliothek holen: tools/pdfium-holen.cmd bzw.
+//! vendor/pdfium/<plattform>/).
+
+#![allow(clippy::unwrap_used)] // Testhilfen außerhalb von #[test]
+
+use ink_core::asset::{Asset, AssetKind};
+use ink_core::document::{Document, Item, Page, PageSize};
+use ink_core::paper::{Background, PaperKind, PaperTemplate};
+use ink_core::{PenKind, Rgba, Stroke, StrokePoint, StrokeStyle};
+use ink_pdf::{Engine, ExportOptions, PixelRegion, TILE_PX, TileKey};
+
+fn engine() -> Option<Engine> {
+    match Engine::new() {
+        Ok(e) => Some(e),
+        Err(e) => {
+            eprintln!("PDF-Tests übersprungen: {e}");
+            None
+        }
+    }
+}
+
+fn asset(bytes: Vec<u8>) -> Asset {
+    Asset::new(AssetKind::Pdf, "test.pdf", bytes)
+}
+
+fn stroke(points: &[(f32, f32)], pen: PenKind, color: Rgba, width: f32) -> Item {
+    let mut s = Stroke::new(StrokeStyle {
+        pen,
+        color,
+        width,
+        pressure_sensitivity: 0.0,
+    });
+    for (i, &(x, y)) in points.iter().enumerate() {
+        s.push(StrokePoint::new(x, y, 1.0), i as f32);
+    }
+    Item::Stroke(s)
+}
+
+/// Pixel (RGBA) bei Seitenpunkt (x, y) einer gerenderten Seite mit 1 px/pt.
+fn pixel(e: &mut Engine, a: &Asset, page: u32, x: f32, y: f32) -> [u8; 4] {
+    let rgba = e
+        .render_region(
+            &a.id,
+            page,
+            1.0,
+            PixelRegion {
+                x: x as i32,
+                y: y as i32,
+                w: 1,
+                h: 1,
+            },
+        )
+        .unwrap();
+    [rgba[0], rgba[1], rgba[2], rgba[3]]
+}
+
+fn dark(p: [u8; 4]) -> bool {
+    u32::from(p[0]) + u32::from(p[1]) + u32::from(p[2]) < 300
+}
+
+#[test]
+fn open_render_and_search() {
+    let Some(mut e) = engine() else { return };
+    let a = asset(ink_pdf::sample_pdf(&["Hallo Schreibapp", "Zweite Seite"], false).unwrap());
+    let info = e.open(&a).unwrap();
+    assert_eq!(info.page_count(), 2);
+    let (w, h) = info.page_sizes[0];
+    assert!((w - 595.0).abs() < 1.0 && (h - 842.0).abs() < 1.0);
+
+    // Kachel 0/0 bei 1 px/pt: Text oben links ist dunkel, Mitte der Seite weiß.
+    let key = TileKey {
+        asset: a.id.clone(),
+        page: 0,
+        level: 0,
+        tx: 0,
+        ty: 0,
+    };
+    let (tw, th) = key.size_px(w, h);
+    assert_eq!((tw, th), (TILE_PX, TILE_PX));
+    let tile = e
+        .render_region(
+            &a.id,
+            0,
+            1.0,
+            PixelRegion {
+                x: 0,
+                y: 0,
+                w: tw,
+                h: th,
+            },
+        )
+        .unwrap();
+    assert_eq!(tile.len(), (tw * th * 4) as usize);
+    // Textzeile liegt bei y ≈ 842-780 = 62 pt (Grundlinie), Buchstaben darüber.
+    let any_dark = (40..64).any(|y| {
+        (50..250).any(|x| {
+            let i = ((y * tw + x) * 4) as usize;
+            dark([tile[i], tile[i + 1], tile[i + 2], tile[i + 3]])
+        })
+    });
+    assert!(any_dark, "Text sollte gerendert sein");
+    assert!(!dark(pixel(&mut e, &a, 0, 300.0, 500.0)));
+
+    // Suche: Treffer auf Seite 0, Rechteck oben links in App-Koordinaten.
+    let hits = e.search(&a.id, "schreibapp").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].page, 0);
+    let r = hits[0].rects[0];
+    assert!(r[0] > 50.0 && r[1] > 30.0 && r[3] < 75.0, "{r:?}");
+    assert!(e.search(&a.id, "gibtsnicht").unwrap().is_empty());
+    assert!(e.page_text(&a.id, 1).unwrap().contains("Zweite"));
+}
+
+#[test]
+fn export_keeps_pdf_text_and_draws_vector_strokes() {
+    let Some(mut e) = engine() else { return };
+    let src = asset(ink_pdf::sample_pdf(&["Original"], false).unwrap());
+    let mut doc = Document::new("Test");
+    let id = doc.add_asset(src.clone());
+    doc.pages[0] = Page::new(
+        PageSize::from_dimensions(595.0, 842.0),
+        Background::Pdf {
+            asset: id,
+            page: 0,
+            paper: PaperTemplate::blank(),
+        },
+    );
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(100.0, 400.0), (300.0, 400.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        6.0,
+    ));
+    let mut grid = Page::new(
+        PageSize::A4,
+        Background::Paper(PaperTemplate::of_kind(PaperKind::Grid)),
+    );
+    grid.active_layer_mut().items.push(stroke(
+        &[(200.0, 200.0), (200.0, 300.0)],
+        PenKind::Fountain,
+        Rgba::rgb(200, 0, 0),
+        8.0,
+    ));
+    doc.pages.push(grid);
+
+    let bytes = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    let out = asset(bytes);
+    let info = e.open(&out).unwrap();
+    assert_eq!(info.page_count(), 2);
+    // Originaltext ist noch echter Text.
+    assert!(e.page_text(&out.id, 0).unwrap().contains("Original"));
+    // Strich auf der PDF-Seite und auf der Rasterseite.
+    assert!(dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+    assert!(!dark(pixel(&mut e, &out, 0, 200.0, 420.0)));
+    let red = pixel(&mut e, &out, 1, 200.0, 250.0);
+    assert!(red[0] > 150 && red[1] < 80, "{red:?}");
+    // Rasterlinien sind vorhanden (nicht nur weiß): eine Spalte über eine Rasterweite prüfen.
+    let any_line = (0..20).any(|dy| {
+        let p = pixel(&mut e, &out, 1, 400.5, 600.0 + dy as f32);
+        p[0] < 245
+    });
+    assert!(any_line);
+    // Nur ausgewählte Seiten.
+    let only = e
+        .export_pdf(
+            &doc,
+            &ExportOptions {
+                pages: Some(vec![1]),
+            },
+        )
+        .unwrap();
+    assert_eq!(e.inspect(&only).unwrap().page_count(), 1);
+}
+
+#[test]
+fn export_on_rotated_page_lands_where_drawn() {
+    let Some(mut e) = engine() else { return };
+    let src = asset(ink_pdf::sample_pdf(&["Quer"], true).unwrap());
+    let info = e.open(&src).unwrap();
+    let (w, h) = info.page_sizes[0];
+    assert!(w > h, "gedrehte Seite ist quer: {w}×{h}");
+    let mut doc = Document::new("Gedreht");
+    let id = doc.add_asset(src);
+    doc.pages[0] = Page::new(
+        PageSize::from_dimensions(w, h),
+        Background::Pdf {
+            asset: id,
+            page: 0,
+            paper: PaperTemplate::blank(),
+        },
+    );
+    // Kurzer dicker Strich nahe oben links der angezeigten Seite.
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(60.0, 100.0), (120.0, 100.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        10.0,
+    ));
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    assert!(dark(pixel(&mut e, &out, 0, 90.0, 100.0)));
+    assert!(!dark(pixel(&mut e, &out, 0, 90.0, 130.0)));
+    assert!(!dark(pixel(
+        &mut e,
+        &out,
+        0,
+        (w - 90.0).max(0.0),
+        (h - 100.0).max(0.0)
+    )));
+}
+
+#[test]
+fn png_export_has_png_signature() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("PNG");
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(10.0, 10.0), (100.0, 100.0)],
+        PenKind::Highlighter,
+        Rgba {
+            a: 100,
+            ..Rgba::rgb(255, 230, 0)
+        },
+        12.0,
+    ));
+    let png = e.export_png(&doc, 0, 72.0).unwrap();
+    assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+}
