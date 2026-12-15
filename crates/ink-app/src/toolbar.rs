@@ -9,7 +9,7 @@ use ink_core::eraser::EraserMode;
 use ink_core::{PenKind, Rgba};
 use std::time::Duration;
 
-fn to_color32(c: Rgba) -> Color32 {
+pub(crate) fn to_color32(c: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
 }
 
@@ -19,7 +19,7 @@ fn from_color32(c: Color32) -> Rgba {
 }
 
 /// Kleines Farbfeld; gibt die Antwort zurück (für Klick/Rechtsklick).
-fn swatch(ui: &mut egui::Ui, c: Rgba, selected: bool, size: f32) -> egui::Response {
+pub(crate) fn swatch(ui: &mut egui::Ui, c: Rgba, selected: bool, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let painter = ui.painter();
     painter.rect_filled(rect, 4.0, Color32::WHITE);
@@ -78,6 +78,15 @@ pub fn file_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if ui.button("Seitenbreite").on_hover_text("Strg+0").clicked() {
             app.needs_fit = true;
         }
+        ui.separator();
+        if ui
+            .toggle_value(&mut app.settings.show_sidebar, "Seiten")
+            .on_hover_text("Seitenleiste ein-/ausblenden")
+            .changed()
+        {
+            app.settings_changed();
+        }
+        crate::pages_ui::page_menu(app, ui);
         ui.separator();
         if ui
             .toggle_value(&mut app.settings.show_diagnostics, "Stift-Diagnose")

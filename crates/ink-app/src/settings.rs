@@ -35,6 +35,8 @@ pub struct Settings {
     pub scribble_enabled: bool,
     /// Empfindlichkeit der Durchstreichen-Erkennung `0..=1`.
     pub scribble_sensitivity: f32,
+    /// Seitenleiste mit Miniaturen anzeigen.
+    pub show_sidebar: bool,
 }
 
 impl Default for Settings {
@@ -60,6 +62,7 @@ impl Default for Settings {
             eraser_size: 8.0,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,
+            show_sidebar: true,
         }
     }
 }

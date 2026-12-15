@@ -119,7 +119,13 @@ pub struct SchreibApp {
     pub(crate) eraser_hover: Option<Pos2>,
     meshes: HashMap<PageId, PageMesh>,
     mesh_counter: Counter,
-    renderer_ok: bool,
+    /// Seite in der Mitte der Ansicht (Ziel von Seiten-Menü und Vorlagenwechsel).
+    pub(crate) current_page: usize,
+    /// Vorlage/Format im Seiten-Menü auf alle Seiten anwenden.
+    pub(crate) apply_to_all: bool,
+    /// Beim nächsten Frame zu dieser Seite scrollen.
+    scroll_target: Option<usize>,
+    pub(crate) renderer_ok: bool,
     touch_active: bool,
     pending: Option<PendingAction>,
     allow_close: bool,
@@ -181,6 +187,9 @@ impl SchreibApp {
             eraser_hover: None,
             meshes: HashMap::new(),
             mesh_counter: Counter::default(),
+            current_page: 0,
+            apply_to_all: false,
+            scroll_target: None,
             renderer_ok,
             touch_active: false,
             pending: None,
@@ -323,6 +332,38 @@ impl SchreibApp {
 
     // ---------------------------------------------------------------- Rückgängig
 
+    /// Führt eine Seiten- oder Dokumentaktion als Undo-Schritt aus.
+    pub(crate) fn apply(&mut self, tx: Transaction, what: &str) {
+        if tx.changes.is_empty() {
+            return;
+        }
+        self.commit_stroke();
+        self.end_erase();
+        match self.history.execute(&mut self.doc, tx) {
+            Ok(pages) => {
+                self.invalidate(&pages);
+                self.after_structure_change();
+                self.dirty = true;
+            }
+            Err(e) => self.set_status(format!("{what} fehlgeschlagen: {e}"), true),
+        }
+    }
+
+    /// Nach Einfügen/Löschen/Verschieben von Seiten: Zustände bereinigen.
+    fn after_structure_change(&mut self) {
+        let ids: std::collections::HashSet<PageId> = self.doc.pages.iter().map(|p| p.id).collect();
+        self.meshes.retain(|id, _| ids.contains(id));
+        self.current_page = self
+            .current_page
+            .min(self.doc.pages.len().saturating_sub(1));
+    }
+
+    /// Scrollt so, dass die Seite oben in der Ansicht steht.
+    pub(crate) fn scroll_to_page(&mut self, index: usize) {
+        self.current_page = index.min(self.doc.pages.len().saturating_sub(1));
+        self.scroll_target = Some(self.current_page);
+    }
+
     /// Markiert Seiten zum Abgleich; neu aufgebaut werden dabei nur geänderte Blöcke.
     fn invalidate(&mut self, pages: &BTreeSet<PageId>) {
         for id in pages {
@@ -342,6 +383,7 @@ impl SchreibApp {
         match self.history.undo(&mut self.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
+                self.after_structure_change();
                 self.dirty = true;
             }
             Some(Err(e)) => self.set_status(format!("Rückgängig fehlgeschlagen: {e}"), true),
@@ -353,6 +395,7 @@ impl SchreibApp {
         match self.history.redo(&mut self.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
+                self.after_structure_change();
                 self.dirty = true;
             }
             Some(Err(e)) => self.set_status(format!("Wiederholen fehlgeschlagen: {e}"), true),
@@ -363,7 +406,7 @@ impl SchreibApp {
     // ---------------------------------------------------------------- Striche
 
     /// Blöcke der Seite für den Renderer; geänderte Blöcke werden hier (einmal pro Frame) neu aufgebaut.
-    fn page_chunks(&mut self, index: usize) -> Vec<ChunkDraw> {
+    pub(crate) fn page_chunks(&mut self, index: usize) -> Vec<ChunkDraw> {
         let Some(page) = self.doc.pages.get(index) else {
             return Vec::new();
         };
@@ -487,9 +530,18 @@ impl SchreibApp {
             at: layer.items.len(),
             items: vec![Item::Stroke(active.stroke.clone())],
         };
+        let mut changes = vec![change];
+        // Endlos-Seite: wächst mit, sobald ins letzte Viertel geschrieben wird (gleicher Undo-Schritt).
+        if let Some(grown) = page.size.grown_for(active.stroke.bounds().max.y) {
+            changes.push(Change::SetPageSize {
+                page: page_id,
+                old: page.size,
+                new: grown,
+            });
+        }
         match self
             .history
-            .execute(&mut self.doc, Transaction::new(vec![change]))
+            .execute(&mut self.doc, Transaction::new(changes))
         {
             Ok(_) => {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
@@ -793,7 +845,22 @@ impl SchreibApp {
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
         self.handle_navigation(&ctx, canvas_rect, &response);
+        if let Some(target) = self.scroll_target.take()
+            && let Some(slot) = slots.get(target)
+        {
+            self.camera.offset.y =
+                canvas::PAGE_GAP * 0.5 * self.camera.zoom - slot.rect.min.y * self.camera.zoom;
+        }
         self.camera.clamp(canvas_rect, doc_size);
+        // Aktuelle Seite: die Seite in der Mitte der Ansicht (bzw. die nächstgelegene).
+        let center = self.camera.screen_to_doc(canvas_rect, canvas_rect.center());
+        if let Some(slot) = slots.iter().min_by(|a, b| {
+            let da = (a.rect.center().y - center.y).abs() - a.rect.height() * 0.5;
+            let db = (b.rect.center().y - center.y).abs() - b.rect.height() * 0.5;
+            da.total_cmp(&db)
+        }) {
+            self.current_page = slot.index;
+        }
 
         let painter = ui.painter_at(canvas_rect);
         painter.rect_filled(
@@ -821,6 +888,21 @@ impl SchreibApp {
                 Color32::from_black_alpha(60),
             );
             painter.rect_filled(screen, 0.0, Color32::from_rgb(paper.r, paper.g, paper.b));
+            let visible = screen.intersect(canvas_rect);
+            let (w, h) = page.size.dimensions();
+            let to_page = |p: Pos2| {
+                Point::new(
+                    (p.x - screen.min.x) / self.camera.zoom,
+                    (p.y - screen.min.y) / self.camera.zoom,
+                )
+            };
+            crate::pages_ui::paint_paper(
+                &painter,
+                page.background.template(),
+                (w, h),
+                screen,
+                ink_core::Rect::new(to_page(visible.min), to_page(visible.max)),
+            );
             let chunks = self.page_chunks(slot.index);
             pages.push(PageDraw {
                 chunks,
@@ -855,6 +937,8 @@ impl SchreibApp {
 
         if self.renderer_ok {
             let frame = CanvasFrame {
+                surface: 0,
+                frame_nr: ctx.cumulative_pass_nr(),
                 canvas_size: [canvas_rect.width(), canvas_rect.height()],
                 pages,
                 wet,
@@ -1047,6 +1131,12 @@ impl eframe::App for SchreibApp {
             ui.add_space(2.0);
         });
         egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
+        if self.settings.show_sidebar {
+            egui::Panel::left("seitenleiste")
+                .resizable(false)
+                .exact_size(crate::pages_ui::SIDEBAR_WIDTH)
+                .show(ui, |ui| crate::pages_ui::sidebar(self, ui));
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));

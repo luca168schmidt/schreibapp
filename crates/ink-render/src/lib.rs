@@ -67,9 +67,16 @@ pub struct PageDraw {
     pub view: PageView,
 }
 
-/// Alles, was im aktuellen Frame auf die Zeichenfläche kommt.
+/// Alles, was im aktuellen Frame auf eine Zeichenfläche kommt.
+///
+/// Pro Frame sind mehrere Zeichenflächen möglich (Hauptfläche, Miniaturen der
+/// Seitenleiste); sie teilen sich die GPU-Puffer der Blöcke.
 #[derive(Clone)]
 pub struct CanvasFrame {
+    /// Eindeutig je Zeichenfläche innerhalb eines Frames.
+    pub surface: u64,
+    /// Fortlaufende Frame-Nummer (z. B. `ctx.cumulative_frame_nr()`).
+    pub frame_nr: u64,
     pub canvas_size: [f32; 2],
     pub pages: Vec<PageDraw>,
     /// Aktiver Strich (Mesh in Seitenkoordinaten) und die Seite, auf der er liegt.
@@ -151,9 +158,20 @@ pub struct CanvasRenderer {
     bind_group: wgpu::BindGroup,
     srgb_target: bool,
     chunks: HashMap<u64, GpuChunk>,
+    /// Im aktuellen Frame benutzte Blöcke; alle anderen werden beim nächsten Frame freigegeben.
+    used: std::collections::HashSet<u64>,
+    frame_nr: Option<u64>,
+    /// Uniform-Daten des aktuellen Frames (alle Zeichenflächen).
+    uniform_data: Vec<u8>,
+    surfaces: HashMap<u64, DrawList>,
+}
+
+/// Zeichenliste einer Zeichenfläche.
+#[derive(Default)]
+struct DrawList {
+    /// Blöcke in Zeichenreihenfolge (Schlüssel, Uniform-Index der Seite).
+    items: Vec<(u64, u32)>,
     wet: GpuLayers,
-    /// Reihenfolge der Blöcke im aktuellen Frame (Schlüssel, Uniform-Index der Seite).
-    draw_list: Vec<(u64, u32)>,
     wet_uniform: Option<u32>,
 }
 
@@ -257,9 +275,10 @@ impl CanvasRenderer {
             bind_group,
             srgb_target: target_format.is_srgb(),
             chunks: HashMap::new(),
-            wet: GpuLayers::default(),
-            draw_list: Vec::new(),
-            wet_uniform: None,
+            used: std::collections::HashSet::new(),
+            frame_nr: None,
+            uniform_data: Vec::new(),
+            surfaces: HashMap::new(),
         }
     }
 
@@ -300,15 +319,17 @@ impl CanvasRenderer {
     }
 
     fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &CanvasFrame) {
-        // Blöcke, die nicht mehr sichtbar sind, freigeben.
-        let visible: std::collections::HashSet<u64> = frame
-            .pages
-            .iter()
-            .flat_map(|p| p.chunks.iter().map(|c| c.key))
-            .collect();
-        self.chunks.retain(|k, _| visible.contains(k));
+        if self.frame_nr != Some(frame.frame_nr) {
+            // Neuer Frame: Blöcke freigeben, die im letzten Frame niemand gezeichnet hat.
+            self.frame_nr = Some(frame.frame_nr);
+            let used = std::mem::take(&mut self.used);
+            self.chunks.retain(|k, _| used.contains(k));
+            self.uniform_data.clear();
+            self.surfaces.clear();
+        }
 
         for chunk in frame.pages.iter().flat_map(|p| &p.chunks) {
+            self.used.insert(chunk.key);
             let stale = self
                 .chunks
                 .get(&chunk.key)
@@ -324,13 +345,25 @@ impl CanvasRenderer {
                 );
             }
         }
-        self.wet = frame
-            .wet
-            .as_ref()
-            .map(|(m, _)| GpuLayers::upload(device, m, "ink-wet"))
-            .unwrap_or_default();
 
-        let needed = frame.pages.len() as u64 + 1;
+        let stride = UNIFORM_STRIDE as usize;
+        let mut slot = u32::try_from(self.uniform_data.len() / stride).unwrap_or(u32::MAX);
+        let mut list = DrawList::default();
+        for page in &frame.pages {
+            let u = self.uniform(page.view, frame.canvas_size);
+            push_uniform(&mut self.uniform_data, u);
+            list.items.extend(page.chunks.iter().map(|c| (c.key, slot)));
+            slot += 1;
+        }
+        if let Some((mesh, view)) = &frame.wet {
+            let u = self.uniform(*view, frame.canvas_size);
+            push_uniform(&mut self.uniform_data, u);
+            list.wet = GpuLayers::upload(device, mesh, "ink-wet");
+            list.wet_uniform = Some(slot);
+        }
+        self.surfaces.insert(frame.surface, list);
+
+        let needed = (self.uniform_data.len() / stride).max(1) as u64;
         if needed > self.uniform_capacity {
             self.uniform_capacity = needed.next_power_of_two();
             let (b, g) =
@@ -338,28 +371,10 @@ impl CanvasRenderer {
             self.uniforms = b;
             self.bind_group = g;
         }
-
-        let mut data = vec![0u8; (needed * UNIFORM_STRIDE) as usize];
-        let mut write = |slot: u32, u: ViewUniform| {
-            let start = slot as usize * UNIFORM_STRIDE as usize;
-            let bytes = bytemuck::bytes_of(&u);
-            if let Some(dst) = data.get_mut(start..start + bytes.len()) {
-                dst.copy_from_slice(bytes);
-            }
-        };
-        self.draw_list.clear();
-        let mut slot = 0u32;
-        for page in &frame.pages {
-            write(slot, self.uniform(page.view, frame.canvas_size));
-            self.draw_list
-                .extend(page.chunks.iter().map(|c| (c.key, slot)));
-            slot += 1;
+        // Alle Uniforms dieses Frames schreiben (nach einem Vergrößern sind frühere sonst weg).
+        if !self.uniform_data.is_empty() {
+            queue.write_buffer(&self.uniforms, 0, &self.uniform_data);
         }
-        self.wet_uniform = frame.wet.as_ref().map(|(_, view)| {
-            write(slot, self.uniform(*view, frame.canvas_size));
-            slot
-        });
-        queue.write_buffer(&self.uniforms, 0, &data);
     }
 
     fn draw<'a>(&self, pass: &mut wgpu::RenderPass<'a>, mesh: &GpuMesh, slot: u32) {
@@ -368,6 +383,15 @@ impl CanvasRenderer {
         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+    }
+}
+
+fn push_uniform(data: &mut Vec<u8>, u: ViewUniform) {
+    let start = data.len();
+    data.resize(start + UNIFORM_STRIDE as usize, 0);
+    let bytes = bytemuck::bytes_of(&u);
+    if let Some(dst) = data.get_mut(start..start + bytes.len()) {
+        dst.copy_from_slice(bytes);
     }
 }
 
@@ -395,23 +419,26 @@ impl CallbackTrait for CanvasFrame {
         let Some(r) = resources.get::<CanvasRenderer>() else {
             return;
         };
+        let Some(list) = r.surfaces.get(&self.surface) else {
+            return;
+        };
         // 1. Textmarker (unter der Schrift), 2. Tinte, 3. aktiver Strich.
         pass.set_pipeline(&r.highlight_pipeline);
-        for (key, slot) in &r.draw_list {
+        for (key, slot) in &list.items {
             if let Some(mesh) = r.chunks.get(key).and_then(|p| p.layers.highlight.as_ref()) {
                 r.draw(pass, mesh, *slot);
             }
         }
-        if let (Some(mesh), Some(slot)) = (&r.wet.highlight, r.wet_uniform) {
+        if let (Some(mesh), Some(slot)) = (&list.wet.highlight, list.wet_uniform) {
             r.draw(pass, mesh, slot);
         }
         pass.set_pipeline(&r.pipeline);
-        for (key, slot) in &r.draw_list {
+        for (key, slot) in &list.items {
             if let Some(mesh) = r.chunks.get(key).and_then(|p| p.layers.ink.as_ref()) {
                 r.draw(pass, mesh, *slot);
             }
         }
-        if let (Some(mesh), Some(slot)) = (&r.wet.ink, r.wet_uniform) {
+        if let (Some(mesh), Some(slot)) = (&list.wet.ink, list.wet_uniform) {
             r.draw(pass, mesh, slot);
         }
     }

@@ -5,6 +5,7 @@
 
 mod app;
 mod canvas;
+mod pages_ui;
 mod settings;
 mod toolbar;
 

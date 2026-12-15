@@ -1,0 +1,398 @@
+//! Seiten: Papiervorlage zeichnen, Seitenleiste mit Miniaturen, Seiten-Menü.
+
+use crate::app::SchreibApp;
+use crate::toolbar::{swatch, to_color32};
+use egui::containers::menu::{MenuButton, MenuConfig};
+use egui::{Painter, PopupCloseBehavior, Pos2, Rect, Sense, Vec2};
+use ink_core::pages;
+use ink_core::paper::{Background, PaperKind, PaperMark, PaperTemplate};
+use ink_core::{PageSize, Rgba};
+use ink_render::{CanvasFrame, PageDraw, PageView};
+
+/// Breite der Seitenleiste in egui-Punkten.
+pub const SIDEBAR_WIDTH: f32 = 150.0;
+const THUMB_WIDTH: f32 = 112.0;
+/// Endlos-Seiten werden in der Miniatur oben abgeschnitten.
+const THUMB_MAX_ASPECT: f32 = 1.6;
+
+/// Kleinster Linienabstand auf dem Bildschirm, der noch gezeichnet wird (egui-Punkte).
+const MIN_SCREEN_PITCH: f32 = 4.0;
+
+const PAPER_COLORS: [(&str, Rgba); 4] = [
+    ("Weiß", Rgba::WHITE),
+    ("Creme", Rgba::rgb(0xFF, 0xF8, 0xE7)),
+    ("Hellgrau", Rgba::rgb(0xF0, 0xF0, 0xF0)),
+    ("Dunkel", Rgba::rgb(0x2B, 0x2D, 0x31)),
+];
+const LINE_COLORS: [(&str, Rgba); 4] = [
+    ("Blaugrau", Rgba::rgb(0xC8, 0xD3, 0xE0)),
+    ("Grau", Rgba::rgb(0xC4, 0xC4, 0xC4)),
+    ("Hellblau", Rgba::rgb(0x9F, 0xC3, 0xEE)),
+    ("Dunkelgrau", Rgba::rgb(0x5A, 0x60, 0x6B)),
+];
+
+/// Zeichnet die Linien/Punkte der Vorlage einer Seite.
+/// `screen` ist das Seitenrechteck auf dem Bildschirm, `visible` der sichtbare
+/// Ausschnitt in Seitenkoordinaten.
+pub fn paint_paper(
+    painter: &Painter,
+    template: &PaperTemplate,
+    (w, h): (f32, f32),
+    screen: Rect,
+    visible: ink_core::Rect,
+) {
+    if template.kind == PaperKind::Blank || w <= 0.0 {
+        return;
+    }
+    let zoom = screen.width() / w;
+    if zoom <= 0.0 {
+        return;
+    }
+    let to_screen =
+        |p: ink_core::Point| Pos2::new(screen.min.x + p.x * zoom, screen.min.y + p.y * zoom);
+    for mark in template.marks(w, h, visible, MIN_SCREEN_PITCH / zoom) {
+        match mark {
+            PaperMark::Line { a, b, width, color } => {
+                painter.line_segment(
+                    [to_screen(a), to_screen(b)],
+                    egui::Stroke::new((width * zoom).max(0.6), to_color32(color)),
+                );
+            }
+            PaperMark::Dot { c, r, color } => {
+                painter.circle_filled(to_screen(c), (r * zoom).max(0.6), to_color32(color));
+            }
+        }
+    }
+}
+
+/// Aktionen aus Seitenleiste und Menü (nach dem Zeichnen ausgeführt).
+enum PageAction {
+    Show(usize),
+    InsertAt(usize),
+    Duplicate(usize),
+    Delete(usize),
+    Move { from: usize, to: usize },
+}
+
+fn run(app: &mut SchreibApp, action: PageAction) {
+    match action {
+        PageAction::Show(i) => app.scroll_to_page(i),
+        PageAction::InsertAt(at) => {
+            let tx = pages::insert_blank(&app.doc, at);
+            app.apply(tx, "Seite einfügen");
+            app.scroll_to_page(at);
+        }
+        PageAction::Duplicate(i) => {
+            if let Some(tx) = pages::duplicate_at(&app.doc, i) {
+                app.apply(tx, "Seite duplizieren");
+                app.scroll_to_page(i + 1);
+            }
+        }
+        PageAction::Delete(i) => match pages::delete_at(&app.doc, i) {
+            Some(tx) => {
+                app.apply(tx, "Seite löschen");
+                app.set_status("Seite gelöscht (Rückgängig mit Strg+Z)", false);
+            }
+            None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
+        },
+        PageAction::Move { from, to } => {
+            if let Some(tx) = pages::move_to(&app.doc, from, to) {
+                app.apply(tx, "Seite verschieben");
+                app.scroll_to_page(to);
+            }
+        }
+    }
+}
+
+/// Seitenleiste: Miniaturen aller Seiten. Klick springt zur Seite, Ziehen
+/// sortiert um, Rechtsklick öffnet das Kontextmenü.
+pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let mut action: Option<PageAction> = None;
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.strong("Seiten");
+        if ui
+            .button("+ Seite")
+            .on_hover_text("Neue Seite nach der aktuellen")
+            .clicked()
+        {
+            action = Some(PageAction::InsertAt(app.current_page + 1));
+        }
+    });
+    ui.separator();
+    let frame_nr = ui.ctx().cumulative_pass_nr();
+    let n = app.doc.pages.len();
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            for i in 0..n {
+                let Some(page) = app.doc.pages.get(i) else {
+                    break;
+                };
+                let (w, h) = page.size.dimensions();
+                let scale = THUMB_WIDTH / w.max(1.0);
+                let thumb_h = (h * scale).min(THUMB_WIDTH * THUMB_MAX_ASPECT);
+                let (outer, resp) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), thumb_h + 24.0),
+                    Sense::click_and_drag(),
+                );
+                let rect = Rect::from_min_size(
+                    Pos2::new(outer.center().x - THUMB_WIDTH * 0.5, outer.min.y + 4.0),
+                    Vec2::new(THUMB_WIDTH, thumb_h),
+                );
+                if ui.is_rect_visible(outer) {
+                    let painter = ui.painter_at(outer);
+                    let paper = page.background.paper_color();
+                    painter.rect_filled(rect, 1.0, to_color32(paper));
+                    paint_paper(
+                        &painter,
+                        page.background.template(),
+                        (w, h),
+                        Rect::from_min_size(rect.min, Vec2::new(THUMB_WIDTH, h * scale)),
+                        ink_core::Rect::new(
+                            ink_core::Point::ZERO,
+                            ink_core::Point::new(w, thumb_h / scale),
+                        ),
+                    );
+                    let surface =
+                        u64::try_from(page.id.0.as_u128() & u128::from(u64::MAX)).unwrap_or(1) | 1;
+                    if app.renderer_ok {
+                        let chunks = app.page_chunks(i);
+                        let frame = CanvasFrame {
+                            surface,
+                            frame_nr,
+                            canvas_size: [rect.width(), rect.height()],
+                            pages: vec![PageDraw {
+                                chunks,
+                                view: PageView {
+                                    origin: [0.0, 0.0],
+                                    zoom: scale,
+                                },
+                            }],
+                            wet: None,
+                        };
+                        painter.add(frame.into_paint_callback(rect));
+                    }
+                    let selected = i == app.current_page;
+                    let stroke = if selected {
+                        egui::Stroke::new(2.5, ui.visuals().selection.bg_fill)
+                    } else {
+                        egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
+                    };
+                    painter.rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Outside);
+                    // Ablagemarke beim Umsortieren per Ziehen.
+                    if resp.dnd_hover_payload::<usize>().is_some() {
+                        let y = rect.min.y - 3.0;
+                        painter.line_segment(
+                            [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
+                            egui::Stroke::new(3.0, ui.visuals().selection.bg_fill),
+                        );
+                    }
+                    painter.text(
+                        Pos2::new(outer.center().x, rect.max.y + 11.0),
+                        egui::Align2::CENTER_CENTER,
+                        format!("{}", i + 1),
+                        egui::FontId::proportional(12.0),
+                        ui.visuals().text_color(),
+                    );
+                }
+                resp.dnd_set_drag_payload(i);
+                if let Some(from) = resp.dnd_release_payload::<usize>() {
+                    let from = *from;
+                    // Vor dieser Seite ablegen.
+                    let to = if from < i { i - 1 } else { i };
+                    action = Some(PageAction::Move { from, to });
+                } else if resp.clicked() {
+                    action = Some(PageAction::Show(i));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button("Neue Seite davor").clicked() {
+                        action = Some(PageAction::InsertAt(i));
+                    }
+                    if ui.button("Neue Seite danach").clicked() {
+                        action = Some(PageAction::InsertAt(i + 1));
+                    }
+                    if ui.button("Duplizieren").clicked() {
+                        action = Some(PageAction::Duplicate(i));
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(i > 0, egui::Button::new("Nach oben"))
+                        .clicked()
+                    {
+                        action = Some(PageAction::Move { from: i, to: i - 1 });
+                    }
+                    if ui
+                        .add_enabled(i + 1 < n, egui::Button::new("Nach unten"))
+                        .clicked()
+                    {
+                        action = Some(PageAction::Move { from: i, to: i + 1 });
+                    }
+                    ui.separator();
+                    if ui
+                        .add_enabled(n > 1, egui::Button::new("Löschen"))
+                        .clicked()
+                    {
+                        action = Some(PageAction::Delete(i));
+                    }
+                });
+            }
+            // Ablegen unterhalb der letzten Seite.
+            let (_, end) =
+                ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
+            if let Some(from) = end.dnd_release_payload::<usize>() {
+                action = Some(PageAction::Move {
+                    from: *from,
+                    to: n.saturating_sub(1),
+                });
+            }
+        });
+    if let Some(a) = action {
+        run(app, a);
+    }
+}
+
+fn targets(app: &SchreibApp) -> Vec<usize> {
+    if app.apply_to_all {
+        (0..app.doc.pages.len()).collect()
+    } else {
+        vec![app.current_page]
+    }
+}
+
+fn set_template(app: &mut SchreibApp, t: PaperTemplate) {
+    let tx = pages::set_background(&app.doc, &targets(app), &Background::Paper(t));
+    app.apply(tx, "Vorlage ändern");
+}
+
+fn spacing_choices(kind: PaperKind) -> &'static [f32] {
+    match kind {
+        PaperKind::Lined | PaperKind::Cornell => &[6.0, 7.0, 8.0, 9.0, 10.0],
+        PaperKind::Grid | PaperKind::Dotted => &[4.0, 5.0, 6.0, 7.0, 8.0, 10.0],
+        PaperKind::Music => &[1.5, 1.75, 2.0, 2.5, 3.0],
+        PaperKind::Blank | PaperKind::Millimeter => &[],
+    }
+}
+
+/// Menü „Seite“: Vorlage, Abstand, Farben, Format (für die aktuelle oder alle
+/// Seiten, jederzeit änderbar) und Seitenaktionen.
+pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let cur = app.current_page.min(app.doc.pages.len().saturating_sub(1));
+    let Some(page) = app.doc.pages.get(cur) else {
+        return;
+    };
+    let tpl = page.background.template().clone();
+    let size = page.size;
+    let n = app.doc.pages.len();
+    let mut action: Option<PageAction> = None;
+    MenuButton::new("Seite …")
+        .config(MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside))
+        .ui(ui, |ui| {
+            ui.label(format!("Seite {} von {n}", cur + 1));
+            ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
+            ui.separator();
+            ui.strong("Vorlage");
+            ui.horizontal_wrapped(|ui| {
+                for kind in PaperKind::ALL {
+                    if ui
+                        .selectable_label(tpl.kind == kind, kind.label())
+                        .clicked()
+                    {
+                        set_template(
+                            app,
+                            PaperTemplate {
+                                kind,
+                                spacing_mm: kind.default_spacing_mm(),
+                                ..tpl.clone()
+                            },
+                        );
+                    }
+                }
+            });
+            let choices = spacing_choices(tpl.kind);
+            if !choices.is_empty() {
+                ui.horizontal(|ui| {
+                    ui.label(if tpl.kind == PaperKind::Music {
+                        "Linienabstand"
+                    } else {
+                        "Abstand"
+                    });
+                    for &mm in choices {
+                        let sel = (tpl.spacing_mm - mm).abs() < 0.01;
+                        if ui.selectable_label(sel, format!("{mm} mm")).clicked() {
+                            set_template(
+                                app,
+                                PaperTemplate {
+                                    spacing_mm: mm,
+                                    ..tpl.clone()
+                                },
+                            );
+                        }
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.label("Papier");
+                for (name, c) in PAPER_COLORS {
+                    if swatch(ui, c, tpl.paper_color == c, 18.0)
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        set_template(
+                            app,
+                            PaperTemplate {
+                                paper_color: c,
+                                ..tpl.clone()
+                            },
+                        );
+                    }
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.label("Linien");
+                for (name, c) in LINE_COLORS {
+                    if swatch(ui, c, tpl.line_color == c, 18.0)
+                        .on_hover_text(name)
+                        .clicked()
+                    {
+                        set_template(
+                            app,
+                            PaperTemplate {
+                                line_color: c,
+                                ..tpl.clone()
+                            },
+                        );
+                    }
+                }
+            });
+            ui.separator();
+            ui.strong("Format");
+            ui.horizontal(|ui| {
+                for preset in PageSize::presets() {
+                    if ui
+                        .selectable_label(size.same_kind(preset), preset.label())
+                        .clicked()
+                    {
+                        let tx = pages::set_size(&app.doc, &targets(app), preset);
+                        app.apply(tx, "Format ändern");
+                    }
+                }
+            });
+            ui.separator();
+            if ui.button("Neue Seite danach").clicked() {
+                action = Some(PageAction::InsertAt(cur + 1));
+            }
+            if ui.button("Seite duplizieren").clicked() {
+                action = Some(PageAction::Duplicate(cur));
+            }
+            if ui
+                .add_enabled(n > 1, egui::Button::new("Seite löschen"))
+                .clicked()
+            {
+                action = Some(PageAction::Delete(cur));
+            }
+        });
+    if let Some(a) = action {
+        run(app, a);
+    }
+}

@@ -147,13 +147,13 @@ impl PaperTemplate {
             return out;
         }
         let hlines = |out: &mut Vec<PaperMark>,
-                          y0: f32,
-                          y1: f32,
-                          x0: f32,
-                          x1: f32,
-                          pitch: f32,
-                          width: f32,
-                          color: Rgba| {
+                      y0: f32,
+                      y1: f32,
+                      x0: f32,
+                      x1: f32,
+                      pitch: f32,
+                      width: f32,
+                      color: Rgba| {
             if pitch < min_pitch || pitch <= 0.0 {
                 return;
             }
