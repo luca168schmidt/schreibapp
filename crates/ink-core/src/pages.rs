@@ -132,7 +132,7 @@ pub fn content_bottom(page: &Page) -> f32 {
 }
 
 /// Höchstens so viel leerer Platz (in A4-Höhen) entsteht unter dem Inhalt durch Scrollen.
-const MAX_EMPTY_PAGES: f32 = 2.0;
+pub const MAX_EMPTY_PAGES: f32 = 10.0;
 
 /// Lässt eine Endlos-Seite wachsen, wenn Inhalt (`content_bottom`) oder die
 /// Ansicht (`view_bottom`, beides in Seitenkoordinaten) ihr unteres Viertel
@@ -261,14 +261,15 @@ mod tests {
         // Schreiben ins letzte Viertel → eine A4-Höhe mehr.
         assert!(grow_endless(page, a4 - 100.0, None));
         assert!((page.size.dimensions().1 - 2.0 * a4).abs() < 0.01);
-        // Scrollen bis ans Ende → wächst weiter, aber höchstens 2 leere A4-Höhen unter dem Inhalt.
-        for _ in 0..20 {
+        // Scrollen bis ans Ende → wächst weiter, aber höchstens MAX_EMPTY_PAGES leere A4-Höhen.
+        for _ in 0..50 {
             let bottom = page.size.dimensions().1;
             grow_endless(page, a4 - 100.0, Some(bottom));
         }
         let hgt = page.size.dimensions().1;
-        assert!(hgt <= a4 - 100.0 + 3.25 * a4 + 0.01, "{hgt}");
-        assert!(hgt >= 3.0 * a4 - 0.01, "{hgt}");
+        let content = a4 - 100.0;
+        assert!(hgt <= content + (MAX_EMPTY_PAGES + 1.25) * a4 + 0.01, "{hgt}");
+        assert!(hgt >= content + MAX_EMPTY_PAGES * a4 - 0.01, "{hgt}");
         // Feste Formate wachsen nie.
         assert!(!grow_endless(&mut d.pages[0], 5000.0, Some(5000.0)));
     }
