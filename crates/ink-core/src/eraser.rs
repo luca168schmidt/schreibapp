@@ -94,24 +94,148 @@ fn piece_length(points: &[StrokePoint]) -> f32 {
         .sum()
 }
 
+/// Kapsel: alle Punkte mit Abstand ≤ `r` zur Strecke `p`–`q`.
+/// Ein Radierer-Ereignis überstreicht genau diese Fläche (Kreis von `p` nach `q`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Capsule {
+    pub p: Point,
+    pub q: Point,
+    pub r: f32,
+}
+
+impl Capsule {
+    /// Kreisscheibe als entartete Kapsel.
+    #[must_use]
+    pub const fn circle(c: Point, r: f32) -> Self {
+        Self { p: c, q: c, r }
+    }
+
+    #[must_use]
+    pub const fn new(p: Point, q: Point, r: f32) -> Self {
+        Self { p, q, r }
+    }
+
+    /// Umgebendes Rechteck.
+    #[must_use]
+    pub fn bounds(&self) -> Rect {
+        Rect::new(
+            Point::new(self.p.x.min(self.q.x), self.p.y.min(self.q.y)),
+            Point::new(self.p.x.max(self.q.x), self.p.y.max(self.q.y)),
+        )
+        .expand(self.r)
+    }
+
+    fn is_circle(&self) -> bool {
+        self.p.distance(self.q) <= f32::EPSILON
+    }
+
+    /// Abstand der Strecke a–b zur Mittellinie der Kapsel.
+    #[must_use]
+    pub fn segment_distance(&self, a: Point, b: Point) -> f32 {
+        if self.is_circle() {
+            return distance_to_segment(self.p, a, b);
+        }
+        segment_segment_distance(a, b, self.p, self.q)
+    }
+
+    /// Parameterintervall `[t0, t1] ⊆ [0, 1]` der Strecke a–b innerhalb der
+    /// Kapsel, deren Radius um `extra` vergrößert ist.
+    ///
+    /// Die Kapsel ist konvex, ihr Schnitt mit der Strecke also ein einziges
+    /// Intervall: die Vereinigung der Intervalle der beiden Endkreise und des
+    /// Rechtecks dazwischen.
+    fn segment_inside(&self, a: Point, b: Point, extra: f32) -> Option<(f32, f32)> {
+        let r = self.r + extra;
+        let mut acc: Option<(f32, f32)> = segment_inside_circle(a, b, self.p, r);
+        if !self.is_circle() {
+            for iv in [
+                segment_inside_circle(a, b, self.q, r),
+                segment_inside_strip(a, b, self.p, self.q, r),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                acc = Some(match acc {
+                    None => iv,
+                    Some((s, e)) => (s.min(iv.0), e.max(iv.1)),
+                });
+            }
+        }
+        acc
+    }
+}
+
+/// Kürzester Abstand zweier Strecken a–b und c–d.
+#[must_use]
+pub fn segment_segment_distance(a: Point, b: Point, c: Point, d: Point) -> f32 {
+    let cross = |u: Point, v: Point| u.x * v.y - u.y * v.x;
+    let (r, s) = (b - a, d - c);
+    let denom = cross(r, s);
+    if denom.abs() > f32::EPSILON {
+        let t = cross(c - a, s) / denom;
+        let u = cross(c - a, r) / denom;
+        if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+            return 0.0;
+        }
+    }
+    distance_to_segment(a, c, d)
+        .min(distance_to_segment(b, c, d))
+        .min(distance_to_segment(c, a, b))
+        .min(distance_to_segment(d, a, b))
+}
+
+/// Teil der Strecke a–b im Rechteck um p–q (Länge |pq|, halbe Breite r).
+fn segment_inside_strip(a: Point, b: Point, p: Point, q: Point, r: f32) -> Option<(f32, f32)> {
+    let len = p.distance(q);
+    let u = (q - p) * (1.0 / len);
+    let n = Point::new(-u.y, u.x);
+    let dot = |v: Point, w: Point| v.x * w.x + v.y * w.y;
+    let d = b - a;
+    let mut t0 = 0.0_f32;
+    let mut t1 = 1.0_f32;
+    // lo ≤ s0 + t·ds ≤ hi für Längs- und Querrichtung.
+    for (s0, ds, lo, hi) in [
+        (dot(a - p, u), dot(d, u), 0.0, len),
+        (dot(a - p, n), dot(d, n), -r, r),
+    ] {
+        if ds.abs() <= f32::EPSILON {
+            if s0 < lo || s0 > hi {
+                return None;
+            }
+            continue;
+        }
+        let (ta, tb) = ((lo - s0) / ds, (hi - s0) / ds);
+        let (ta, tb) = if ta <= tb { (ta, tb) } else { (tb, ta) };
+        t0 = t0.max(ta);
+        t1 = t1.min(tb);
+        if t0 >= t1 {
+            return None;
+        }
+    }
+    Some((t0, t1))
+}
+
 /// Berührt der Radierer (c, r) den Strich sichtbar?
 #[must_use]
 pub fn touches(stroke: &Stroke, c: Point, r: f32) -> bool {
-    let bounds = stroke.bounds();
-    if !bounds.intersects(&Rect::new(
-        Point::new(c.x - r, c.y - r),
-        Point::new(c.x + r, c.y + r),
-    )) {
+    touches_capsule(stroke, &stroke.bounds(), Capsule::circle(c, r))
+}
+
+/// Berührt die Kapsel den Strich sichtbar? `bounds` ist das (zwischengespeicherte)
+/// Rechteck des Strichs inklusive Strichbreite: Erst wird es grob geprüft, dann genau.
+#[must_use]
+pub fn touches_capsule(stroke: &Stroke, bounds: &Rect, cap: Capsule) -> bool {
+    if !bounds.intersects(&cap.bounds()) {
         return false;
     }
     let pts = &stroke.points;
     let half = |p: &StrokePoint| stroke.style.width_at(p.pressure) * 0.5;
     match pts.len() {
         0 => false,
-        1 => pts[0].pos().distance(c) <= r + half(&pts[0]),
+        1 => cap.segment_distance(pts[0].pos(), pts[0].pos()) <= cap.r + half(&pts[0]),
         _ => pts.windows(2).any(|w| {
-            let reach = r + half(&w[0]).max(half(&w[1]));
-            distance_to_segment(c, w[0].pos(), w[1].pos()) <= reach
+            let reach = cap.r + half(&w[0]).max(half(&w[1]));
+            cap.segment_distance(w[0].pos(), w[1].pos()) <= reach
         }),
     }
 }
@@ -119,17 +243,28 @@ pub fn touches(stroke: &Stroke, c: Point, r: f32) -> bool {
 /// Radiert mit einer Kreisscheibe (c, r) am Strich.
 #[must_use]
 pub fn erase(stroke: &Stroke, c: Point, r: f32, mode: EraserMode) -> EraseResult {
-    if !touches(stroke, c, r) {
+    erase_capsule(stroke, &stroke.bounds(), Capsule::circle(c, r), mode)
+}
+
+/// Radiert mit der Kapsel am Strich (`bounds` wie bei [`touches_capsule`]).
+#[must_use]
+pub fn erase_capsule(
+    stroke: &Stroke,
+    bounds: &Rect,
+    cap: Capsule,
+    mode: EraserMode,
+) -> EraseResult {
+    if !touches_capsule(stroke, bounds, cap) {
         return EraseResult::Untouched;
     }
     match mode {
         EraserMode::WholeStroke => EraseResult::Replaced(Vec::new()),
-        EraserMode::Partial => EraseResult::Replaced(split(stroke, c, r)),
+        EraserMode::Partial => EraseResult::Replaced(split(stroke, cap)),
     }
 }
 
-/// Entfernt den Teil des Strichs innerhalb des Kreises und liefert die verbleibenden Teilstriche.
-fn split(stroke: &Stroke, c: Point, r: f32) -> Vec<Stroke> {
+/// Entfernt den Teil des Strichs innerhalb der Kapsel und liefert die verbleibenden Teilstriche.
+fn split(stroke: &Stroke, cap: Capsule) -> Vec<Stroke> {
     let pts = &stroke.points;
     if pts.len() < 2 {
         // Ein Punkt (Tupfer) wird bei Berührung ganz entfernt.
@@ -138,14 +273,15 @@ fn split(stroke: &Stroke, c: Point, r: f32) -> Vec<Stroke> {
     let half = |p: &StrokePoint| stroke.style.width_at(p.pressure) * 0.5;
     let mut pieces: Vec<Vec<StrokePoint>> = Vec::new();
     let mut current: Vec<StrokePoint> = Vec::new();
-    let inside_start = pts[0].pos().distance(c) <= r + half(&pts[0]);
+    let p0 = pts[0].pos();
+    let inside_start = cap.segment_distance(p0, p0) <= cap.r + half(&pts[0]);
     if !inside_start {
         current.push(pts[0]);
     }
     for w in pts.windows(2) {
         let (a, b) = (&w[0], &w[1]);
-        let reach = r + half(a).max(half(b));
-        match segment_inside_circle(a.pos(), b.pos(), c, reach) {
+        let extra = half(a).max(half(b));
+        match cap.segment_inside(a.pos(), b.pos(), extra) {
             None => {
                 if current.is_empty() {
                     current.push(*a);
@@ -318,5 +454,80 @@ mod tests {
             Point::new(10.0, 0.0),
         );
         assert!((d - 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn capsule_cuts_like_the_swept_circle() {
+        // Kapsel quer über die Linie von (50,-20) nach (50,20): wie ein Kreis bei (50,0).
+        let s = line();
+        let cap = Capsule::new(Point::new(50.0, -20.0), Point::new(50.0, 20.0), 4.0);
+        let parts = pieces(erase_capsule(&s, &s.bounds(), cap, EraserMode::Partial));
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0].points.last().unwrap().x - 45.0).abs() < 1e-3);
+        assert!((parts[1].points[0].x - 55.0).abs() < 1e-3);
+        // Kapsel längs der Linie entfernt den ganzen überstrichenen Bereich.
+        let cap = Capsule::new(Point::new(20.0, 0.5), Point::new(60.0, 0.5), 2.0);
+        let parts = pieces(erase_capsule(&s, &s.bounds(), cap, EraserMode::Partial));
+        assert_eq!(parts.len(), 2);
+        assert!((parts[0].points.last().unwrap().x - 17.0).abs() < 0.05);
+        assert!((parts[1].points[0].x - 63.0).abs() < 0.05);
+        for p in parts.iter().flat_map(|p| &p.points) {
+            assert!(p.pos().x <= 17.05 || p.pos().x >= 62.95);
+        }
+    }
+
+    #[test]
+    fn circle_capsule_matches_disc_eraser() {
+        let s = line();
+        for c in [
+            Point::new(50.0, 0.0),
+            Point::new(0.0, 2.0),
+            Point::new(33.0, -4.5),
+        ] {
+            let a = erase(&s, c, 4.0, EraserMode::Partial);
+            let b = erase_capsule(
+                &s,
+                &s.bounds(),
+                Capsule::circle(c, 4.0),
+                EraserMode::Partial,
+            );
+            let pts = |r: &EraseResult| match r {
+                EraseResult::Untouched => None,
+                EraseResult::Replaced(v) => {
+                    Some(v.iter().map(|s| s.points.clone()).collect::<Vec<_>>())
+                }
+            };
+            assert_eq!(pts(&a), pts(&b));
+        }
+    }
+
+    #[test]
+    fn capsule_misses_far_strokes_and_parallel_lines() {
+        let s = line();
+        let cap = Capsule::new(Point::new(0.0, 10.0), Point::new(100.0, 10.0), 4.0);
+        assert_eq!(
+            erase_capsule(&s, &s.bounds(), cap, EraserMode::Partial),
+            EraseResult::Untouched
+        );
+        assert!(
+            (segment_segment_distance(
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(5.0, -3.0),
+                Point::new(5.0, 3.0)
+            ))
+            .abs()
+                < 1e-6
+        );
+        assert!(
+            (segment_segment_distance(
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(13.0, 4.0),
+                Point::new(20.0, 4.0)
+            ) - 5.0)
+                .abs()
+                < 1e-5
+        );
     }
 }

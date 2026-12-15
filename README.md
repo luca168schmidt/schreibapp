@@ -98,6 +98,19 @@ Windows-Backend von `ink-input`.
 
 Log-Ausgabe steuern: `RUST_LOG=debug cargo run`.
 
+### Performance (Radierer)
+
+```bash
+cargo bench -p ink-core --bench erase                       # criterion: alt vs. neu
+cargo run --release -p ink-core --example erase_profile     # Zeit pro Phase
+```
+
+Testseite: 1 728 Striche / 69 120 Punkte, Radierbewegung mit 240 Stift-Ereignissen
+(4 pro Frame). Radieren läuft über `ink_core::erase_session::EraseStroke` (Kapsel pro
+Ereignis, Bounding-Box-Cache, Teilung in der Liste, ein minimaler Undo-Schritt), die
+Netze über `ink_core::mesh_cache::ChunkedMesh` (Blöcke à 32 Striche, nur geänderte
+Blöcke werden neu tesselliert und hochgeladen).
+
 ## Aufbau
 
 | Crate | Aufgabe |

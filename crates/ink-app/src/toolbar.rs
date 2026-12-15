@@ -397,5 +397,14 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.active_points(),
             app.debug.frame_ms
         ));
+        ui.separator();
+        let (sync_ms, chunks) = app.debug.last_sync.map_or((0.0, 0), |(st, d)| {
+            (d.as_secs_f32() * 1000.0, st.rebuilt_chunks)
+        });
+        ui.label(format!(
+            "Radieren {:.2} ms (max {:.2}) · Netz {sync_ms:.2} ms, {chunks} Block/Blöcke",
+            app.debug.erase_last.as_secs_f32() * 1000.0,
+            app.debug.erase_max.as_secs_f32() * 1000.0,
+        ));
     });
 }

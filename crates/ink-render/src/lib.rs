@@ -1,9 +1,10 @@
 //! GPU-Renderer für die Schreibfläche.
 //!
 //! Der Renderer hängt sich als `egui_wgpu`-Callback in den Renderpass von
-//! egui. Fertige Striche einer Seite liegen als ein gemeinsamer Vertex-/
-//! Indexbuffer auf der GPU und werden nur neu hochgeladen, wenn sich die
-//! Revision der Seite ändert. Textmarker liegen in einem eigenen Netz und
+//! egui. Fertige Striche einer Seite liegen in Blöcken (je bis zu 32 Striche
+//! in Zeichenreihenfolge) als Vertex-/Indexbuffer auf der GPU. Ein Block wird
+//! nur neu hochgeladen, wenn sich seine Revision ändert – beim Radieren also
+//! nur der betroffene Bereich, nicht die ganze Seite. Textmarker liegen in einem eigenen Netz und
 //! werden zuerst mit Minimum-Blending gezeichnet (Überlappungen dunkeln nicht
 //! nach, die Schrift bleibt darüber sichtbar). Der gerade entstehende Strich („wet ink“) wird
 //! jedes Frame separat hochgeladen und als Letztes gezeichnet.
@@ -48,14 +49,21 @@ pub struct PageView {
     pub zoom: f32,
 }
 
-/// Eine sichtbare Seite im aktuellen Frame.
+/// Ein Block fertiger Striche.
 #[derive(Clone)]
-pub struct PageDraw {
-    /// Stabiler Schlüssel der Seite (z. B. aus der Seiten-ID abgeleitet).
-    pub key: u128,
+pub struct ChunkDraw {
+    /// Global eindeutiger Schlüssel des Blocks.
+    pub key: u64,
     /// Ändert sich, sobald sich der Inhalt ändert; steuert den Upload.
     pub revision: u64,
     pub mesh: Arc<LayeredMesh>,
+}
+
+/// Eine sichtbare Seite im aktuellen Frame.
+#[derive(Clone)]
+pub struct PageDraw {
+    /// Blöcke in Zeichenreihenfolge.
+    pub chunks: Vec<ChunkDraw>,
     pub view: PageView,
 }
 
@@ -128,7 +136,7 @@ impl GpuLayers {
     }
 }
 
-struct GpuPage {
+struct GpuChunk {
     revision: u64,
     layers: GpuLayers,
 }
@@ -142,10 +150,10 @@ pub struct CanvasRenderer {
     uniform_capacity: u64,
     bind_group: wgpu::BindGroup,
     srgb_target: bool,
-    pages: HashMap<u128, GpuPage>,
+    chunks: HashMap<u64, GpuChunk>,
     wet: GpuLayers,
-    /// Reihenfolge der Seiten im aktuellen Frame (Schlüssel, Uniform-Index).
-    draw_list: Vec<(u128, u32)>,
+    /// Reihenfolge der Blöcke im aktuellen Frame (Schlüssel, Uniform-Index der Seite).
+    draw_list: Vec<(u64, u32)>,
     wet_uniform: Option<u32>,
 }
 
@@ -248,7 +256,7 @@ impl CanvasRenderer {
             uniform_capacity,
             bind_group,
             srgb_target: target_format.is_srgb(),
-            pages: HashMap::new(),
+            chunks: HashMap::new(),
             wet: GpuLayers::default(),
             draw_list: Vec::new(),
             wet_uniform: None,
@@ -292,21 +300,25 @@ impl CanvasRenderer {
     }
 
     fn prepare_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &CanvasFrame) {
-        // Seiten, die nicht mehr sichtbar sind, freigeben.
-        self.pages
-            .retain(|k, _| frame.pages.iter().any(|p| p.key == *k));
+        // Blöcke, die nicht mehr sichtbar sind, freigeben.
+        let visible: std::collections::HashSet<u64> = frame
+            .pages
+            .iter()
+            .flat_map(|p| p.chunks.iter().map(|c| c.key))
+            .collect();
+        self.chunks.retain(|k, _| visible.contains(k));
 
-        for page in &frame.pages {
+        for chunk in frame.pages.iter().flat_map(|p| &p.chunks) {
             let stale = self
-                .pages
-                .get(&page.key)
-                .is_none_or(|g| g.revision != page.revision);
+                .chunks
+                .get(&chunk.key)
+                .is_none_or(|g| g.revision != chunk.revision);
             if stale {
-                let layers = GpuLayers::upload(device, &page.mesh, "ink-page");
-                self.pages.insert(
-                    page.key,
-                    GpuPage {
-                        revision: page.revision,
+                let layers = GpuLayers::upload(device, &chunk.mesh, "ink-chunk");
+                self.chunks.insert(
+                    chunk.key,
+                    GpuChunk {
+                        revision: chunk.revision,
                         layers,
                     },
                 );
@@ -339,7 +351,8 @@ impl CanvasRenderer {
         let mut slot = 0u32;
         for page in &frame.pages {
             write(slot, self.uniform(page.view, frame.canvas_size));
-            self.draw_list.push((page.key, slot));
+            self.draw_list
+                .extend(page.chunks.iter().map(|c| (c.key, slot)));
             slot += 1;
         }
         self.wet_uniform = frame.wet.as_ref().map(|(_, view)| {
@@ -385,7 +398,7 @@ impl CallbackTrait for CanvasFrame {
         // 1. Textmarker (unter der Schrift), 2. Tinte, 3. aktiver Strich.
         pass.set_pipeline(&r.highlight_pipeline);
         for (key, slot) in &r.draw_list {
-            if let Some(mesh) = r.pages.get(key).and_then(|p| p.layers.highlight.as_ref()) {
+            if let Some(mesh) = r.chunks.get(key).and_then(|p| p.layers.highlight.as_ref()) {
                 r.draw(pass, mesh, *slot);
             }
         }
@@ -394,7 +407,7 @@ impl CallbackTrait for CanvasFrame {
         }
         pass.set_pipeline(&r.pipeline);
         for (key, slot) in &r.draw_list {
-            if let Some(mesh) = r.pages.get(key).and_then(|p| p.layers.ink.as_ref()) {
+            if let Some(mesh) = r.chunks.get(key).and_then(|p| p.layers.ink.as_ref()) {
                 r.draw(pass, mesh, *slot);
             }
         }

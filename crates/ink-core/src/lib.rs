@@ -6,10 +6,12 @@
 pub mod color;
 pub mod document;
 pub mod edit;
+pub mod erase_session;
 pub mod eraser;
 pub mod geom;
 pub mod history;
 pub mod id;
+pub mod mesh_cache;
 pub mod paper;
 pub mod scribble;
 pub mod smoothing;

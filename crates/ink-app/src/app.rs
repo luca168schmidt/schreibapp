@@ -5,14 +5,15 @@ use crate::settings::Settings;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
 use ink_core::edit;
+use ink_core::erase_session::EraseStroke;
 use ink_core::history::{Change, History, Transaction};
-use ink_core::id::LayerId;
 use ink_core::id::PageId;
+use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
 use ink_core::{Document, Point, Stroke, StrokePoint};
 use ink_input::{PenInput, PenPhase, PenSample};
-use ink_render::{CanvasFrame, CanvasRenderer, PageDraw, PageView};
+use ink_render::{CanvasFrame, CanvasRenderer, ChunkDraw, PageDraw, PageView};
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -48,14 +49,14 @@ struct EraseSession {
     page: usize,
     source: InputSource,
     pointer_id: u32,
-    last: Point,
-    /// Ursprünglicher Inhalt jeder Ebene, die bereits verändert wurde.
-    originals: Vec<(LayerId, Vec<Item>)>,
+    stroke: EraseStroke,
 }
 
+/// Netz einer Seite in Blöcken; `dirty` = beim nächsten Zeichnen abgleichen.
+#[derive(Default)]
 struct PageMesh {
-    revision: u64,
-    mesh: Arc<LayeredMesh>,
+    chunks: ChunkedMesh,
+    dirty: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,9 +72,19 @@ pub(crate) struct DebugInfo {
     pub(crate) sample_times: VecDeque<Instant>,
     last_frame: Option<Instant>,
     pub(crate) frame_ms: f32,
+    /// Letzter Netz-Abgleich: Statistik und Dauer.
+    pub(crate) last_sync: Option<(SyncStats, Duration)>,
+    /// Dauer des letzten und längsten Radier-Ereignisses (seit Programmstart).
+    pub(crate) erase_last: Duration,
+    pub(crate) erase_max: Duration,
 }
 
 impl DebugInfo {
+    fn record_erase(&mut self, d: Duration) {
+        self.erase_last = d;
+        self.erase_max = self.erase_max.max(d);
+    }
+
     fn record(&mut self, s: PenSample) {
         let now = Instant::now();
         self.last_sample = Some(s);
@@ -105,7 +116,7 @@ pub struct SchreibApp {
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     meshes: HashMap<PageId, PageMesh>,
-    next_revision: u64,
+    mesh_counter: Counter,
     renderer_ok: bool,
     touch_active: bool,
     pending: Option<PendingAction>,
@@ -167,7 +178,7 @@ impl SchreibApp {
             erasing: None,
             eraser_hover: None,
             meshes: HashMap::new(),
-            next_revision: 1,
+            mesh_counter: Counter::default(),
             renderer_ok,
             touch_active: false,
             pending: None,
@@ -310,9 +321,16 @@ impl SchreibApp {
 
     // ---------------------------------------------------------------- Rückgängig
 
+    /// Markiert Seiten zum Abgleich; neu aufgebaut werden dabei nur geänderte Blöcke.
     fn invalidate(&mut self, pages: &BTreeSet<PageId>) {
         for id in pages {
-            self.meshes.remove(id);
+            self.mark_dirty(*id);
+        }
+    }
+
+    fn mark_dirty(&mut self, page: PageId) {
+        if let Some(m) = self.meshes.get_mut(&page) {
+            m.dirty = true;
         }
     }
 
@@ -342,22 +360,37 @@ impl SchreibApp {
 
     // ---------------------------------------------------------------- Striche
 
-    fn page_mesh(&mut self, index: usize) -> Option<(u64, Arc<LayeredMesh>)> {
-        let page = self.doc.pages.get(index)?;
-        let entry = self.meshes.entry(page.id).or_insert_with(|| {
-            let mut mesh = LayeredMesh::default();
-            for item in page.visible_items() {
-                let Item::Stroke(s) = item;
-                tessellate::tessellate_stroke(&mut mesh, s, TessOptions::default());
-            }
-            let revision = self.next_revision;
-            self.next_revision += 1;
-            PageMesh {
-                revision,
-                mesh: Arc::new(mesh),
-            }
+    /// Blöcke der Seite für den Renderer; geänderte Blöcke werden hier (einmal pro Frame) neu aufgebaut.
+    fn page_chunks(&mut self, index: usize) -> Vec<ChunkDraw> {
+        let Some(page) = self.doc.pages.get(index) else {
+            return Vec::new();
+        };
+        let entry = self.meshes.entry(page.id).or_insert_with(|| PageMesh {
+            dirty: true,
+            ..PageMesh::default()
         });
-        Some((entry.revision, Arc::clone(&entry.mesh)))
+        if entry.dirty {
+            let strokes: Vec<&Stroke> = page
+                .visible_items()
+                .map(|i| match i {
+                    Item::Stroke(s) => s,
+                })
+                .collect();
+            let started = Instant::now();
+            let stats = entry.chunks.sync(&strokes, &mut self.mesh_counter);
+            self.debug.last_sync = Some((stats, started.elapsed()));
+            entry.dirty = false;
+        }
+        entry
+            .chunks
+            .chunks()
+            .iter()
+            .map(|c| ChunkDraw {
+                key: c.key,
+                revision: c.revision,
+                mesh: Arc::clone(&c.mesh),
+            })
+            .collect()
     }
 
     fn units_per_screen_pt(&self) -> f32 {
@@ -373,6 +406,7 @@ impl SchreibApp {
         p: StrokePoint,
     ) {
         self.commit_stroke();
+        self.end_erase();
         let mut stabilizer = Stabilizer::new(self.settings.smoothing, self.units_per_screen_pt());
         let mut stroke = Stroke::new(self.settings.active_style());
         if let Some(first) = stabilizer.push(p) {
@@ -456,16 +490,8 @@ impl SchreibApp {
             .execute(&mut self.doc, Transaction::new(vec![change]))
         {
             Ok(_) => {
-                // Netz inkrementell erweitern statt die ganze Seite neu zu tessellieren.
-                if let Some(entry) = self.meshes.get_mut(&page_id) {
-                    tessellate::tessellate_stroke(
-                        Arc::make_mut(&mut entry.mesh),
-                        &active.stroke,
-                        TessOptions::default(),
-                    );
-                    entry.revision = self.next_revision;
-                    self.next_revision += 1;
-                }
+                // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
+                self.mark_dirty(page_id);
                 self.dirty = true;
             }
             Err(e) => self.set_status(format!("Strich konnte nicht übernommen werden: {e}"), true),
@@ -477,17 +503,27 @@ impl SchreibApp {
     fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
         self.commit_stroke();
         self.end_erase();
+        let Some(p) = self.doc.pages.get(page) else {
+            return;
+        };
+        let stroke = EraseStroke::begin(
+            p,
+            at,
+            self.settings.eraser_size * 0.5,
+            self.settings.eraser_mode,
+        );
         self.erasing = Some(EraseSession {
             page,
             source,
             pointer_id,
-            last: at,
-            originals: Vec::new(),
+            stroke,
         });
         self.erase_to(at);
     }
 
     /// Radiert von der letzten Position bis `to` (Seitenkoordinaten der Startseite).
+    /// Der Weg wird als Kapsel geprüft; die Netze werden erst beim Zeichnen
+    /// (einmal pro Frame) und nur für geänderte Blöcke neu aufgebaut.
     fn erase_to(&mut self, to: Point) {
         let Some(session) = &mut self.erasing else {
             return;
@@ -495,23 +531,12 @@ impl SchreibApp {
         let Some(page) = self.doc.pages.get_mut(session.page) else {
             return;
         };
-        let radius = self.settings.eraser_size * 0.5;
-        let mode = self.settings.eraser_mode;
-        let mut changed = false;
-        for layer in page.layers.iter_mut().filter(|l| l.visible) {
-            if let Some(new) = edit::erase_items_along(&layer.items, session.last, to, radius, mode)
-            {
-                if !session.originals.iter().any(|(id, _)| *id == layer.id) {
-                    session.originals.push((layer.id, layer.items.clone()));
-                }
-                layer.items = new;
-                changed = true;
-            }
-        }
-        session.last = to;
+        let started = Instant::now();
+        let changed = session.stroke.move_to(page, to).is_some();
+        self.debug.record_erase(started.elapsed());
         if changed {
             let id = page.id;
-            self.meshes.remove(&id);
+            self.mark_dirty(id);
         }
     }
 
@@ -522,18 +547,7 @@ impl SchreibApp {
         let Some(page) = self.doc.pages.get(session.page) else {
             return;
         };
-        let mut tx = Transaction::default();
-        for (layer_id, old) in session.originals {
-            let new = page
-                .layers
-                .iter()
-                .find(|l| l.id == layer_id)
-                .map(|l| l.items.clone())
-                .unwrap_or_default();
-            tx.changes
-                .extend(edit::replace_layer(page.id, layer_id, old, new).changes);
-        }
-        if !tx.changes.is_empty() {
+        if let Some(tx) = session.stroke.finish(page) {
             self.history.record_applied(tx);
             self.dirty = true;
         }
@@ -799,24 +813,20 @@ impl SchreibApp {
                 continue;
             };
             let paper = page.background.paper_color();
-            let key = page.id.0.as_u128();
             painter.rect_filled(
                 screen.translate(Vec2::new(2.0, 3.0)),
                 2.0,
                 Color32::from_black_alpha(60),
             );
             painter.rect_filled(screen, 0.0, Color32::from_rgb(paper.r, paper.g, paper.b));
-            if let Some((revision, mesh)) = self.page_mesh(slot.index) {
-                pages.push(PageDraw {
-                    key,
-                    revision,
-                    mesh,
-                    view: PageView {
-                        origin: self.camera.page_origin_in_canvas(slot),
-                        zoom: self.camera.zoom,
-                    },
-                });
-            }
+            let chunks = self.page_chunks(slot.index);
+            pages.push(PageDraw {
+                chunks,
+                view: PageView {
+                    origin: self.camera.page_origin_in_canvas(slot),
+                    zoom: self.camera.zoom,
+                },
+            });
         }
 
         let wet = self.active.as_ref().and_then(|a| {
