@@ -35,7 +35,9 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Tabs (umsortierbar, beim Start wieder geöffnet) | ✅ |
 | Bibliothek mit Ordnern und Vorschaubildern, Umbenennen/Verschieben/Papierkorb, Speicherordner wählbar | ✅ |
 | Autosave, Absturz-Wiederherstellung (Journal), rotierende Backups | ✅ |
-| Formerkennung, Lasso, Bilder, Text | Meilenstein 7 |
+| Formerkennung: Linie, Pfeil, Kreis, Ellipse, Dreieck, Rechteck, Vieleck (Strich zeichnen, Stift kurz halten) | ✅ |
+| Lasso: verschieben, skalieren, drehen, umfärben, kopieren, ausschneiden, einfügen, duplizieren, löschen | ✅ |
+| Bilder, Textfelder | Meilenstein 7 |
 | Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
 
 ## Bedienung
@@ -49,6 +51,8 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Neue Notiz / Öffnen / Sofort speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
 | Tab schließen / nächster / vorheriger Tab | Strg+W / Strg+Tab / Strg+Umschalt+Tab |
 | Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
+| Lasso-Auswahl kopieren / ausschneiden / einfügen / duplizieren | Strg+C / Strg+X / Strg+V / Strg+D |
+| Lasso-Auswahl löschen / aufheben | Entf / Esc |
 | Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
 | Radieren | Stift umdrehen (Radierer-Rückseite) oder Werkzeug „Radierer“ |
 | Striche löschen per Geste | Schnell hin und her über das Geschriebene kritzeln |

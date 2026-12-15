@@ -1,7 +1,7 @@
 //! Werkzeugleisten und Statusleiste.
 
 use crate::app::{PendingAction, SchreibApp};
-use crate::settings::{Preset, PreviewMode};
+use crate::settings::{Preset, PreviewMode, Tool};
 use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
 use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
 use ink_core::eraser::EraserMode;
@@ -85,7 +85,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Werkzeuge: erneutes Tippen auf das aktive Werkzeug öffnet seine Einstellungen.
         for pen in PenKind::ALL {
-            let selected = !app.settings.eraser_active && app.settings.active_pen == pen;
+            let selected = app.settings.tool == Tool::Pen && app.settings.active_pen == pen;
             let style = app
                 .settings
                 .pens
@@ -108,21 +108,21 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ));
             if resp.clicked() && !selected {
                 app.settings.active_pen = pen;
-                app.settings.eraser_active = false;
+                app.set_tool(Tool::Pen);
                 app.settings_changed();
                 egui::Popup::close_all(ui.ctx());
             } else if selected {
                 popover(&resp, |ui| pen_settings(app, ui));
             }
         }
-        let resp = icon_button(ui, Icon::Eraser, app.settings.eraser_active).on_hover_text(
+        let erasing = app.settings.tool == Tool::Eraser;
+        let resp = icon_button(ui, Icon::Eraser, erasing).on_hover_text(
             "Radierer – die Rückseite des Stifts radiert immer mit dem hier gewählten Modus",
         );
-        if resp.clicked() && !app.settings.eraser_active {
-            app.settings.eraser_active = true;
-            app.settings_changed();
+        if resp.clicked() && !erasing {
+            app.set_tool(Tool::Eraser);
             egui::Popup::close_all(ui.ctx());
-        } else if app.settings.eraser_active {
+        } else if erasing {
             popover(&resp, |ui| {
                 ui.strong("Radierer");
                 eraser_controls(app, ui);
@@ -130,10 +130,21 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 scribble_controls(app, ui);
             });
         }
+        let lasso = app.settings.tool == Tool::Lasso;
+        let resp = icon_button(ui, Icon::Lasso, lasso).on_hover_text(
+            "Lasso – einkreisen, dann verschieben, skalieren, drehen, umfärben, kopieren",
+        );
+        if resp.clicked() && !lasso {
+            app.set_tool(Tool::Lasso);
+            egui::Popup::close_all(ui.ctx());
+        }
         divider(ui);
 
-        if !app.settings.eraser_active {
+        if app.settings.tool != Tool::Eraser {
             color_row(app, ui);
+        }
+        if app.settings.tool == Tool::Lasso {
+            selection_actions(app, ui);
         }
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -458,6 +469,33 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Aktionen für die Lasso-Auswahl (die Farbpunkte färben die Auswahl um).
+fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    divider(ui);
+    let ctx = ui.ctx().clone();
+    let n = app.selection_count();
+    if n == 0 {
+        ui.weak("Zum Auswählen einkreisen");
+    } else {
+        ui.weak(format!("{n} ausgewählt"));
+        if ui.button("Kopieren").on_hover_text("Strg+C").clicked() {
+            app.copy_selection(&ctx);
+        }
+        if ui.button("Ausschneiden").on_hover_text("Strg+X").clicked() {
+            app.cut_selection(&ctx);
+        }
+        if ui.button("Duplizieren").on_hover_text("Strg+D").clicked() {
+            app.duplicate_selection();
+        }
+        if ui.button("Löschen").on_hover_text("Entf").clicked() {
+            app.delete_selection();
+        }
+    }
+    if app.clipboard_len() > 0 && ui.button("Einfügen").on_hover_text("Strg+V").clicked() {
+        app.paste_clipboard();
+    }
+}
+
 fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = ui
         .checkbox(&mut app.settings.shape_enabled, "Formen erkennen (halten)")
@@ -487,6 +525,10 @@ fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 fn set_color(app: &mut SchreibApp, c: Rgba) {
+    // Mit Lasso-Auswahl färbt die Farbe die Auswahl um, nicht den Stift.
+    if app.recolor_selection(c) {
+        return;
+    }
     let style = app.settings.active_style_mut();
     // Der Textmarker behält seine Transparenz, wenn eine deckende Favoritenfarbe gewählt wird.
     let a = if style.pen == PenKind::Highlighter && c.a == 255 {

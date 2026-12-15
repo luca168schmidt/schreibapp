@@ -88,6 +88,7 @@ pub(crate) enum Icon {
     Pencil(Color32),
     Highlighter(Color32),
     Eraser,
+    Lasso,
     More,
     Sidebar,
     Search,
@@ -252,6 +253,24 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
             let top = Rect::from_min_max(body.min, pos2(body.max.x, body.min.y + w * 0.32));
             painter.rect_filled(top, w * 0.1, Color32::from_rgb(0xF2, 0x8B, 0x9B));
             painter.rect_stroke(top, w * 0.1, s, egui::StrokeKind::Middle);
+        }
+        Icon::Lasso => {
+            let center = c - vec2(0.0, w * 0.08);
+            let mut pts = arc(center, w * 0.36, 0.0, std::f32::consts::TAU, 24);
+            for p in &mut pts {
+                p.y = center.y + (p.y - center.y) * 0.62;
+            }
+            painter.extend(Shape::dashed_line(&pts, s, w * 0.12, w * 0.08));
+            let a = pos2(c.x - w * 0.12, center.y + w * 0.22);
+            line(
+                painter,
+                &[
+                    a,
+                    pos2(a.x - w * 0.06, a.y + w * 0.16),
+                    pos2(a.x + w * 0.04, a.y + w * 0.3),
+                ],
+                s,
+            );
         }
         Icon::More => {
             for dx in [-0.3, 0.0, 0.3] {

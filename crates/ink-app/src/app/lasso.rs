@@ -1,0 +1,615 @@
+//! Lasso-Werkzeug: Auswahl einkreisen, dann verschieben, skalieren, drehen,
+//! umfärben, kopieren, ausschneiden, einfügen, duplizieren und löschen.
+//!
+//! Während des Ziehens werden die ausgewählten Elemente live im Dokument
+//! ersetzt (wie beim Radierer) und beim Loslassen als ein Undo-Schritt
+//! aufgezeichnet.
+
+use super::{InputSource, SchreibApp};
+use crate::canvas::PageSlot;
+use crate::settings::Tool;
+use egui::{Color32, Pos2, Rect, Vec2, pos2, vec2};
+use ink_core::edit;
+use ink_core::history::{Change, Transaction};
+use ink_core::selection::{self, Affine};
+use ink_core::{Item, ItemId, Point, Rgba};
+use std::collections::HashSet;
+
+/// Radius der Anfasser (Bildschirmpunkte).
+const HANDLE_R: f32 = 7.0;
+/// Trefferradius der Anfasser (größer, damit der Stift sie leicht trifft).
+const HANDLE_HIT: f32 = 16.0;
+/// Abstand des Dreh-Anfassers über der Auswahl.
+const ROTATE_OFFSET: f32 = 30.0;
+/// Rand um die Auswahl.
+const PAD: f32 = 6.0;
+/// Text, der beim Kopieren in die System-Zwischenablage gelegt wird. Strg+V
+/// erkennt daran, dass die eigene Auswahl eingefügt werden soll.
+const CLIPBOARD_MARKER: &str = "Schreibapp-Auswahl";
+
+/// Ausgewählte Elemente einer Seite.
+pub(crate) struct Selection {
+    pub(crate) page: usize,
+    pub(crate) ids: HashSet<ItemId>,
+}
+
+#[derive(Clone, Copy)]
+enum DragKind {
+    Move,
+    Scale { anchor: Point },
+    Rotate { center: Point, start_angle: f32 },
+}
+
+enum LassoState {
+    /// Lasso wird gezeichnet (Seitenkoordinaten).
+    Drawing { page: usize, points: Vec<Point> },
+    /// Auswahl wird gezogen. `originals`: (Ebene, Index, Element vor dem Ziehen).
+    Dragging {
+        kind: DragKind,
+        start: Point,
+        originals: Vec<(usize, usize, Item)>,
+    },
+}
+
+/// Laufende Lasso-Eingabe (Stift oder Maus).
+pub(super) struct LassoInput {
+    pub(super) source: InputSource,
+    pub(super) pointer_id: u32,
+    state: LassoState,
+}
+
+enum Handle {
+    Corner(usize),
+    Rotate,
+}
+
+fn elements(n: usize) -> String {
+    if n == 1 {
+        "1 Element".to_owned()
+    } else {
+        format!("{n} Elemente")
+    }
+}
+
+fn angle_of(v: Point) -> f32 {
+    v.y.atan2(v.x)
+}
+
+impl SchreibApp {
+    pub(crate) fn set_tool(&mut self, tool: Tool) {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        if tool != Tool::Lasso {
+            self.tab.selection = None;
+        }
+        if self.settings.tool != tool {
+            self.settings.tool = tool;
+            self.settings_changed();
+        }
+    }
+
+    pub(crate) fn has_selection(&self) -> bool {
+        self.tab
+            .selection
+            .as_ref()
+            .is_some_and(|s| !s.ids.is_empty())
+    }
+
+    pub(crate) fn selection_count(&self) -> usize {
+        self.tab.selection.as_ref().map_or(0, |s| s.ids.len())
+    }
+
+    pub(crate) fn clipboard_len(&self) -> usize {
+        self.clipboard.len()
+    }
+
+    /// Seite, auf der die laufende Lasso-Eingabe stattfindet.
+    pub(crate) fn lasso_page(&self) -> Option<usize> {
+        let input = self.lasso.as_ref()?;
+        match &input.state {
+            LassoState::Drawing { page, .. } => Some(*page),
+            LassoState::Dragging { .. } => self.tab.selection.as_ref().map(|s| s.page),
+        }
+    }
+
+    /// Umgebendes Rechteck der Auswahl in Seitenkoordinaten.
+    fn selection_page_rect(&self) -> Option<(usize, ink_core::Rect)> {
+        let sel = self.tab.selection.as_ref()?;
+        let page = self.tab.doc.pages.get(sel.page)?;
+        let r = selection::selection_bounds(page, &sel.ids);
+        (!r.is_empty()).then_some((sel.page, r))
+    }
+
+    fn page_to_screen(&self, canvas: Rect, slot: &PageSlot, p: Point) -> Pos2 {
+        self.tab
+            .camera
+            .doc_to_screen(canvas, slot.rect.min + vec2(p.x, p.y))
+    }
+
+    /// Auswahlrahmen auf dem Bildschirm (mit Rand).
+    fn selection_screen_rect(&self, canvas: Rect, slots: &[PageSlot]) -> Option<Rect> {
+        let (page, r) = self.selection_page_rect()?;
+        let slot = slots.get(page)?;
+        let a = self.page_to_screen(canvas, slot, r.min);
+        let b = self.page_to_screen(canvas, slot, r.max);
+        Some(Rect::from_two_pos(a, b).expand(PAD))
+    }
+
+    fn hit_handle(rect: Rect, p: Pos2) -> Option<Handle> {
+        let rot = pos2(rect.center().x, rect.top() - ROTATE_OFFSET);
+        if rot.distance(p) <= HANDLE_HIT {
+            return Some(Handle::Rotate);
+        }
+        let corners = [
+            rect.left_top(),
+            rect.right_top(),
+            rect.right_bottom(),
+            rect.left_bottom(),
+        ];
+        corners
+            .iter()
+            .position(|c| c.distance(p) <= HANDLE_HIT)
+            .map(Handle::Corner)
+    }
+
+    /// Stift/Maus setzt mit dem Lasso-Werkzeug auf.
+    pub(super) fn lasso_down(
+        &mut self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+        source: InputSource,
+        pointer_id: u32,
+    ) {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+
+        if let Some(srect) = self.selection_screen_rect(canvas, slots)
+            && let Some((page, prect)) = self.selection_page_rect()
+            && let Some(slot) = slots.get(page)
+        {
+            let pt = self.tab.camera.page_point(canvas, slot, screen);
+            let corners = [
+                prect.min,
+                Point::new(prect.max.x, prect.min.y),
+                prect.max,
+                Point::new(prect.min.x, prect.max.y),
+            ];
+            let center = (prect.min + prect.max) * 0.5;
+            let kind = match Self::hit_handle(srect, screen) {
+                Some(Handle::Corner(i)) => Some(DragKind::Scale {
+                    anchor: corners[(i + 2) % 4],
+                }),
+                Some(Handle::Rotate) => Some(DragKind::Rotate {
+                    center,
+                    start_angle: angle_of(pt - center),
+                }),
+                None => srect.contains(screen).then_some(DragKind::Move),
+            };
+            if let Some(kind) = kind {
+                let originals = self.selected_originals();
+                if !originals.is_empty() {
+                    self.lasso = Some(LassoInput {
+                        source,
+                        pointer_id,
+                        state: LassoState::Dragging {
+                            kind,
+                            start: pt,
+                            originals,
+                        },
+                    });
+                    return;
+                }
+            }
+        }
+
+        // Neues Lasso: alte Auswahl aufheben.
+        self.tab.selection = None;
+        if let Some((page, pt)) = self.tab.camera.hit_page(canvas, slots, screen) {
+            self.lasso = Some(LassoInput {
+                source,
+                pointer_id,
+                state: LassoState::Drawing {
+                    page,
+                    points: vec![pt],
+                },
+            });
+        }
+    }
+
+    fn selected_originals(&self) -> Vec<(usize, usize, Item)> {
+        let Some(sel) = &self.tab.selection else {
+            return Vec::new();
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for (li, layer) in page.layers.iter().enumerate() {
+            if !layer.visible {
+                continue;
+            }
+            for (at, item) in layer.items.iter().enumerate() {
+                if sel.ids.contains(&item.id()) {
+                    out.push((li, at, item.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// Bewegung während der Lasso-Eingabe (`pt` in Koordinaten von [`Self::lasso_page`]).
+    pub(crate) fn lasso_move(&mut self, pt: Point) {
+        let unit = self.units_per_screen_pt();
+        let Some(input) = &mut self.lasso else {
+            return;
+        };
+        match &mut input.state {
+            LassoState::Drawing { points, .. } => {
+                if points.last().is_none_or(|q| q.distance(pt) > 1.5 * unit) {
+                    points.push(pt);
+                }
+            }
+            LassoState::Dragging { kind, start, .. } => {
+                let t = match *kind {
+                    DragKind::Move => Affine::translate(pt - *start),
+                    DragKind::Scale { anchor } => {
+                        let v0 = *start - anchor;
+                        let v = pt - anchor;
+                        let len2 = v0.x * v0.x + v0.y * v0.y;
+                        let s = if len2 > f32::EPSILON {
+                            ((v.x * v0.x + v.y * v0.y) / len2).clamp(0.05, 50.0)
+                        } else {
+                            1.0
+                        };
+                        Affine::scale_about(anchor, s, s)
+                    }
+                    DragKind::Rotate {
+                        center,
+                        start_angle,
+                    } => {
+                        let mut a = angle_of(pt - center) - start_angle;
+                        // In der Nähe von Vielfachen von 90° einrasten.
+                        let quarter = std::f32::consts::FRAC_PI_2;
+                        let snapped = (a / quarter).round() * quarter;
+                        if (a - snapped).abs() < 4f32.to_radians() {
+                            a = snapped;
+                        }
+                        Affine::rotate_about(center, a)
+                    }
+                };
+                self.apply_drag(&t);
+            }
+        }
+    }
+
+    /// Ersetzt die gezogenen Elemente live durch ihre abgebildeten Kopien.
+    fn apply_drag(&mut self, t: &Affine) {
+        let Some(LassoInput {
+            state: LassoState::Dragging { originals, .. },
+            ..
+        }) = &self.lasso
+        else {
+            return;
+        };
+        let Some(sel) = &mut self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get_mut(sel.page) else {
+            return;
+        };
+        let mut ids = HashSet::with_capacity(originals.len());
+        for (li, at, orig) in originals {
+            if let Some(slot) = page.layers.get_mut(*li).and_then(|l| l.items.get_mut(*at)) {
+                // Neue ID, damit der Netz-Cache die Änderung bemerkt.
+                *slot = orig.transformed(t).with_new_id();
+                ids.insert(slot.id());
+            }
+        }
+        sel.ids = ids;
+        let id = page.id;
+        self.mark_dirty(id);
+    }
+
+    /// Stift/Maus hebt ab: Lasso auswerten bzw. Ziehen als Undo-Schritt abschließen.
+    pub(crate) fn lasso_up(&mut self) {
+        let Some(input) = self.lasso.take() else {
+            return;
+        };
+        match input.state {
+            LassoState::Drawing { page, points } => {
+                let Some(p) = self.tab.doc.pages.get(page) else {
+                    return;
+                };
+                let ids: HashSet<ItemId> = selection::lasso_hits(p, &points).into_iter().collect();
+                self.tab.selection = (!ids.is_empty()).then_some(Selection { page, ids });
+            }
+            LassoState::Dragging { originals, .. } => {
+                let Some(sel) = &self.tab.selection else {
+                    return;
+                };
+                let Some(page) = self.tab.doc.pages.get(sel.page) else {
+                    return;
+                };
+                let mut changes = Vec::new();
+                for (li, at, orig) in originals {
+                    let Some(layer) = page.layers.get(li) else {
+                        continue;
+                    };
+                    let Some(now) = layer.items.get(at) else {
+                        continue;
+                    };
+                    if *now != orig {
+                        changes.push(Change::ReplaceItem {
+                            page: page.id,
+                            layer: layer.id,
+                            at,
+                            old: orig,
+                            new: now.clone(),
+                        });
+                    }
+                }
+                if !changes.is_empty() {
+                    self.tab.history.record_applied(Transaction::new(changes));
+                    self.tab.dirty = true;
+                }
+            }
+        }
+    }
+
+    /// Färbt die Auswahl um (nur mit Lasso-Werkzeug). `false`: keine Auswahl.
+    pub(crate) fn recolor_selection(&mut self, color: Rgba) -> bool {
+        if self.settings.tool != Tool::Lasso || !self.has_selection() {
+            return false;
+        }
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return false;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return false;
+        };
+        let (tx, ids) = selection::recolor_items(page, &sel.ids, color);
+        self.execute_with_selection(tx, sel.page, ids, "Umfärben");
+        true
+    }
+
+    fn execute_with_selection(
+        &mut self,
+        tx: Transaction,
+        page: usize,
+        ids: HashSet<ItemId>,
+        what: &str,
+    ) {
+        if tx.changes.is_empty() {
+            return;
+        }
+        match self.tab.history.execute(&mut self.tab.doc, tx) {
+            Ok(pages) => {
+                self.invalidate(&pages);
+                self.tab.dirty = true;
+                self.tab.selection = (!ids.is_empty()).then_some(Selection { page, ids });
+            }
+            Err(e) => self.set_status(format!("{what} fehlgeschlagen: {e}"), true),
+        }
+    }
+
+    pub(crate) fn delete_selection(&mut self) {
+        self.lasso_up();
+        let Some(sel) = self.tab.selection.take() else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let tx = edit::remove_items(page, &sel.ids);
+        let n = tx.changes.len();
+        self.execute_with_selection(tx, sel.page, HashSet::new(), "Löschen");
+        self.set_status(format!("{} gelöscht", elements(n)), false);
+    }
+
+    pub(crate) fn copy_selection(&mut self, ctx: &egui::Context) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        self.clipboard = selection::collect_items(page, &sel.ids);
+        // Markierung in die System-Zwischenablage, damit Strg+V hier ankommt.
+        ctx.copy_text(CLIPBOARD_MARKER.to_owned());
+        let n = self.clipboard.len();
+        self.set_status(format!("{} kopiert", elements(n)), false);
+    }
+
+    pub(crate) fn cut_selection(&mut self, ctx: &egui::Context) {
+        self.copy_selection(ctx);
+        let n = self.clipboard.len();
+        self.delete_selection();
+        self.set_status(format!("{} ausgeschnitten", elements(n)), false);
+    }
+
+    pub(crate) fn duplicate_selection(&mut self) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let items = selection::collect_items(page, &sel.ids);
+        let offset = 12.0 * self.units_per_screen_pt();
+        if let Some((tx, ids)) = selection::paste_items(page, &items, Point::new(offset, offset)) {
+            let page_idx = sel.page;
+            self.execute_with_selection(tx, page_idx, ids.into_iter().collect(), "Duplizieren");
+        }
+    }
+
+    /// Fügt die kopierten Elemente in der Mitte der aktuellen Ansicht ein.
+    pub(crate) fn paste_clipboard(&mut self) {
+        if self.clipboard.is_empty() {
+            return;
+        }
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        let page_idx = self
+            .tab
+            .current_page
+            .min(self.tab.doc.pages.len().saturating_sub(1));
+        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let Some(slot) = slots.get(page_idx) else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(page_idx) else {
+            return;
+        };
+        let mut bounds = ink_core::Rect::EMPTY;
+        for it in &self.clipboard {
+            let b = it.bounds();
+            bounds.include_point(b.min);
+            bounds.include_point(b.max);
+        }
+        let canvas = self.last_canvas;
+        let target = if canvas.width() > 0.0 {
+            self.tab.camera.page_point(canvas, slot, canvas.center())
+        } else {
+            (bounds.min + bounds.max) * 0.5
+        };
+        // Nicht über den Seitenrand hinaus.
+        let pr = page.rect();
+        let half = Point::new(bounds.width() * 0.5, bounds.height() * 0.5);
+        let target = Point::new(
+            target.x.clamp(
+                half.x.min(pr.max.x * 0.5),
+                (pr.max.x - half.x).max(pr.max.x * 0.5),
+            ),
+            target.y.clamp(
+                half.y.min(pr.max.y * 0.5),
+                (pr.max.y - half.y).max(pr.max.y * 0.5),
+            ),
+        );
+        let offset = target - (bounds.min + bounds.max) * 0.5;
+        if let Some((tx, ids)) = selection::paste_items(page, &self.clipboard, offset) {
+            let n = ids.len();
+            if self.settings.tool != Tool::Lasso {
+                self.settings.tool = Tool::Lasso;
+                self.settings_changed();
+            }
+            self.execute_with_selection(tx, page_idx, ids.into_iter().collect(), "Einfügen");
+            self.set_status(format!("{} eingefügt", elements(n)), false);
+        }
+    }
+
+    /// Strg+C/X/V/D, Entf, Esc für die Auswahl. Text-Eingabefelder haben Vorrang.
+    pub(crate) fn selection_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.memory(|m| m.focused().is_some()) || self.show_library {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                egui::Event::Copy if self.has_selection() => self.copy_selection(ctx),
+                egui::Event::Cut if self.has_selection() => self.cut_selection(ctx),
+                egui::Event::Paste(text) if text.trim() == CLIPBOARD_MARKER => {
+                    self.paste_clipboard();
+                }
+                egui::Event::Key {
+                    key: egui::Key::Delete | egui::Key::Backspace,
+                    pressed: true,
+                    ..
+                } if self.has_selection() => self.delete_selection(),
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                } => {
+                    self.lasso_up();
+                    self.tab.selection = None;
+                }
+                egui::Event::Key {
+                    key: egui::Key::D,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.command && self.has_selection() => self.duplicate_selection(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Lasso-Linie, Auswahlrahmen und Anfasser über der Seite.
+    pub(crate) fn lasso_overlay(
+        &mut self,
+        painter: &egui::Painter,
+        canvas: Rect,
+        slots: &[PageSlot],
+    ) {
+        let accent = crate::theme::ACCENT;
+        if let Some(LassoInput {
+            state: LassoState::Drawing { page, points },
+            ..
+        }) = &self.lasso
+            && let Some(slot) = slots.get(*page)
+            && points.len() > 1
+        {
+            let pts: Vec<Pos2> = points
+                .iter()
+                .map(|p| self.page_to_screen(canvas, slot, *p))
+                .collect();
+            let s = egui::Stroke::new(1.6, accent);
+            painter.extend(egui::Shape::dashed_line(&pts, s, 6.0, 4.0));
+            if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
+                painter.line_segment([*b, *a], egui::Stroke::new(1.0, accent.gamma_multiply(0.4)));
+            }
+            return;
+        }
+        let Some(r) = self.selection_screen_rect(canvas, slots) else {
+            // Auswahl leer geworden (z. B. durch Rückgängig).
+            if self.tab.selection.is_some() && self.lasso.is_none() {
+                self.tab.selection = None;
+            }
+            return;
+        };
+        painter.rect_filled(r, 4.0, accent.gamma_multiply(0.06));
+        let border = [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+            r.left_top(),
+        ];
+        painter.extend(egui::Shape::dashed_line(
+            &border,
+            egui::Stroke::new(1.4, accent),
+            6.0,
+            4.0,
+        ));
+        let rot = pos2(r.center().x, r.top() - ROTATE_OFFSET);
+        painter.line_segment(
+            [pos2(r.center().x, r.top()), rot],
+            egui::Stroke::new(1.2, accent),
+        );
+        let handle = egui::Stroke::new(1.6, accent);
+        for c in [
+            r.left_top(),
+            r.right_top(),
+            r.right_bottom(),
+            r.left_bottom(),
+        ] {
+            painter.circle(c, HANDLE_R, Color32::WHITE, handle);
+        }
+        painter.circle(rot, HANDLE_R, Color32::WHITE, handle);
+        // Dreh-Symbol: kleiner Bogen im Anfasser.
+        let arc: Vec<Pos2> = (0..=10)
+            .map(|i| {
+                let t = -2.6 + 3.8 * i as f32 / 10.0;
+                rot + Vec2::angled(t) * (HANDLE_R * 0.5)
+            })
+            .collect();
+        painter.add(egui::Shape::line(arc, egui::Stroke::new(1.2, accent)));
+    }
+}

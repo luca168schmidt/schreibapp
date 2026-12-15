@@ -1,0 +1,480 @@
+//! Lasso-Auswahl und Bearbeitung ausgewählter Elemente (verschieben,
+//! skalieren, drehen, umfärben, kopieren, einfügen, löschen).
+//!
+//! Alle Bearbeitungen liefern eine [`Transaction`], damit sie wie jede andere
+//! Aktion rückgängig gemacht werden können.
+
+use crate::color::Rgba;
+use crate::document::{Item, Page};
+use crate::geom::{Point, Rect};
+use crate::history::{Change, Transaction};
+use crate::id::ItemId;
+use std::collections::HashSet;
+
+/// Affine 2D-Abbildung: `x' = a·x + c·y + tx`, `y' = b·x + d·y + ty`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Affine {
+    pub a: f32,
+    pub b: f32,
+    pub c: f32,
+    pub d: f32,
+    pub tx: f32,
+    pub ty: f32,
+}
+
+impl Default for Affine {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Affine {
+    pub const IDENTITY: Self = Self {
+        a: 1.0,
+        b: 0.0,
+        c: 0.0,
+        d: 1.0,
+        tx: 0.0,
+        ty: 0.0,
+    };
+
+    #[must_use]
+    pub fn translate(v: Point) -> Self {
+        Self {
+            tx: v.x,
+            ty: v.y,
+            ..Self::IDENTITY
+        }
+    }
+
+    /// Skalierung um den Punkt `center`.
+    #[must_use]
+    pub fn scale_about(center: Point, sx: f32, sy: f32) -> Self {
+        Self {
+            a: sx,
+            d: sy,
+            tx: center.x - sx * center.x,
+            ty: center.y - sy * center.y,
+            ..Self::IDENTITY
+        }
+    }
+
+    /// Drehung um `center` (Bogenmaß, im Uhrzeigersinn bei y nach unten).
+    #[must_use]
+    pub fn rotate_about(center: Point, angle: f32) -> Self {
+        let (s, c) = angle.sin_cos();
+        Self {
+            a: c,
+            b: s,
+            c: -s,
+            d: c,
+            tx: center.x - c * center.x + s * center.y,
+            ty: center.y - s * center.x - c * center.y,
+        }
+    }
+
+    /// Erst `self`, dann `next` anwenden.
+    #[must_use]
+    pub fn then(self, next: Self) -> Self {
+        Self {
+            a: next.a * self.a + next.c * self.b,
+            b: next.b * self.a + next.d * self.b,
+            c: next.a * self.c + next.c * self.d,
+            d: next.b * self.c + next.d * self.d,
+            tx: next.a * self.tx + next.c * self.ty + next.tx,
+            ty: next.b * self.tx + next.d * self.ty + next.ty,
+        }
+    }
+
+    #[must_use]
+    pub fn apply(&self, p: Point) -> Point {
+        Point::new(
+            self.a * p.x + self.c * p.y + self.tx,
+            self.b * p.x + self.d * p.y + self.ty,
+        )
+    }
+
+    /// Mittlerer Skalierungsfaktor (für Strichbreiten).
+    #[must_use]
+    pub fn mean_scale(&self) -> f32 {
+        (self.a * self.d - self.b * self.c).abs().sqrt()
+    }
+
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        let e = 1e-6;
+        (self.a - 1.0).abs() < e
+            && self.b.abs() < e
+            && self.c.abs() < e
+            && (self.d - 1.0).abs() < e
+            && self.tx.abs() < e
+            && self.ty.abs() < e
+    }
+}
+
+impl Item {
+    /// Kopie des Elements, abgebildet mit `t`.
+    #[must_use]
+    pub fn transformed(&self, t: &Affine) -> Self {
+        match self {
+            Self::Stroke(s) => {
+                let mut s = s.clone();
+                for p in &mut s.points {
+                    let q = t.apply(p.pos());
+                    p.x = q.x;
+                    p.y = q.y;
+                }
+                let k = t.mean_scale();
+                if k.is_finite() && k > 0.0 {
+                    s.style.width = (s.style.width * k).clamp(0.05, 500.0);
+                }
+                Self::Stroke(s)
+            }
+        }
+    }
+
+    /// Kopie in neuer Farbe; die Deckkraft (z. B. Textmarker) bleibt erhalten.
+    #[must_use]
+    pub fn recolored(&self, color: Rgba) -> Self {
+        match self {
+            Self::Stroke(s) => {
+                let mut s = s.clone();
+                s.style.color = Rgba {
+                    a: s.style.color.a,
+                    ..color
+                };
+                Self::Stroke(s)
+            }
+        }
+    }
+
+    /// Kopie mit neuer ID (zum Einfügen/Duplizieren).
+    #[must_use]
+    pub fn with_new_id(&self) -> Self {
+        match self {
+            Self::Stroke(s) => {
+                let mut s = s.clone();
+                s.id = ItemId::new();
+                Self::Stroke(s)
+            }
+        }
+    }
+
+    /// Liegt das Element innerhalb des Lassos?
+    fn inside_lasso(&self, lasso: &[Point], lasso_bounds: &Rect) -> bool {
+        if !self.bounds().intersects(lasso_bounds) {
+            return false;
+        }
+        match self {
+            Self::Stroke(s) => {
+                if s.points.is_empty() {
+                    return false;
+                }
+                // Großteil der Punkte im Lasso: kleine Überstände sind erlaubt.
+                let inside = s
+                    .points
+                    .iter()
+                    .filter(|p| point_in_polygon(p.pos(), lasso))
+                    .count();
+                inside as f32 >= LASSO_MIN_INSIDE * s.points.len() as f32
+            }
+        }
+    }
+}
+
+/// Anteil der Punkte eines Strichs, die im Lasso liegen müssen.
+const LASSO_MIN_INSIDE: f32 = 0.6;
+
+/// Gerade-Ungerade-Regel; der Polygonzug wird implizit geschlossen.
+#[must_use]
+pub fn point_in_polygon(p: Point, poly: &[Point]) -> bool {
+    let n = poly.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let (a, b) = (poly[i], poly[j]);
+        if (a.y > p.y) != (b.y > p.y) {
+            let x = (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x;
+            if p.x < x {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// IDs der sichtbaren Elemente innerhalb des Lassos (unten nach oben).
+#[must_use]
+pub fn lasso_hits(page: &Page, lasso: &[Point]) -> Vec<ItemId> {
+    if lasso.len() < 3 {
+        return Vec::new();
+    }
+    let mut bounds = Rect::EMPTY;
+    for &p in lasso {
+        bounds.include_point(p);
+    }
+    page.visible_items()
+        .filter(|it| it.inside_lasso(lasso, &bounds))
+        .map(Item::id)
+        .collect()
+}
+
+/// Umgebendes Rechteck der ausgewählten Elemente.
+#[must_use]
+pub fn selection_bounds(page: &Page, ids: &HashSet<ItemId>) -> Rect {
+    let mut r = Rect::EMPTY;
+    for it in page.visible_items().filter(|it| ids.contains(&it.id())) {
+        let b = it.bounds();
+        if !b.is_empty() {
+            r.include_point(b.min);
+            r.include_point(b.max);
+        }
+    }
+    r
+}
+
+/// Kopien der ausgewählten Elemente in Zeichenreihenfolge.
+#[must_use]
+pub fn collect_items(page: &Page, ids: &HashSet<ItemId>) -> Vec<Item> {
+    page.visible_items()
+        .filter(|it| ids.contains(&it.id()))
+        .cloned()
+        .collect()
+}
+
+/// Ersetzt jedes ausgewählte Element durch `f(element)` (ein Undo-Schritt).
+///
+/// Geänderte Elemente bekommen eine neue ID: Der Netz-Cache erkennt Änderungen
+/// an der ID, und auch Rückgängig stellt so die alte ID (und damit das alte
+/// Netz) wieder her. Liefert die Transaktion und die IDs der Auswahl danach.
+fn map_items(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    f: impl Fn(&Item) -> Item,
+) -> (Transaction, HashSet<ItemId>) {
+    let mut changes = Vec::new();
+    let mut after = HashSet::new();
+    for layer in &page.layers {
+        for (at, item) in layer.items.iter().enumerate() {
+            if !ids.contains(&item.id()) {
+                continue;
+            }
+            let new = f(item);
+            if new == *item {
+                after.insert(item.id());
+                continue;
+            }
+            let new = new.with_new_id();
+            after.insert(new.id());
+            changes.push(Change::ReplaceItem {
+                page: page.id,
+                layer: layer.id,
+                at,
+                old: item.clone(),
+                new,
+            });
+        }
+    }
+    (Transaction::new(changes), after)
+}
+
+/// Verschiebt/skaliert/dreht die Auswahl.
+#[must_use]
+pub fn transform_items(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    t: &Affine,
+) -> (Transaction, HashSet<ItemId>) {
+    if t.is_identity() {
+        return (Transaction::default(), ids.clone());
+    }
+    map_items(page, ids, |it| it.transformed(t))
+}
+
+/// Färbt die Auswahl um.
+#[must_use]
+pub fn recolor_items(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    color: Rgba,
+) -> (Transaction, HashSet<ItemId>) {
+    map_items(page, ids, |it| it.recolored(color))
+}
+
+/// Fügt Kopien von `items` (neue IDs, um `offset` verschoben) oben auf der Seite
+/// ein. Liefert die Transaktion und die IDs der eingefügten Elemente.
+#[must_use]
+pub fn paste_items(
+    page: &Page,
+    items: &[Item],
+    offset: Point,
+) -> Option<(Transaction, Vec<ItemId>)> {
+    let layer = page.layers.last()?;
+    if items.is_empty() {
+        return None;
+    }
+    let t = Affine::translate(offset);
+    let new: Vec<Item> = items
+        .iter()
+        .map(|it| it.transformed(&t).with_new_id())
+        .collect();
+    let ids = new.iter().map(Item::id).collect();
+    let tx = Transaction::new(vec![Change::InsertItems {
+        page: page.id,
+        layer: layer.id,
+        at: layer.items.len(),
+        items: new,
+    }]);
+    Some((tx, ids))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::document::Document;
+    use crate::history::History;
+    use crate::stroke::{Stroke, StrokePoint, StrokeStyle};
+
+    fn stroke(pts: &[(f32, f32)]) -> Item {
+        let mut s = Stroke::new(StrokeStyle::default());
+        for &(x, y) in pts {
+            s.points.push(StrokePoint {
+                x,
+                y,
+                pressure: 0.5,
+                tilt_x: 0,
+                tilt_y: 0,
+                t_ms: 0,
+            });
+        }
+        Item::Stroke(s)
+    }
+
+    fn doc_with(items: Vec<Item>) -> Document {
+        let mut doc = Document::default();
+        if doc.pages.is_empty() {
+            doc.pages.push(Page::default());
+        }
+        doc.pages[0].active_layer_mut().items = items;
+        doc
+    }
+
+    fn square(x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Point> {
+        vec![
+            Point::new(x0, y0),
+            Point::new(x1, y0),
+            Point::new(x1, y1),
+            Point::new(x0, y1),
+        ]
+    }
+
+    #[test]
+    fn affine_compose_and_rotate() {
+        let c = Point::new(10.0, 10.0);
+        let r = Affine::rotate_about(c, std::f32::consts::FRAC_PI_2);
+        let p = r.apply(Point::new(20.0, 10.0));
+        assert!(
+            (p.x - 10.0).abs() < 1e-4 && (p.y - 20.0).abs() < 1e-4,
+            "{p:?}"
+        );
+        let t = Affine::translate(Point::new(5.0, 0.0)).then(Affine::scale_about(c, 2.0, 2.0));
+        let q = t.apply(Point::new(10.0, 10.0));
+        assert!(
+            (q.x - 20.0).abs() < 1e-4 && (q.y - 10.0).abs() < 1e-4,
+            "{q:?}"
+        );
+        assert!((Affine::scale_about(c, 2.0, 2.0).mean_scale() - 2.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn lasso_selects_mostly_enclosed_strokes() {
+        let inside = stroke(&[(20.0, 20.0), (40.0, 30.0), (50.0, 40.0)]);
+        let poking_out = stroke(&[
+            (30.0, 30.0),
+            (60.0, 30.0),
+            (110.0, 30.0),
+            (120.0, 30.0),
+            (125.0, 30.0),
+        ]);
+        let outside = stroke(&[(200.0, 200.0), (220.0, 210.0)]);
+        let ids: Vec<_> = [&inside, &poking_out, &outside]
+            .iter()
+            .map(|i| i.id())
+            .collect();
+        let doc = doc_with(vec![inside, poking_out, outside]);
+        let hits = lasso_hits(&doc.pages[0], &square(0.0, 0.0, 100.0, 100.0));
+        assert_eq!(hits, vec![ids[0]]);
+        // Großzügiges Lasso nimmt auch den überstehenden Strich mit.
+        let hits = lasso_hits(&doc.pages[0], &square(0.0, 0.0, 130.0, 100.0));
+        assert_eq!(hits, vec![ids[0], ids[1]]);
+    }
+
+    #[test]
+    fn transform_recolor_and_undo() {
+        let a = stroke(&[(0.0, 0.0), (10.0, 0.0)]);
+        let b = stroke(&[(50.0, 50.0), (60.0, 50.0)]);
+        let ida = a.id();
+        let mut doc = doc_with(vec![a, b.clone()]);
+        let before = doc.clone();
+        let ids: HashSet<_> = [ida].into_iter().collect();
+        let mut history = History::default();
+
+        let t = Affine::translate(Point::new(5.0, 7.0)).then(Affine::scale_about(
+            Point::new(5.0, 7.0),
+            2.0,
+            2.0,
+        ));
+        let (tx, ids) = transform_items(&doc.pages[0], &ids, &t);
+        assert_eq!(tx.changes.len(), 1);
+        assert!(!ids.contains(&ida), "neue ID nach Änderung");
+        assert!(history.execute(&mut doc, tx).is_ok());
+        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0];
+        assert_eq!((s.points[1].x, s.points[1].y), (25.0, 7.0));
+        assert!((s.style.width - StrokeStyle::default().width * 2.0).abs() < 1e-4);
+        assert_eq!(
+            doc.pages[0].layers[0].items[1], b,
+            "nicht ausgewählt bleibt gleich"
+        );
+
+        let red = Rgba::rgb(200, 0, 0);
+        let (tx, _) = recolor_items(&doc.pages[0], &ids, red);
+        assert!(history.execute(&mut doc, tx).is_ok());
+        let Item::Stroke(s) = &doc.pages[0].layers[0].items[0];
+        assert_eq!((s.style.color.r, s.style.color.g), (200, 0));
+
+        assert!(matches!(history.undo(&mut doc), Some(Ok(_))));
+        assert!(matches!(history.undo(&mut doc), Some(Ok(_))));
+        assert_eq!(doc, before);
+    }
+
+    #[test]
+    fn paste_creates_new_ids_on_top() {
+        let a = stroke(&[(0.0, 0.0), (10.0, 0.0)]);
+        let mut doc = doc_with(vec![a.clone()]);
+        let ids: HashSet<_> = [a.id()].into_iter().collect();
+        let copied = collect_items(&doc.pages[0], &ids);
+        let Some((tx, new_ids)) = paste_items(&doc.pages[0], &copied, Point::new(20.0, 20.0))
+        else {
+            panic!("einfügen");
+        };
+        let mut history = History::default();
+        assert!(history.execute(&mut doc, tx).is_ok());
+        let items = &doc.pages[0].layers[0].items;
+        assert_eq!(items.len(), 2);
+        assert_ne!(new_ids[0], a.id());
+        assert_eq!(items[1].id(), new_ids[0]);
+        assert_eq!(items[1].bounds().min.x, a.bounds().min.x + 20.0);
+    }
+
+    #[test]
+    fn lasso_ignores_hidden_layers() {
+        let a = stroke(&[(10.0, 10.0), (20.0, 20.0)]);
+        let mut doc = doc_with(vec![a]);
+        doc.pages[0].layers[0].visible = false;
+        assert!(lasso_hits(&doc.pages[0], &square(0.0, 0.0, 50.0, 50.0)).is_empty());
+    }
+}

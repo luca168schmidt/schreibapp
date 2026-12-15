@@ -1,7 +1,9 @@
 //! Hauptfenster der Schreibapp.
 
+mod lasso;
+
 use crate::canvas::{self, Camera, PageSlot};
-use crate::settings::{PreviewMode, Settings};
+use crate::settings::{PreviewMode, Settings, Tool};
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
 use ink_core::edit;
@@ -111,6 +113,8 @@ pub(crate) struct DocTab {
     last_change: Instant,
     /// Ein Speichern läuft im Hintergrund.
     saving: bool,
+    /// Lasso-Auswahl.
+    selection: Option<lasso::Selection>,
 }
 
 impl DocTab {
@@ -127,6 +131,7 @@ impl DocTab {
             page_selection: BTreeSet::new(),
             select_anchor: None,
             live_bg: pages::BackgroundPreview::default(),
+            selection: None,
             scroll_target: None,
             journal: None,
             last_change: Instant::now(),
@@ -212,6 +217,12 @@ pub struct SchreibApp {
     pub(crate) pen_backend: String,
     active: Option<ActiveStroke>,
     erasing: Option<EraseSession>,
+    /// Laufende Lasso-Eingabe (Lasso zeichnen oder Auswahl ziehen).
+    lasso: Option<lasso::LassoInput>,
+    /// Kopierte Elemente (Lasso).
+    clipboard: Vec<Item>,
+    /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
+    last_canvas: Rect,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -301,6 +312,9 @@ impl SchreibApp {
             pen_backend,
             active: None,
             erasing: None,
+            lasso: None,
+            clipboard: Vec::new(),
+            last_canvas: Rect::NOTHING,
             eraser_hover: None,
             mesh_counter: Counter::default(),
             apply_to_all: false,
@@ -748,6 +762,7 @@ impl SchreibApp {
     fn leave_tab(&mut self) {
         self.commit_stroke();
         self.end_erase();
+        self.lasso_up();
         self.finish_background_preview();
         if self.tab.dirty {
             self.save_now();
@@ -1212,6 +1227,7 @@ impl SchreibApp {
         self.finish_background_preview();
         self.commit_stroke();
         self.end_erase();
+        self.lasso_up();
         match self.tab.history.undo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -1225,6 +1241,7 @@ impl SchreibApp {
 
     pub(crate) fn redo(&mut self) {
         self.finish_background_preview();
+        self.lasso_up();
         match self.tab.history.redo(&mut self.tab.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -1493,7 +1510,7 @@ impl SchreibApp {
 
     /// Soll ein Kontakt radieren? Stift-Rückseite oder gewähltes Radierer-Werkzeug.
     fn wants_erase(&self, eraser_tip: bool) -> bool {
-        eraser_tip || self.settings.eraser_active
+        eraser_tip || self.settings.tool == Tool::Eraser
     }
 
     // ---------------------------------------------------------------- Eingabe
@@ -1522,11 +1539,21 @@ impl SchreibApp {
                 }
             }
             let screen = Pos2::new(s.pos_px[0] / ppp, s.pos_px[1] / ppp);
-            let eraser_cursor = s.eraser || self.settings.eraser_active;
+            let eraser_cursor = s.eraser || self.settings.tool == Tool::Eraser;
             match s.phase {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    if !s.eraser && self.settings.tool == Tool::Lasso {
+                        self.lasso_down(
+                            canvas_rect,
+                            slots,
+                            screen,
+                            InputSource::NativePen,
+                            s.pointer_id,
+                        );
+                        continue;
+                    }
                     let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen)
                     else {
                         continue;
@@ -1539,6 +1566,21 @@ impl SchreibApp {
                     }
                 }
                 PenPhase::Move | PenPhase::Up | PenPhase::Cancel => {
+                    if let Some(l) = &self.lasso
+                        && l.source == InputSource::NativePen
+                        && l.pointer_id == s.pointer_id
+                    {
+                        if s.phase == PenPhase::Move
+                            && let Some(slot) = self.lasso_page().and_then(|p| slots.get(p))
+                        {
+                            let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
+                            self.lasso_move(pt);
+                        }
+                        if s.phase != PenPhase::Move {
+                            self.lasso_up();
+                        }
+                        continue;
+                    }
                     if let Some(e) = &self.erasing
                         && e.source == InputSource::NativePen
                         && e.pointer_id == s.pointer_id
@@ -1606,8 +1648,13 @@ impl SchreibApp {
                             || self.touch_active
                             || self.active.is_some()
                             || self.erasing.is_some()
+                            || self.lasso.is_some()
                             || !response.hovered()
                         {
+                            continue;
+                        }
+                        if self.settings.tool == Tool::Lasso {
+                            self.lasso_down(canvas_rect, slots, pos, InputSource::Pointer, 0);
                             continue;
                         }
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
@@ -1636,9 +1683,26 @@ impl SchreibApp {
                         .is_some_and(|e| e.source == InputSource::Pointer)
                     {
                         self.end_erase();
+                    } else if self
+                        .lasso
+                        .as_ref()
+                        .is_some_and(|l| l.source == InputSource::Pointer)
+                    {
+                        self.lasso_up();
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if self
+                        .lasso
+                        .as_ref()
+                        .is_some_and(|l| l.source == InputSource::Pointer)
+                    {
+                        if let Some(slot) = self.lasso_page().and_then(|p| slots.get(p)) {
+                            let pt = self.tab.camera.page_point(canvas_rect, slot, pos);
+                            self.lasso_move(pt);
+                        }
+                        continue;
+                    }
                     if let Some(e) = &self.erasing
                         && e.source == InputSource::Pointer
                     {
@@ -1661,6 +1725,13 @@ impl SchreibApp {
                 }
                 egui::Event::PointerGone => {
                     if self
+                        .lasso
+                        .as_ref()
+                        .is_some_and(|l| l.source == InputSource::Pointer)
+                    {
+                        self.lasso_up();
+                    }
+                    if self
                         .active
                         .as_ref()
                         .is_some_and(|a| a.source == InputSource::Pointer)
@@ -1681,7 +1752,7 @@ impl SchreibApp {
 
         // Radierer-Cursor für die Maus.
         if self.pen.is_none() || !self.pen.as_ref().is_some_and(PenInput::pen_in_range) {
-            self.eraser_hover = if self.settings.eraser_active {
+            self.eraser_hover = if self.settings.tool == Tool::Eraser {
                 response.hover_pos()
             } else {
                 None
@@ -1730,6 +1801,7 @@ impl SchreibApp {
         let ctx = ui.ctx().clone();
         let canvas_rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(canvas_rect, Sense::click_and_drag());
+        self.last_canvas = canvas_rect;
         let slots = canvas::layout_pages(&self.tab.doc);
         let doc_size = canvas::document_size(&slots);
 
@@ -1903,6 +1975,7 @@ impl SchreibApp {
                 ui.visuals().error_fg_color,
             );
         }
+        self.lasso_overlay(&painter, canvas_rect, &slots);
         self.eraser_preview(&ctx, canvas_rect);
     }
 
@@ -2060,6 +2133,7 @@ impl SchreibApp {
         use egui::{Key, KeyboardShortcut, Modifiers};
         let cmd = |k| KeyboardShortcut::new(Modifiers::COMMAND, k);
         let cmd_shift = |k| KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, k);
+        self.selection_shortcuts(ctx);
         // Längere Kombinationen zuerst prüfen, sonst gewinnt Strg+S vor Strg+Umschalt+S.
         if ctx.input_mut(|i| i.consume_shortcut(&cmd_shift(Key::S))) {
             self.save(true);

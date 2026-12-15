@@ -39,6 +39,14 @@ pub enum Change {
         old: Background,
         new: Background,
     },
+    /// Ersetzt das Element an Position `at` (Lasso: verschieben, drehen, umfärben …).
+    ReplaceItem {
+        page: PageId,
+        layer: LayerId,
+        at: usize,
+        old: Item,
+        new: Item,
+    },
     /// Wechselt das Format einer Seite.
     SetPageSize {
         page: PageId,
@@ -72,6 +80,19 @@ impl Change {
                 at,
                 items,
             },
+            Self::ReplaceItem {
+                page,
+                layer,
+                at,
+                old,
+                new,
+            } => Self::ReplaceItem {
+                page,
+                layer,
+                at,
+                old: new,
+                new: old,
+            },
             Self::InsertPage { at, page } => Self::RemovePage { at, page },
             Self::RemovePage { at, page } => Self::InsertPage { at, page },
             Self::MovePage { from, to } => Self::MovePage { from: to, to: from },
@@ -93,6 +114,7 @@ impl Change {
         match self {
             Self::InsertItems { page, .. }
             | Self::RemoveItems { page, .. }
+            | Self::ReplaceItem { page, .. }
             | Self::SetBackground { page, .. }
             | Self::SetPageSize { page, .. } => Some(*page),
             Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
@@ -109,9 +131,9 @@ impl Change {
 
     fn apply(&self, doc: &mut Document) -> Result<(), HistoryError> {
         let (page_id, layer_id) = match self {
-            Self::InsertItems { page, layer, .. } | Self::RemoveItems { page, layer, .. } => {
-                (*page, *layer)
-            }
+            Self::InsertItems { page, layer, .. }
+            | Self::RemoveItems { page, layer, .. }
+            | Self::ReplaceItem { page, layer, .. } => (*page, *layer),
             Self::InsertPage { at, page } => {
                 if *at > doc.pages.len() {
                     return Err(HistoryError::OutOfRange);
@@ -165,6 +187,13 @@ impl Change {
                     return Err(HistoryError::OutOfRange);
                 }
                 layer.items.drain(*at..end);
+            }
+            Self::ReplaceItem { at, old, new, .. } => {
+                let slot = layer.items.get_mut(*at).ok_or(HistoryError::OutOfRange)?;
+                if slot.id() != old.id() {
+                    return Err(HistoryError::OutOfRange);
+                }
+                *slot = new.clone();
             }
             _ => {}
         }

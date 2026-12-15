@@ -17,6 +17,7 @@ pub mod outline;
 pub mod pages;
 pub mod paper;
 pub mod scribble;
+pub mod selection;
 pub mod shapes;
 pub mod smoothing;
 pub mod stroke;

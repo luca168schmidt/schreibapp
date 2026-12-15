@@ -16,11 +16,25 @@ use crate::geom::Point;
 /// Erkannte Form in Seitenkoordinaten.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {
-    Line { a: Point, b: Point },
-    Arrow { a: Point, b: Point, head: f32 },
-    Ellipse { center: Point, rx: f32, ry: f32, angle: f32 },
+    Line {
+        a: Point,
+        b: Point,
+    },
+    Arrow {
+        a: Point,
+        b: Point,
+        head: f32,
+    },
+    Ellipse {
+        center: Point,
+        rx: f32,
+        ry: f32,
+        angle: f32,
+    },
     /// Geschlossenes Vieleck (Dreieck, Rechteck …), Ecken in Zeichenreihenfolge.
-    Polygon { corners: Vec<Point> },
+    Polygon {
+        corners: Vec<Point>,
+    },
 }
 
 impl Shape {
@@ -464,7 +478,8 @@ fn fit_polygon(pts: &[Point], diag: f32, tol: f32) -> Option<(Shape, f32)> {
 
 /// Viereck mit Winkeln nahe 90° → exaktes Rechteck (achsparallel, wenn fast gerade).
 fn rectify(c: Vec<Point>) -> Vec<Point> {
-    let near_right = (0..4).all(|i| (angle_at(c[(i + 3) % 4], c[i], c[(i + 1) % 4]) - 90.0).abs() < 18.0);
+    let near_right =
+        (0..4).all(|i| (angle_at(c[(i + 3) % 4], c[i], c[(i + 1) % 4]) - 90.0).abs() < 18.0);
     if !near_right {
         return c;
     }
@@ -506,9 +521,17 @@ fn rectify(c: Vec<Point>) -> Vec<Point> {
     };
     let local = [
         (sx0, sy0),
-        if (cross > 0.0) == (sx0 * sy0 > 0.0) { (-sx0, sy0) } else { (sx0, -sy0) },
+        if (cross > 0.0) == (sx0 * sy0 > 0.0) {
+            (-sx0, sy0)
+        } else {
+            (sx0, -sy0)
+        },
         (-sx0, -sy0),
-        if (cross > 0.0) == (sx0 * sy0 > 0.0) { (sx0, -sy0) } else { (-sx0, sy0) },
+        if (cross > 0.0) == (sx0 * sy0 > 0.0) {
+            (sx0, -sy0)
+        } else {
+            (-sx0, sy0)
+        },
     ];
     local
         .iter()
@@ -574,7 +597,10 @@ mod tests {
         let pts = wobble(circle(100.0, 100.0, 90.0, 40.0, 1.0), 1.0);
         match recognize(&pts, 0.5) {
             Some(Shape::Ellipse { rx, ry, angle, .. }) => {
-                assert!((rx - 90.0).abs() < 6.0 && (ry - 40.0).abs() < 6.0, "{rx} {ry}");
+                assert!(
+                    (rx - 90.0).abs() < 6.0 && (ry - 40.0).abs() < 6.0,
+                    "{rx} {ry}"
+                );
                 assert!(angle.abs() < 1e-3);
             }
             other => panic!("{other:?}"),
@@ -584,7 +610,10 @@ mod tests {
     #[test]
     fn rectangle_triangle_and_polygon() {
         let pts = wobble(
-            poly(&[(0.0, 0.0), (150.0, 3.0), (152.0, 90.0), (2.0, 88.0)], true),
+            poly(
+                &[(0.0, 0.0), (150.0, 3.0), (152.0, 90.0), (2.0, 88.0)],
+                true,
+            ),
             1.0,
         );
         match recognize(&pts, 0.5) {
@@ -597,7 +626,13 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let pts = poly(
-            &[(0.0, 50.0), (50.0, 0.0), (120.0, 10.0), (140.0, 80.0), (60.0, 120.0)],
+            &[
+                (0.0, 50.0),
+                (50.0, 0.0),
+                (120.0, 10.0),
+                (140.0, 80.0),
+                (60.0, 120.0),
+            ],
             true,
         );
         match recognize(&pts, 0.5) {
@@ -611,7 +646,13 @@ mod tests {
         // Schaft, Schenkel 1, zurück zur Spitze, Schenkel 2.
         let pts = wobble(
             poly(
-                &[(0.0, 100.0), (200.0, 100.0), (175.0, 85.0), (200.0, 100.0), (175.0, 115.0)],
+                &[
+                    (0.0, 100.0),
+                    (200.0, 100.0),
+                    (175.0, 85.0),
+                    (200.0, 100.0),
+                    (175.0, 115.0),
+                ],
                 false,
             ),
             0.6,
@@ -647,7 +688,10 @@ mod tests {
         let arc = circle(0.0, 0.0, 50.0, 50.0, 0.5);
         assert!(!matches!(recognize(&arc, 0.5), Some(Shape::Ellipse { .. })));
         // Zu klein.
-        assert_eq!(recognize(&poly(&[(0.0, 0.0), (5.0, 1.0)], false), 0.5), None);
+        assert_eq!(
+            recognize(&poly(&[(0.0, 0.0), (5.0, 1.0)], false), 0.5),
+            None
+        );
     }
 
     #[test]

@@ -26,8 +26,8 @@ pub struct Settings {
     pub favorites: Vec<Rgba>,
     pub presets: Vec<Preset>,
     pub show_diagnostics: bool,
-    /// Radierer statt Stift als aktives Werkzeug.
-    pub eraser_active: bool,
+    /// Aktives Werkzeug (Stift, Radierer, Lasso …).
+    pub tool: Tool,
     /// Zuletzt gewählter Radiermodus (gilt auch für die Stift-Rückseite).
     pub eraser_mode: EraserMode,
     /// Durchmesser des Radierers in Punkt.
@@ -72,6 +72,16 @@ pub const DEFAULT_PREDICT_MS: f32 = 24.0;
 /// Aktueller Stand von [`Settings::preview_rev`].
 pub const PREVIEW_REV: u32 = 1;
 
+/// Aktives Werkzeug der Werkzeugleiste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tool {
+    #[default]
+    Pen,
+    Eraser,
+    Lasso,
+}
+
 /// Wie der Radierer-Kreis angezeigt wird.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -115,7 +125,7 @@ impl Default for Settings {
             ],
             presets: Vec::new(),
             show_diagnostics: false,
-            eraser_active: false,
+            tool: Tool::Pen,
             eraser_mode: EraserMode::Partial,
             eraser_size: 8.0,
             scribble_enabled: true,

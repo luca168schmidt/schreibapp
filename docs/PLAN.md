@@ -489,3 +489,11 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - Formen bleiben normale Striche (gleicher Stift, Farbe, mittlerer Druck). Radierer, Export, Undo und später das Lasso funktionieren damit ohne Sonderfälle. Ein Undo nimmt den ganzen Strich zurück.
 - Nach dem Einrasten folgt der Strich dem Stift nicht mehr. Glättung und Durchstreichen-Geste werden für eingerastete Formen übersprungen.
 - Einstellbar im Stift-Popover: „Formen erkennen (halten)“ (Standard an) und Toleranz (Standard 50 %).
+
+**Lasso**
+- Eigenes Werkzeug in der Werkzeugleiste (neben dem Radierer). Die Stift-Rückseite radiert auch im Lasso-Modus.
+- Ein Strich gilt als ausgewählt, wenn mindestens 60 % seiner Punkte im Lasso liegen (kleine Überstände sind erlaubt, gestreifte Nachbarn nicht).
+- Auswahl: Innen ziehen = verschieben, Ecken = proportional skalieren (gegenüberliegende Ecke bleibt fest, Strichbreite skaliert mit), runder Anfasser oben = drehen (rastet bei Vielfachen von 90° ein). Außerhalb tippen = neue Auswahl.
+- Aktionen stehen in der Werkzeugleiste statt in einem schwebenden Menü: Auf dem Surface fängt die Zeichenfläche den Stift ab, Knöpfe über der Seite wären mit dem Stift nicht erreichbar. Die Farbpunkte färben im Lasso-Modus die Auswahl um (Deckkraft des Textmarkers bleibt).
+- Tastatur: Strg+C/X/V, Strg+D (duplizieren), Entf/Rücktaste, Esc. Weil egui Strg+V nur bei Text in der Zwischenablage meldet, legt Kopieren den Text „Schreibapp-Auswahl“ in die Windows-Zwischenablage. Einfügen setzt die Elemente in die Mitte der aktuellen Ansicht.
+- Geänderte Elemente bekommen eine neue ID (neue Änderungsart `ReplaceItem`), damit der Netz-Cache die Änderung erkennt. Ziehen wird live angewendet und beim Loslassen als ein Undo-Schritt gespeichert.
