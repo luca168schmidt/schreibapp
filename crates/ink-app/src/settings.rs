@@ -41,7 +41,16 @@ pub struct Settings {
     pub preview: PreviewMode,
     /// Vorhersage der Stiftposition in ms (nur `PreviewMode::Prognose`).
     pub predict_ms: f32,
+    /// Stand der Vorschau-Abstimmung. Ältere Dateien (0) werden einmalig auf
+    /// die gemessenen Werte gehoben, danach gilt die Wahl des Nutzers.
+    #[serde(default)]
+    pub preview_rev: u32,
 }
+
+/// Vorhersage-Vorlauf, aus Lucas Latenz-Messung abgeleitet (Anzeige-Weg ≈ 25 ms).
+pub const DEFAULT_PREDICT_MS: f32 = 24.0;
+/// Aktueller Stand von [`Settings::preview_rev`].
+pub const PREVIEW_REV: u32 = 1;
 
 /// Wie der Radierer-Kreis angezeigt wird.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -93,7 +102,8 @@ impl Default for Settings {
             scribble_sensitivity: 0.5,
             show_sidebar: true,
             preview: PreviewMode::default(),
-            predict_ms: 16.0,
+            predict_ms: DEFAULT_PREDICT_MS,
+            preview_rev: PREVIEW_REV,
         }
     }
 }
@@ -142,6 +152,16 @@ impl Settings {
 
     /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
     fn sanitize(&mut self) {
+        if self.preview_rev < PREVIEW_REV {
+            self.preview = PreviewMode::Prognose;
+            self.predict_ms = DEFAULT_PREDICT_MS;
+            self.preview_rev = PREVIEW_REV;
+        }
+        self.predict_ms = if self.predict_ms.is_finite() {
+            self.predict_ms.clamp(0.0, 60.0)
+        } else {
+            DEFAULT_PREDICT_MS
+        };
         self.smoothing = if self.smoothing.is_finite() {
             self.smoothing.clamp(0.0, 1.0)
         } else {
@@ -208,6 +228,25 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn old_preview_settings_are_migrated_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"preview":"overlay","predict_ms":16.0}"#).unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.preview, PreviewMode::Prognose);
+        assert_eq!(s.predict_ms, DEFAULT_PREDICT_MS);
+        assert_eq!(s.preview_rev, PREVIEW_REV);
+        // Danach bleibt eine eigene Wahl erhalten.
+        let mut own = s.clone();
+        own.preview = PreviewMode::Overlay;
+        own.predict_ms = 10.0;
+        own.save(&path).unwrap();
+        let again = Settings::load(&path);
+        assert_eq!(again.preview, PreviewMode::Overlay);
+        assert_eq!(again.predict_ms, 10.0);
+    }
 
     #[test]
     fn roundtrip_and_missing_file() {

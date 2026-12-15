@@ -318,13 +318,21 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
   Bedarf (z. B. sehr große Endlos-Seiten) kann später ein Grid ergänzt werden.
 - Kein eigener Worker-Thread: Die Arbeit pro Frame liegt unter 2 ms (Messung auf dem Surface).
 
-**Radierer-Vorschau**
-- Beim **Schweben** (Stift oder Maus) wird die Vorschau als **runder Systemzeiger** gezeigt
-  (Windows zeichnet ihn an der aktuellsten Position, ohne auf das App-Rendering zu warten).
-- Beim **Radieren mit Kontakt** wird der Zeiger ausgeblendet und der Kreis als Overlay im selben
-  Frame wie das Radierergebnis gezeichnet, damit Kreis und radierte Stelle exakt übereinstimmen.
-- Kreise über 240 px und andere Plattformen: immer Overlay. Andere Werkzeuge haben bisher keine
-  Vorschau; sobald eine dazukommt, nutzt sie denselben Weg (`PenInput::set_cursor`).
+**Radierer-Vorschau** (überarbeitet nach Lucas Latenz-Messung, 15.12.2026)
+- Ursprünglich: runder Systemzeiger beim Schweben. **Verworfen**: Das Protokoll zeigte, dass
+  Windows während des Stift-Schwebens kein `WM_SETCURSOR` schickt (740 gesehen, 0 angewendet),
+  der runde Zeiger also nie wirkte. Bleibt nur als umschaltbare Option „Systemzeiger“.
+- Messung: Stift ~266 Punkte/s, ~200 Frames/s, Kreisposition beim Zeichnen ~3 ms alt, Übergabe an
+  die GPU nach ~4 ms. Die App-Pipeline ist also schnell; der sichtbare Rest (~25–40 ms) liegt im
+  Anzeigeweg (60-Hz-Display, DWM-Komposition, Scanout, Digitizer) und ist von der App nicht kürzbar.
+- **Standard jetzt: „Overlay + Vorhersage“**: Kreis von der App an der neuesten Stiftposition,
+  beim Schweben um **24 ms** anhand der Geschwindigkeit (letzte 50 ms) vorausberechnet, höchstens
+  **80 physische Pixel**. Werte per Simulation auf Lucas Daten gewählt (mittlerer Abstand Kreis ↔
+  Stift bei 25 ms Anzeigeweg: 43,5 px → ~21 px). Luca hat diese Variante als beste empfunden.
+- Beim **Radieren mit Kontakt** keine Vorhersage, damit Kreis und radierte Stelle übereinstimmen.
+- Alte Einstellungsdateien werden einmalig auf diese Werte gehoben (`preview_rev`), danach bleibt
+  die eigene Wahl in der Statusleiste erhalten.
+- Das Latenz-Protokoll bleibt als Diagnose (`SCHREIBAPP_LATENZ=1`, `tools/latenz-messen.cmd`).
 
 **Meilenstein 4**
 - **Aktuelle Seite** = Seite in der Mitte der Ansicht. Das Menü „Seite …“ wirkt auf sie oder,

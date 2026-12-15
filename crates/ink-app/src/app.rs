@@ -1044,7 +1044,8 @@ impl SchreibApp {
         {
             let lead = self.settings.predict_ms.clamp(0.0, 60.0);
             let mut d = Vec2::new(v[0], v[1]) * lead / ppp;
-            let max = 40.0 / ppp;
+            // Höchstens 80 physische Pixel voraus (aus der Messung: bester Kompromiss).
+            let max = 80.0 / ppp;
             if d.length() > max {
                 d = d.normalized() * max;
             }
