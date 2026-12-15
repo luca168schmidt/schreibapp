@@ -1,0 +1,16 @@
+[package]
+name = "ink-render"
+description = "GPU-Renderer (wgpu) für die Schreibfläche der Schreibapp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ink-core.workspace = true
+egui-wgpu.workspace = true
+egui.workspace = true
+bytemuck.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

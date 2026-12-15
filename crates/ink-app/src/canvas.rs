@@ -1,0 +1,198 @@
+//! Ansicht der Schreibfläche: Seitenlayout, Zoom/Scroll und Koordinaten.
+//!
+//! Koordinatensysteme:
+//! - **Seite**: PDF-Punkte relativ zur linken oberen Ecke einer Seite.
+//! - **Dokument**: alle Seiten untereinander, in Punkten, mit Abstand.
+//! - **Bildschirm**: egui-Punkte im Fenster.
+
+use egui::{Pos2, Rect, Vec2};
+use ink_core::{Document, Point};
+
+/// Abstand zwischen Seiten und zum Rand in Dokument-Punkten.
+pub const PAGE_GAP: f32 = 24.0;
+pub const MIN_ZOOM: f32 = 0.1;
+pub const MAX_ZOOM: f32 = 8.0;
+
+/// Lage einer Seite im Dokument (Dokument-Punkte).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PageSlot {
+    pub index: usize,
+    pub rect: Rect,
+}
+
+/// Seiten untereinander, horizontal zentriert.
+#[must_use]
+pub fn layout_pages(doc: &Document) -> Vec<PageSlot> {
+    let max_w = doc.pages.iter().map(|p| p.size.dimensions().0).fold(0.0_f32, f32::max);
+    let mut y = PAGE_GAP;
+    doc.pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let (w, h) = page.size.dimensions();
+            let x = PAGE_GAP + (max_w - w) * 0.5;
+            let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
+            y += h + PAGE_GAP;
+            PageSlot { index, rect }
+        })
+        .collect()
+}
+
+/// Gesamtgröße des Dokuments inklusive Rändern.
+#[must_use]
+pub fn document_size(slots: &[PageSlot]) -> Vec2 {
+    let w = slots.iter().map(|s| s.rect.max.x).fold(0.0_f32, f32::max) + PAGE_GAP;
+    let h = slots.last().map_or(PAGE_GAP, |s| s.rect.max.y + PAGE_GAP);
+    Vec2::new(w, h)
+}
+
+/// Kamera: welcher Dokumentpunkt liegt wo auf dem Bildschirm.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Camera {
+    /// Bildschirmposition des Dokument-Ursprungs relativ zur linken oberen Ecke der Fläche.
+    pub offset: Vec2,
+    /// Bildschirm-Punkte pro Dokument-Punkt.
+    pub zoom: f32,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self { offset: Vec2::ZERO, zoom: 1.0 }
+    }
+}
+
+impl Camera {
+    #[must_use]
+    pub fn doc_to_screen(&self, canvas: Rect, p: Pos2) -> Pos2 {
+        canvas.min + self.offset + p.to_vec2() * self.zoom
+    }
+
+    #[must_use]
+    pub fn screen_to_doc(&self, canvas: Rect, p: Pos2) -> Pos2 {
+        ((p - canvas.min - self.offset) / self.zoom).to_pos2()
+    }
+
+    /// Zoomt so, dass der Bildschirmpunkt `anchor` an derselben Dokumentstelle bleibt.
+    pub fn zoom_around(&mut self, canvas: Rect, anchor: Pos2, factor: f32) {
+        let before = self.screen_to_doc(canvas, anchor);
+        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        let after = self.doc_to_screen(canvas, before);
+        self.offset += anchor - after;
+    }
+
+    /// Passt die Seitenbreite in die Fläche ein und scrollt nach oben.
+    pub fn fit_width(&mut self, canvas: Rect, doc_size: Vec2) {
+        if doc_size.x <= 0.0 || canvas.width() <= 0.0 {
+            return;
+        }
+        self.zoom = (canvas.width() / doc_size.x).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.offset = Vec2::ZERO;
+        self.clamp(canvas, doc_size);
+    }
+
+    /// Verhindert, dass das Dokument ganz aus dem Bild gescrollt wird.
+    pub fn clamp(&mut self, canvas: Rect, doc_size: Vec2) {
+        let scaled = doc_size * self.zoom;
+        for axis in 0..2 {
+            let view = canvas.size()[axis];
+            let content = scaled[axis];
+            self.offset[axis] = if content <= view {
+                // Kleiner als die Fläche: zentrieren.
+                (view - content) * 0.5
+            } else {
+                self.offset[axis].clamp(view - content, 0.0)
+            };
+        }
+    }
+
+    /// Zuordnung eines Bildschirmpunkts zu Seite und Seitenkoordinate.
+    #[must_use]
+    pub fn hit_page(&self, canvas: Rect, slots: &[PageSlot], screen: Pos2) -> Option<(usize, Point)> {
+        let d = self.screen_to_doc(canvas, screen);
+        slots
+            .iter()
+            .find(|s| s.rect.contains(d))
+            .map(|s| (s.index, Point::new(d.x - s.rect.min.x, d.y - s.rect.min.y)))
+    }
+
+    /// Seitenkoordinate eines Bildschirmpunkts bezogen auf eine bestimmte Seite
+    /// (auch außerhalb der Seite, z. B. wenn ein Strich über den Rand läuft).
+    #[must_use]
+    pub fn page_point(&self, canvas: Rect, slot: &PageSlot, screen: Pos2) -> Point {
+        let d = self.screen_to_doc(canvas, screen);
+        Point::new(d.x - slot.rect.min.x, d.y - slot.rect.min.y)
+    }
+
+    /// Position der Seitenecke relativ zur Fläche (für den Renderer).
+    #[must_use]
+    pub fn page_origin_in_canvas(&self, slot: &PageSlot) -> [f32; 2] {
+        let o = self.offset + slot.rect.min.to_vec2() * self.zoom;
+        [o.x, o.y]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ink_core::document::{Page, PageSize};
+    use ink_core::paper::Background;
+
+    fn canvas() -> Rect {
+        Rect::from_min_size(Pos2::new(100.0, 50.0), Vec2::new(800.0, 600.0))
+    }
+
+    #[test]
+    fn roundtrip_screen_doc() {
+        let mut cam = Camera { offset: Vec2::new(10.0, -40.0), zoom: 1.7 };
+        let p = Pos2::new(345.0, 222.0);
+        let back = cam.doc_to_screen(canvas(), cam.screen_to_doc(canvas(), p));
+        assert!((back - p).length() < 1e-3);
+        cam.zoom_around(canvas(), p, 2.0);
+        let back = cam.doc_to_screen(canvas(), cam.screen_to_doc(canvas(), p));
+        assert!((back - p).length() < 1e-3);
+    }
+
+    #[test]
+    fn zoom_keeps_anchor_fixed() {
+        let mut cam = Camera::default();
+        let anchor = Pos2::new(400.0, 300.0);
+        let before = cam.screen_to_doc(canvas(), anchor);
+        cam.zoom_around(canvas(), anchor, 3.0);
+        let after = cam.screen_to_doc(canvas(), anchor);
+        assert!((before - after).length() < 1e-3);
+        cam.zoom_around(canvas(), anchor, 1000.0);
+        assert!((cam.zoom - MAX_ZOOM).abs() < 1e-6);
+    }
+
+    #[test]
+    fn pages_stack_vertically_and_hit() {
+        let mut doc = Document::new("t");
+        doc.pages.push(Page::new(PageSize::A5, Background::default()));
+        let slots = layout_pages(&doc);
+        assert_eq!(slots.len(), 2);
+        assert!(slots[1].rect.min.y > slots[0].rect.max.y);
+        // A5 ist schmaler und wird zentriert.
+        assert!(slots[1].rect.min.x > slots[0].rect.min.x);
+        let cam = Camera::default();
+        let c = canvas();
+        let inside = cam.doc_to_screen(c, slots[1].rect.min + Vec2::new(10.0, 20.0));
+        let (idx, pt) = cam.hit_page(c, &slots, inside).unwrap();
+        assert_eq!(idx, 1);
+        assert!((pt.x - 10.0).abs() < 1e-3 && (pt.y - 20.0).abs() < 1e-3);
+        let gap = cam.doc_to_screen(c, Pos2::new(1.0, 1.0));
+        assert!(cam.hit_page(c, &slots, gap).is_none());
+    }
+
+    #[test]
+    fn fit_width_and_clamp() {
+        let doc = Document::new("t");
+        let slots = layout_pages(&doc);
+        let size = document_size(&slots);
+        let mut cam = Camera::default();
+        cam.fit_width(canvas(), size);
+        assert!((size.x * cam.zoom - canvas().width()).abs() < 1e-2);
+        cam.offset.y = 10_000.0;
+        cam.clamp(canvas(), size);
+        assert!(cam.offset.y <= 0.0);
+    }
+}

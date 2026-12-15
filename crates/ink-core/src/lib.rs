@@ -1,0 +1,19 @@
+//! Kernlogik der Schreibapp: Datenmodell, Geometrie und Tessellierung.
+//!
+//! Diese Crate kennt weder GUI noch GPU noch Dateisystem und ist dadurch
+//! vollständig mit Unit-Tests abdeckbar.
+
+pub mod color;
+pub mod document;
+pub mod geom;
+pub mod id;
+pub mod paper;
+pub mod stroke;
+pub mod tessellate;
+
+pub use color::Rgba;
+pub use document::{Document, Item, Layer, Page, PageSize};
+pub use geom::{Point, Rect};
+pub use id::{ItemId, PageId};
+pub use paper::{Background, PaperKind, PaperTemplate};
+pub use stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};

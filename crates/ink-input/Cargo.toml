@@ -1,0 +1,26 @@
+[package]
+name = "ink-input"
+description = "Stifteingabe der Schreibapp: Druck, Neigung, Radierer (Windows Pointer API)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crossbeam-channel.workspace = true
+raw-window-handle.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_UI_Input_Pointer",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Controls",
+    "Win32_Devices_Display",
+]
+
+[lints]
+workspace = true

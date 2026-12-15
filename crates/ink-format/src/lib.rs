@@ -1,0 +1,390 @@
+//! Dateiformat `.snote` (Version 1).
+//!
+//! Ein `.snote` ist ein ZIP-Archiv:
+//!
+//! ```text
+//! mimetype                   "application/x-schreibapp-note", unkomprimiert, erste Datei
+//! manifest.json              Formatkennung, Version, Seitenreihenfolge
+//! document.json              Titel, Seiten-Metadaten (Größe, Hintergrund, Ebenen ohne Inhalt)
+//! pages/<page-id>.msgpack    Elemente (Striche …) einer Seite als MessagePack
+//! ```
+//!
+//! Siehe `docs/FILEFORMAT.md` für die vollständige Beschreibung.
+
+use ink_core::document::{Item, Layer, Page, PageSize};
+use ink_core::id::{DocumentId, LayerId, PageId};
+use ink_core::paper::Background;
+use ink_core::Document;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs::File;
+use std::io::{self, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use zip::write::SimpleFileOptions;
+use zip::{CompressionMethod, ZipArchive, ZipWriter};
+
+/// Dateiendung ohne Punkt.
+pub const EXTENSION: &str = "snote";
+pub const MIMETYPE: &str = "application/x-schreibapp-note";
+pub const FORMAT_NAME: &str = "schreibapp";
+/// Aktuelle Formatversion. Ältere Versionen werden beim Laden migriert,
+/// neuere abgelehnt.
+pub const FORMAT_VERSION: u32 = 1;
+
+#[derive(Debug, thiserror::Error)]
+pub enum FormatError {
+    #[error("Ein-/Ausgabefehler: {0}")]
+    Io(#[from] io::Error),
+    #[error("Datei ist kein gültiges Archiv: {0}")]
+    Zip(#[from] zip::result::ZipError),
+    #[error("Ungültige JSON-Daten in {file}: {source}")]
+    Json { file: String, source: serde_json::Error },
+    #[error("Ungültige Seitendaten in {file}: {source}")]
+    Decode { file: String, source: rmp_serde::decode::Error },
+    #[error("Seitendaten konnten nicht kodiert werden: {0}")]
+    Encode(#[from] rmp_serde::encode::Error),
+    #[error("Keine Schreibapp-Datei (Kennung {0:?})")]
+    WrongFormat(String),
+    #[error("Die Datei wurde mit einer neueren Version erstellt (Format {found}, unterstützt bis {supported}). Bitte die App aktualisieren.")]
+    TooNew { found: u32, supported: u32 },
+    #[error("Pflichtdatei fehlt im Archiv: {0}")]
+    Missing(String),
+    #[error("Seite {0} ist im Manifest aufgeführt, aber nicht im Dokument beschrieben")]
+    UnknownPage(PageId),
+}
+
+pub type Result<T> = std::result::Result<T, FormatError>;
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Manifest {
+    format: String,
+    version: u32,
+    #[serde(default)]
+    app_version: String,
+    page_order: Vec<PageId>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct DocumentMeta {
+    id: DocumentId,
+    title: String,
+    pages: Vec<PageMeta>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct PageMeta {
+    id: PageId,
+    size: PageSize,
+    #[serde(default)]
+    background: Background,
+    layers: Vec<LayerMeta>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct LayerMeta {
+    id: LayerId,
+    name: String,
+    #[serde(default = "yes")]
+    visible: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// Inhalt einer Seitendatei: Elemente je Ebene, in derselben Reihenfolge wie in `document.json`.
+#[derive(Debug, Serialize, Deserialize)]
+struct PageContent {
+    layers: Vec<Vec<Item>>,
+}
+
+fn page_path(id: PageId) -> String {
+    format!("pages/{id}.msgpack")
+}
+
+/// Schreibt ein Dokument in einen beliebigen Schreiber.
+pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
+    let mut zip = ZipWriter::new(writer);
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+
+    zip.start_file("mimetype", stored)?;
+    zip.write_all(MIMETYPE.as_bytes())?;
+
+    let manifest = Manifest {
+        format: FORMAT_NAME.to_owned(),
+        version: FORMAT_VERSION,
+        app_version: env!("CARGO_PKG_VERSION").to_owned(),
+        page_order: doc.pages.iter().map(|p| p.id).collect(),
+    };
+    zip.start_file("manifest.json", deflated)?;
+    serde_json::to_writer_pretty(&mut zip, &manifest)
+        .map_err(|source| FormatError::Json { file: "manifest.json".into(), source })?;
+
+    let meta = DocumentMeta {
+        id: doc.id,
+        title: doc.title.clone(),
+        pages: doc
+            .pages
+            .iter()
+            .map(|p| PageMeta {
+                id: p.id,
+                size: p.size,
+                background: p.background.clone(),
+                layers: p
+                    .layers
+                    .iter()
+                    .map(|l| LayerMeta { id: l.id, name: l.name.clone(), visible: l.visible })
+                    .collect(),
+            })
+            .collect(),
+    };
+    zip.start_file("document.json", deflated)?;
+    serde_json::to_writer_pretty(&mut zip, &meta)
+        .map_err(|source| FormatError::Json { file: "document.json".into(), source })?;
+
+    for page in &doc.pages {
+        let content = PageContent { layers: page.layers.iter().map(|l| l.items.clone()).collect() };
+        zip.start_file(page_path(page.id), deflated)?;
+        rmp_serde::encode::write_named(&mut zip, &content)?;
+    }
+
+    Ok(zip.finish()?)
+}
+
+fn read_entry<R: Read + Seek>(zip: &mut ZipArchive<R>, name: &str) -> Result<Vec<u8>> {
+    let mut f = match zip.by_name(name) {
+        Ok(f) => f,
+        Err(zip::result::ZipError::FileNotFound) => return Err(FormatError::Missing(name.to_owned())),
+        Err(e) => return Err(e.into()),
+    };
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    Ok(buf)
+}
+
+fn parse_json<T: for<'de> Deserialize<'de>>(bytes: &[u8], file: &str) -> Result<T> {
+    serde_json::from_slice(bytes).map_err(|source| FormatError::Json { file: file.to_owned(), source })
+}
+
+/// Liest ein Dokument aus einem beliebigen Leser.
+pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
+    let mut zip = ZipArchive::new(reader)?;
+
+    let mime = read_entry(&mut zip, "mimetype")?;
+    if mime != MIMETYPE.as_bytes() {
+        return Err(FormatError::WrongFormat(String::from_utf8_lossy(&mime).into_owned()));
+    }
+
+    let manifest: Manifest = parse_json(&read_entry(&mut zip, "manifest.json")?, "manifest.json")?;
+    if manifest.format != FORMAT_NAME {
+        return Err(FormatError::WrongFormat(manifest.format));
+    }
+    if manifest.version > FORMAT_VERSION {
+        return Err(FormatError::TooNew { found: manifest.version, supported: FORMAT_VERSION });
+    }
+    // Hier werden künftig Migrationen v1 → v2 → … eingehängt.
+
+    let meta: DocumentMeta = parse_json(&read_entry(&mut zip, "document.json")?, "document.json")?;
+    let mut metas: HashMap<PageId, PageMeta> = meta.pages.into_iter().map(|p| (p.id, p)).collect();
+
+    let mut pages = Vec::with_capacity(manifest.page_order.len());
+    for id in manifest.page_order {
+        let pm = metas.remove(&id).ok_or(FormatError::UnknownPage(id))?;
+        let file = page_path(id);
+        let bytes = read_entry(&mut zip, &file)?;
+        let content: PageContent =
+            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode { file: file.clone(), source })?;
+        let mut items_per_layer = content.layers.into_iter();
+        let layers = pm
+            .layers
+            .into_iter()
+            .map(|lm| Layer {
+                id: lm.id,
+                name: lm.name,
+                visible: lm.visible,
+                items: items_per_layer.next().unwrap_or_default(),
+            })
+            .collect();
+        pages.push(Page { id: pm.id, size: pm.size, background: pm.background, layers });
+    }
+
+    Ok(Document { id: meta.id, title: meta.title, pages })
+}
+
+fn tmp_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".tmp");
+    PathBuf::from(s)
+}
+
+/// Speichert atomar: erst in `<datei>.tmp` schreiben und synchronisieren,
+/// dann umbenennen. Bei einem Absturz bleibt die alte Datei unversehrt.
+pub fn save(doc: &Document, path: &Path) -> Result<()> {
+    let tmp = tmp_path(path);
+    let result = (|| -> Result<()> {
+        let file = File::create(&tmp)?;
+        let file = write_to(doc, io::BufWriter::new(file))?;
+        let file = file.into_inner().map_err(io::IntoInnerError::into_error)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+pub fn load(path: &Path) -> Result<Document> {
+    let file = File::open(path)?;
+    read_from(io::BufReader::new(file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ink_core::paper::{PaperKind, PaperTemplate};
+    use ink_core::stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};
+    use ink_core::Rgba;
+    use std::io::Cursor;
+
+    fn sample_doc() -> Document {
+        let mut doc = Document::new("Mathe – Übung 3");
+        let mut s = Stroke::new(StrokeStyle {
+            pen: PenKind::Ballpoint,
+            color: Rgba::rgb(200, 10, 10),
+            width: 1.5,
+            pressure_sensitivity: 0.3,
+        });
+        for i in 0..50 {
+            let mut p = StrokePoint::new(i as f32, (i as f32 * 0.3).sin() * 10.0, 0.5);
+            p.tilt_x = -30;
+            p.t_ms = i * 4;
+            s.push(p, 0.0);
+        }
+        doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+        let mut second = Page::new(
+            PageSize::A5,
+            Background::Paper(PaperTemplate { kind: PaperKind::Grid, spacing_mm: 5.0, ..Default::default() }),
+        );
+        second.layers.push(Layer { name: "Notizen".into(), visible: false, ..Default::default() });
+        doc.pages.push(second);
+        doc
+    }
+
+    fn roundtrip(doc: &Document) -> Document {
+        let buf = write_to(doc, Cursor::new(Vec::new())).unwrap();
+        read_from(Cursor::new(buf.into_inner())).unwrap()
+    }
+
+    #[test]
+    fn roundtrip_in_memory() {
+        let doc = sample_doc();
+        assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_empty_document() {
+        let mut doc = Document::new("leer");
+        doc.pages.clear();
+        assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_file_is_atomic() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.snote");
+        let doc = sample_doc();
+        save(&doc, &path).unwrap();
+        assert!(!tmp_path(&path).exists());
+        assert_eq!(load(&path).unwrap(), doc);
+        // Überschreiben funktioniert ebenfalls.
+        let mut doc2 = doc.clone();
+        doc2.title = "neu".into();
+        save(&doc2, &path).unwrap();
+        assert_eq!(load(&path).unwrap().title, "neu");
+    }
+
+    #[test]
+    fn mimetype_is_first_and_stored() {
+        let buf = write_to(&sample_doc(), Cursor::new(Vec::new())).unwrap().into_inner();
+        let mut zip = ZipArchive::new(Cursor::new(buf)).unwrap();
+        let f = zip.by_index(0).unwrap();
+        assert_eq!(f.name().unwrap(), "mimetype");
+        assert_eq!(f.compression(), CompressionMethod::Stored);
+    }
+
+    /// Baut ein Archiv mit frei wählbarem Inhalt für Fehlerfälle.
+    fn archive(entries: &[(&str, &str)]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in entries {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(content.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn rejects_newer_version() {
+        let buf = archive(&[
+            ("mimetype", MIMETYPE),
+            ("manifest.json", r#"{"format":"schreibapp","version":99,"page_order":[]}"#),
+        ]);
+        match read_from(Cursor::new(buf)) {
+            Err(FormatError::TooNew { found: 99, supported }) => assert_eq!(supported, FORMAT_VERSION),
+            other => panic!("unerwartet: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn rejects_foreign_files() {
+        let buf = archive(&[("mimetype", "application/epub+zip")]);
+        assert!(matches!(read_from(Cursor::new(buf)), Err(FormatError::WrongFormat(_))));
+        assert!(matches!(read_from(Cursor::new(b"kein zip".to_vec())), Err(FormatError::Zip(_))));
+    }
+
+    #[test]
+    fn reports_missing_page_file() {
+        let doc = sample_doc();
+        let id = doc.pages[0].id;
+        let manifest = format!(r#"{{"format":"schreibapp","version":1,"page_order":["{id}"]}}"#);
+        let document = format!(
+            r#"{{"id":"{}","title":"x","pages":[{{"id":"{id}","size":{{"type":"a4"}},"layers":[]}}]}}"#,
+            doc.id
+        );
+        let buf = archive(&[("mimetype", MIMETYPE), ("manifest.json", &manifest), ("document.json", &document)]);
+        match read_from(Cursor::new(buf)) {
+            Err(FormatError::Missing(name)) => assert_eq!(name, page_path(id)),
+            other => panic!("unerwartet: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ignores_unknown_fields_for_forward_compat() {
+        let doc = Document::new("x");
+        let buf = write_to(&doc, Cursor::new(Vec::new())).unwrap().into_inner();
+        // Manifest mit zusätzlichem Feld neu schreiben.
+        let mut src = ZipArchive::new(Cursor::new(buf)).unwrap();
+        let mut entries = Vec::new();
+        for i in 0..src.len() {
+            let mut f = src.by_index(i).unwrap();
+            let mut data = Vec::new();
+            f.read_to_end(&mut data).unwrap();
+            entries.push((f.name().unwrap().into_owned(), data));
+        }
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, mut data) in entries {
+            if name == "manifest.json" {
+                let mut v: serde_json::Value = serde_json::from_slice(&data).unwrap();
+                v["zukunft"] = serde_json::json!(true);
+                data = serde_json::to_vec(&v).unwrap();
+            }
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(&data).unwrap();
+        }
+        let buf = zip.finish().unwrap().into_inner();
+        assert_eq!(read_from(Cursor::new(buf)).unwrap(), doc);
+    }
+}

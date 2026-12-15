@@ -1,0 +1,27 @@
+[package]
+name = "ink-app"
+description = "Schreibapp – Handschrift-Notizen mit Stift"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "schreibapp"
+
+[[bin]]
+name = "schreibapp"
+path = "src/main.rs"
+
+[dependencies]
+ink-core.workspace = true
+ink-format.workspace = true
+ink-input.workspace = true
+ink-render.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+rfd.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
