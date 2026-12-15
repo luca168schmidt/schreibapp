@@ -14,8 +14,8 @@ mod service;
 pub use engine::{Engine, PdfInfo, PixelRegion, SearchHit};
 pub use export::ExportOptions;
 pub use service::{
-    ExportKind, MAX_LEVEL, MIN_LEVEL, PdfService, ServiceEvent, TILE_PX, TileImage, TileKey,
-    level_for, tiles_for,
+    ExportKind, MAX_LEVEL, MIN_LEVEL, PdfService, ServiceEvent, TILE_PX, Thumbnail, TileImage,
+    TileKey, level_for, tiles_for,
 };
 
 use pdfium_render::prelude::*;

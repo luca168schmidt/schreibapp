@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 ink-core.workspace = true
+ink-format.workspace = true
 pdfium-render = { version = "0.9.7", default-features = false, features = ["image_latest", "pdfium_latest", "thread_safe"] }
 thiserror.workspace = true
 tracing.workspace = true

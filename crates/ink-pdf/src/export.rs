@@ -77,6 +77,36 @@ impl Engine {
 
     /// Rendert eine Seite des Dokuments (wie im Export) als PNG mit `dpi`.
     pub fn export_png(&mut self, doc: &Document, page_index: usize, dpi: f32) -> Result<Vec<u8>> {
+        let image = self.render_page(doc, page_index, dpi.clamp(36.0, 1200.0) / 72.0)?;
+        let mut png = Vec::new();
+        image
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .map_err(|e| PdfError::Image(e.to_string()))?;
+        Ok(png)
+    }
+
+    /// Vorschaubild einer Seite mit `width_px` Pixeln Breite (RGBA).
+    pub fn thumbnail(
+        &mut self,
+        doc: &Document,
+        page_index: usize,
+        width_px: u32,
+    ) -> Result<image::RgbaImage> {
+        let page = doc.pages.get(page_index).ok_or(PdfError::NoSuchPage(
+            u32::try_from(page_index).unwrap_or(u32::MAX),
+        ))?;
+        let (w, _) = page.size.dimensions();
+        let scale = (width_px as f32 / w.max(1.0)).clamp(0.01, 4.0);
+        Ok(self.render_page(doc, page_index, scale)?.to_rgba8())
+    }
+
+    /// Seite wie im Export (Papier, Muster, PDF, Striche) als Bild; `scale` in Pixel je Punkt.
+    fn render_page(
+        &mut self,
+        doc: &Document,
+        page_index: usize,
+        scale: f32,
+    ) -> Result<image::DynamicImage> {
         let bytes = self.export_pdf(
             doc,
             &ExportOptions {
@@ -89,15 +119,10 @@ impl Engine {
             .map_err(|e| PdfError::Pdfium(format!("{e:?}")))?;
         let page = pdf.pages().get(0)?;
         let config = PdfRenderConfig::new()
-            .scale_page_by_factor(dpi.clamp(36.0, 1200.0) / 72.0)
+            .scale_page_by_factor(scale)
             .set_clear_color(PdfColor::WHITE)
             .render_annotations(true);
-        let image = page.render_with_config(&config)?.as_image()?;
-        let mut png = Vec::new();
-        image
-            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .map_err(|e| PdfError::Image(e.to_string()))?;
-        Ok(png)
+        Ok(page.render_with_config(&config)?.as_image()?)
     }
 }
 

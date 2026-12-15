@@ -131,6 +131,19 @@ pub enum ServiceEvent {
         query: String,
         hits: Vec<(AssetId, SearchHit)>,
     },
+    /// Vorschaubild der ersten Seite einer Notiz (Bibliothek).
+    Thumbnail {
+        file: PathBuf,
+        result: std::result::Result<Thumbnail, String>,
+    },
+}
+
+/// Vorschaubild als RGBA-Pixel.
+#[derive(Debug, Clone)]
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
 }
 
 /// Was exportiert werden soll.
@@ -151,6 +164,11 @@ enum Cmd {
     Search {
         assets: Vec<Asset>,
         query: String,
+    },
+    Thumbnail {
+        file: PathBuf,
+        cache: Option<PathBuf>,
+        width: u32,
     },
 }
 
@@ -224,6 +242,12 @@ impl PdfService {
 
     pub fn search(&self, assets: Vec<Asset>, query: String) -> Result<()> {
         self.send(Cmd::Search { assets, query })
+    }
+
+    /// Vorschaubild der ersten Seite einer `.snote`-Datei. Liegt `cache` schon
+    /// vor, wird es nur gelesen; sonst gerendert und dort als PNG abgelegt.
+    pub fn thumbnail(&self, file: PathBuf, cache: Option<PathBuf>, width: u32) -> Result<()> {
+        self.send(Cmd::Thumbnail { file, cache, width })
     }
 
     /// Alle angekommenen Ergebnisse abholen.
@@ -323,6 +347,11 @@ fn handle(engine: &mut Engine, cmd: Cmd, emit: &dyn Fn(ServiceEvent)) {
             .map_err(|e| e.to_string());
             emit(ServiceEvent::Exported { path, result });
         }
+        Cmd::Thumbnail { file, cache, width } => {
+            let result =
+                thumbnail(engine, &file, cache.as_deref(), width).map_err(|e| e.to_string());
+            emit(ServiceEvent::Thumbnail { file, result });
+        }
         Cmd::Search { assets, query } => {
             let mut hits = Vec::new();
             for a in &assets {
@@ -344,6 +373,40 @@ fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = PathBuf::from(tmp);
     std::fs::write(&tmp, bytes)?;
     std::fs::rename(&tmp, path)
+}
+
+fn thumbnail(
+    engine: &mut Engine,
+    file: &std::path::Path,
+    cache: Option<&std::path::Path>,
+    width: u32,
+) -> Result<Thumbnail> {
+    if let Some(c) = cache
+        && let Ok(img) = image::open(c)
+    {
+        let img = img.to_rgba8();
+        return Ok(Thumbnail {
+            width: img.width(),
+            height: img.height(),
+            rgba: img.into_raw(),
+        });
+    }
+    let mut doc = ink_format::load(file).map_err(|e| PdfError::Open(e.to_string()))?;
+    doc.pages.truncate(1);
+    let img = engine.thumbnail(&doc, 0, width)?;
+    if let Some(c) = cache {
+        if let Some(dir) = c.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Err(e) = img.save_with_format(c, image::ImageFormat::Png) {
+            tracing::warn!("Vorschaubild nicht zwischengespeichert: {e}");
+        }
+    }
+    Ok(Thumbnail {
+        width: img.width(),
+        height: img.height(),
+        rgba: img.into_raw(),
+    })
 }
 
 #[cfg(test)]

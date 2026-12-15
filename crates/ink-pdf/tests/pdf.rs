@@ -226,3 +226,49 @@ fn png_export_has_png_signature() {
     let png = e.export_png(&doc, 0, 72.0).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
 }
+
+#[test]
+fn thumbnail_shows_strokes_and_is_cached() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Vorschau");
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(20.0, 100.0), (580.0, 100.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        8.0,
+    ));
+    let img = e.thumbnail(&doc, 0, 200).unwrap();
+    assert_eq!(img.width(), 200);
+    let a4_ratio = PageSize::A4.dimensions().1 / PageSize::A4.dimensions().0;
+    assert!((img.height() as f32 / 200.0 - a4_ratio).abs() < 0.02);
+    // Strich bei y = 100 pt → 100 * 200/595 ≈ 34 px.
+    let y = (100.0 * 200.0 / PageSize::A4.dimensions().0) as u32;
+    let p = img.get_pixel(100, y).0;
+    assert!(dark(p), "Strich fehlt im Vorschaubild: {p:?}");
+    assert!(!dark(img.get_pixel(100, y + 30).0));
+
+    // Über den Dienst: Datei rendern, zwischenspeichern, beim zweiten Mal aus dem Cache.
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("v.snote");
+    let cache = dir.path().join("cache").join("v.png");
+    ink_format::save(&doc, &file).unwrap();
+    let service = ink_pdf::PdfService::start(|| {}).unwrap();
+    for _ in 0..2 {
+        service
+            .thumbnail(file.clone(), Some(cache.clone()), 120)
+            .unwrap();
+        let ev = loop {
+            if let Some(ev) = service.poll().into_iter().next() {
+                break ev;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        match ev {
+            ink_pdf::ServiceEvent::Thumbnail { result, .. } => {
+                assert_eq!(result.unwrap().width, 120);
+            }
+            other => panic!("unerwartet: {other:?}"),
+        }
+        assert!(cache.exists());
+    }
+}
