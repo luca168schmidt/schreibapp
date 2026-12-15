@@ -264,6 +264,9 @@ pub struct Document {
     pub id: DocumentId,
     pub title: String,
     pub pages: Vec<Page>,
+    /// Eingebettete Dateien (PDFs); werden separat gespeichert.
+    #[serde(skip)]
+    pub assets: crate::asset::AssetTable,
 }
 
 impl Default for Document {
@@ -280,7 +283,28 @@ impl Document {
             id: DocumentId::new(),
             title: title.into(),
             pages: vec![Page::default()],
+            assets: crate::asset::AssetTable::new(),
         }
+    }
+
+    /// Fügt ein Asset hinzu (gleicher Inhalt wird nur einmal gespeichert).
+    pub fn add_asset(&mut self, asset: crate::asset::Asset) -> crate::asset::AssetId {
+        let id = asset.id.clone();
+        self.assets.entry(id.clone()).or_insert(asset);
+        id
+    }
+
+    /// Assets, auf die mindestens eine Seite verweist.
+    #[must_use]
+    pub fn used_assets(&self) -> Vec<&crate::asset::Asset> {
+        self.assets
+            .values()
+            .filter(|a| {
+                self.pages
+                    .iter()
+                    .any(|p| p.background.pdf().is_some_and(|(id, _)| *id == a.id))
+            })
+            .collect()
     }
 }
 

@@ -7,11 +7,13 @@
 //! manifest.json              Formatkennung, Version, Seitenreihenfolge
 //! document.json              Titel, Seiten-Metadaten (Größe, Hintergrund, Ebenen ohne Inhalt)
 //! pages/<page-id>.msgpack    Elemente (Striche …) einer Seite als MessagePack
+//! assets/<sha256>.pdf        eingebettete Original-PDFs, unverändert (ab Version 2)
 //! ```
 //!
 //! Siehe `docs/FILEFORMAT.md` für die vollständige Beschreibung.
 
 use ink_core::Document;
+use ink_core::asset::{Asset, AssetId, AssetKind, AssetTable};
 use ink_core::document::{Item, Layer, Page, PageSize};
 use ink_core::id::{DocumentId, LayerId, PageId};
 use ink_core::paper::Background;
@@ -29,7 +31,10 @@ pub const MIMETYPE: &str = "application/x-schreibapp-note";
 pub const FORMAT_NAME: &str = "schreibapp";
 /// Aktuelle Formatversion. Ältere Versionen werden beim Laden migriert,
 /// neuere abgelehnt.
-pub const FORMAT_VERSION: u32 = 1;
+///
+/// - 1: Seiten, Ebenen, Striche, Papiervorlagen
+/// - 2: eingebettete PDFs (`assets/`) und PDF-Seitenhintergründe
+pub const FORMAT_VERSION: u32 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
@@ -59,6 +64,8 @@ pub enum FormatError {
     Missing(String),
     #[error("Seite {0} ist im Manifest aufgeführt, aber nicht im Dokument beschrieben")]
     UnknownPage(PageId),
+    #[error("Eingebettete Datei {0} ist beschädigt (Prüfsumme stimmt nicht)")]
+    CorruptAsset(String),
 }
 
 pub type Result<T> = std::result::Result<T, FormatError>;
@@ -77,6 +84,20 @@ struct DocumentMeta {
     id: DocumentId,
     title: String,
     pages: Vec<PageMeta>,
+    #[serde(default)]
+    assets: Vec<AssetMeta>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct AssetMeta {
+    id: AssetId,
+    kind: AssetKind,
+    #[serde(default)]
+    name: String,
+}
+
+fn asset_path(id: &AssetId, kind: AssetKind) -> String {
+    format!("assets/{id}.{}", kind.extension())
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -131,9 +152,18 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
         source,
     })?;
 
+    let used = doc.used_assets();
     let meta = DocumentMeta {
         id: doc.id,
         title: doc.title.clone(),
+        assets: used
+            .iter()
+            .map(|a| AssetMeta {
+                id: a.id.clone(),
+                kind: a.kind,
+                name: a.name.clone(),
+            })
+            .collect(),
         pages: doc
             .pages
             .iter()
@@ -165,6 +195,11 @@ pub fn write_to<W: Write + Seek>(doc: &Document, writer: W) -> Result<W> {
         };
         zip.start_file(page_path(page.id), deflated)?;
         rmp_serde::encode::write_named(&mut zip, &content)?;
+    }
+
+    for asset in used {
+        zip.start_file(asset_path(&asset.id, asset.kind), stored)?;
+        zip.write_all(&asset.data)?;
     }
 
     Ok(zip.finish()?)
@@ -245,10 +280,25 @@ pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
         });
     }
 
+    let mut assets = AssetTable::new();
+    for am in meta.assets {
+        // Nur gültige Hash-Namen akzeptieren (sie werden Teil des Archivpfads).
+        let Some(id) = AssetId::parse(am.id.as_str()) else {
+            return Err(FormatError::CorruptAsset(am.id.to_string()));
+        };
+        let data = read_entry(&mut zip, &asset_path(&id, am.kind))?;
+        let asset = Asset::new(am.kind, am.name, data);
+        if asset.id != id {
+            return Err(FormatError::CorruptAsset(id.to_string()));
+        }
+        assets.insert(id, asset);
+    }
+
     Ok(Document {
         id: meta.id,
         title: meta.title,
         pages,
+        assets,
     })
 }
 
@@ -334,6 +384,62 @@ mod tests {
     }
 
     #[test]
+    fn roundtrip_keeps_pdf_assets_and_drops_unused() {
+        use ink_core::asset::{Asset, AssetKind};
+        let mut doc = sample_doc();
+        let used = doc.add_asset(Asset::new(AssetKind::Pdf, "skript.pdf", b"%PDF-1.7 A".to_vec()));
+        let _unused = doc.add_asset(Asset::new(AssetKind::Pdf, "alt.pdf", b"%PDF-1.7 B".to_vec()));
+        doc.pages[0].background = Background::Pdf {
+            asset: used.clone(),
+            page: 2,
+            paper: PaperTemplate::of_kind(PaperKind::Grid),
+        };
+        let back = roundtrip(&doc);
+        assert_eq!(back.pages, doc.pages);
+        assert_eq!(back.assets.len(), 1);
+        let a = &back.assets[&used];
+        assert_eq!(&*a.data, b"%PDF-1.7 A");
+        assert_eq!(a.name, "skript.pdf");
+    }
+
+    #[test]
+    fn corrupt_asset_is_rejected() {
+        use ink_core::asset::AssetId;
+        let doc = sample_doc();
+        let pid = doc.pages[0].id;
+        // Manifest verweist auf den Hash von "A", im Archiv liegt aber "B".
+        let id = AssetId::of(b"A");
+        let manifest = format!(r#"{{"format":"schreibapp","version":2,"page_order":["{pid}"]}}"#);
+        let document = format!(
+            r#"{{"id":"{}","title":"x","pages":[{{"id":"{pid}","size":{{"type":"a4"}},"layers":[]}}],"assets":[{{"id":"{id}","kind":"pdf"}}]}}"#,
+            doc.id
+        );
+        let page = rmp_serde::to_vec_named(&PageContent { layers: vec![] }).unwrap();
+        let asset = format!("assets/{id}.pdf");
+        let pp = page_path(pid);
+        let buf = archive_bytes(&[
+            ("mimetype", MIMETYPE.as_bytes()),
+            ("manifest.json", manifest.as_bytes()),
+            ("document.json", document.as_bytes()),
+            (&pp, &page),
+            (&asset, b"B"),
+        ]);
+        match read_from(Cursor::new(buf)) {
+            Err(FormatError::CorruptAsset(name)) => assert_eq!(name, id.to_string()),
+            other => panic!("unerwartet: {other:?}"),
+        }
+        // Ungültige Asset-Namen (Pfad-Tricks) werden abgelehnt.
+        let evil = document.replace(id.as_str(), "../../x");
+        let buf = archive_bytes(&[
+            ("mimetype", MIMETYPE.as_bytes()),
+            ("manifest.json", manifest.as_bytes()),
+            ("document.json", evil.as_bytes()),
+            (&pp, &page),
+        ]);
+        assert!(matches!(read_from(Cursor::new(buf)), Err(FormatError::CorruptAsset(_))));
+    }
+
+    #[test]
     fn roundtrip_keeps_endless_format_and_length() {
         let mut doc = sample_doc();
         let mut page = Page::new(
@@ -393,6 +499,15 @@ mod tests {
     }
 
     /// Baut ein Archiv mit frei wählbarem Inhalt für Fehlerfälle.
+    fn archive_bytes(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, content) in entries {
+            zip.start_file(*name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(content).unwrap();
+        }
+        zip.finish().unwrap().into_inner()
+    }
+
     fn archive(entries: &[(&str, &str)]) -> Vec<u8> {
         let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
         for (name, content) in entries {

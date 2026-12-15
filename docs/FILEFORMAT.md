@@ -1,4 +1,4 @@
-# Dateiformat `.snote` – Version 1
+# Dateiformat `.snote` – Version 2
 
 Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm öffnen.
 
@@ -10,15 +10,17 @@ Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm ö
 | `manifest.json` | Deflate | Formatkennung, Version, Seitenreihenfolge |
 | `document.json` | Deflate | Titel und Seiten-Metadaten (Größe, Hintergrund, Ebenen) |
 | `pages/<page-id>.msgpack` | Deflate | Elemente einer Seite, MessagePack |
+| `assets/<sha256>.pdf` | keine | eingebettete Original-PDFs, unverändert (ab Version 2) |
 
-Künftige Versionen ergänzen `assets/` (Original-PDFs, Bilder, per SHA-256 benannt) und `thumbnails/`.
+Versionen: **1** Seiten, Ebenen, Striche, Vorlagen. **2** zusätzlich eingebettete PDFs und
+PDF-Hintergründe. Version-1-Dateien werden ohne Änderung gelesen.
 
 ### `manifest.json`
 
 ```json
 {
   "format": "schreibapp",
-  "version": 1,
+  "version": 2,
   "app_version": "0.1.0",
   "page_order": ["019b2…", "019b2…"]
 }
@@ -43,9 +45,21 @@ Künftige Versionen ergänzen `assets/` (Original-PDFs, Bilder, per SHA-256 bena
                       "paper_color": {"r":255,"g":255,"b":255,"a":255} },
       "layers": [ { "id": "<uuid>", "name": "Ebene 1", "visible": true } ]
     }
-  ]
+  ],
+  "assets": [ { "id": "<sha256 hex>", "kind": "pdf", "name": "Skript.pdf" } ]
 }
 ```
+
+`background.type`: `paper` (Vorlage, siehe oben) oder `pdf`:
+
+```json
+{ "type": "pdf", "asset": "<sha256 hex>", "page": 0,
+  "paper": { "kind": "blank", … } }
+```
+
+`page` zählt ab 0. `paper` ist ein optionales Muster über dem PDF. Der Asset-Name ist der
+SHA-256 des Inhalts; beim Laden wird er geprüft, eine Abweichung gilt als beschädigte Datei.
+Gespeichert werden nur Assets, auf die noch eine Seite verweist.
 
 `size.type`: `a4`, `a5`, `letter`, `custom` (mit `width`/`height` in Punkt) oder `endless`
 (Endlos-Seite; `width`/`height` in Punkt, die Höhe wächst beim Schreiben).

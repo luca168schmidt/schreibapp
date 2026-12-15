@@ -404,8 +404,8 @@ impl SchreibApp {
     /// Hintergrund live ändern (z. B. beim Ziehen im Farbwähler), ohne für jeden
     /// Zwischenschritt einen Undo-Eintrag anzulegen. Abschluss mit
     /// [`Self::finish_background_preview`].
-    pub(crate) fn preview_background(&mut self, pages: &[usize], bg: &ink_core::Background) {
-        self.live_bg.set(&mut self.doc, pages, bg);
+    pub(crate) fn preview_background(&mut self, pages: &[usize], t: &ink_core::PaperTemplate) {
+        self.live_bg.set(&mut self.doc, pages, t);
         self.dirty = true;
     }
 

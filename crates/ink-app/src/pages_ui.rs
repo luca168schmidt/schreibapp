@@ -5,7 +5,7 @@ use crate::toolbar::{swatch, to_color32};
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Painter, PopupCloseBehavior, Pos2, Rect, Sense, Vec2};
 use ink_core::pages;
-use ink_core::paper::{Background, PaperKind, PaperMark, PaperTemplate};
+use ink_core::paper::{PaperKind, PaperMark, PaperTemplate};
 use ink_core::{PageSize, Rgba};
 use ink_render::{CanvasFrame, PageDraw, PageView};
 
@@ -401,7 +401,7 @@ fn targets(app: &SchreibApp) -> Vec<usize> {
 }
 
 fn set_template(app: &mut SchreibApp, t: PaperTemplate) {
-    let tx = pages::set_background(&app.doc, &targets(app), &Background::Paper(t));
+    let tx = pages::set_template(&app.doc, &targets(app), &t);
     app.apply(tx, "Vorlage ändern");
 }
 
@@ -544,7 +544,7 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             ..tpl.clone()
                         }
                     };
-                    app.preview_background(&targets(app), &Background::Paper(t));
+                    app.preview_background(&targets(app), &t);
                 }
             });
             ui.separator();

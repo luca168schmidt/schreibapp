@@ -3,6 +3,7 @@
 //! Diese Crate kennt weder GUI noch GPU noch Dateisystem und ist dadurch
 //! vollständig mit Unit-Tests abdeckbar.
 
+pub mod asset;
 pub mod color;
 pub mod document;
 pub mod edit;

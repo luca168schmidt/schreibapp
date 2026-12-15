@@ -3,7 +3,7 @@
 use crate::document::{Document, Item, Page, PageSize};
 use crate::history::{Change, Transaction};
 use crate::id::{ItemId, LayerId, PageId};
-use crate::paper::Background;
+use crate::paper::{Background, PaperTemplate};
 
 /// Neue leere Seite, die Format und Vorlage von `like` übernimmt
 /// (Endlos-Seiten beginnen wieder mit Starthöhe).
@@ -15,7 +15,12 @@ pub fn blank_like(like: Option<&Page>) -> Page {
                 PageSize::Endless { .. } => PageSize::endless(),
                 s => s,
             };
-            Page::new(size, p.background.clone())
+            // Neben einer PDF-Seite entsteht leeres Papier im selben Format.
+            let bg = match &p.background {
+                Background::Pdf { paper, .. } => Background::Paper(paper.clone()),
+                b => b.clone(),
+            };
+            Page::new(size, bg)
         }
         None => Page::default(),
     }
@@ -149,6 +154,24 @@ pub fn set_background(doc: &Document, pages: &[usize], bg: &Background) -> Trans
     )
 }
 
+/// Setzt die Papiervorlage der Seiten. PDF-Seiten behalten ihr PDF; die
+/// Vorlage liegt dort als Muster darüber.
+#[must_use]
+pub fn set_template(doc: &Document, pages: &[usize], t: &PaperTemplate) -> Transaction {
+    Transaction::new(
+        pages
+            .iter()
+            .filter_map(|&i| doc.pages.get(i))
+            .filter(|p| p.background.template() != t)
+            .map(|p| Change::SetBackground {
+                page: p.id,
+                old: p.background.clone(),
+                new: p.background.with_template(t.clone()),
+            })
+            .collect(),
+    )
+}
+
 /// Live-Vorschau einer Hintergrundänderung (z. B. Ziehen im Farbwähler):
 /// Das Dokument ändert sich sofort, der Undo-Eintrag entsteht erst bei
 /// [`BackgroundPreview::finish`] – ein Schritt für die ganze Änderung.
@@ -158,8 +181,8 @@ pub struct BackgroundPreview {
 }
 
 impl BackgroundPreview {
-    /// Setzt den Hintergrund der Seiten sofort und merkt sich beim ersten Mal das Original.
-    pub fn set(&mut self, doc: &mut Document, pages: &[usize], bg: &Background) {
+    /// Setzt die Vorlage der Seiten sofort und merkt sich beim ersten Mal das Original.
+    pub fn set(&mut self, doc: &mut Document, pages: &[usize], t: &PaperTemplate) {
         for &i in pages {
             let Some(p) = doc.pages.get_mut(i) else {
                 continue;
@@ -167,7 +190,7 @@ impl BackgroundPreview {
             if !self.originals.iter().any(|(id, _)| *id == p.id) {
                 self.originals.push((p.id, p.background.clone()));
             }
-            p.background = bg.clone();
+            p.background = p.background.with_template(t.clone());
         }
     }
 
@@ -204,6 +227,8 @@ pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction 
         pages
             .iter()
             .filter_map(|&i| doc.pages.get(i))
+            // PDF-Seiten behalten das Format ihres PDFs.
+            .filter(|p| p.background.pdf().is_none())
             .filter(|p| match (p.size, size) {
                 // Endlos → Endlos: nur bei anderer Breite (Ausrichtung); die Länge bleibt.
                 (PageSize::Endless { width: a, .. }, PageSize::Endless { width: b, .. }) => {
@@ -431,7 +456,7 @@ mod tests {
         let mut prev = BackgroundPreview::default();
         for v in [10u8, 80, 160, 200] {
             t.paper_color = crate::Rgba::rgb(v, v, v);
-            prev.set(&mut d, &[0, 1], &Background::Paper(t.clone()));
+            prev.set(&mut d, &[0, 1], &t);
         }
         assert!(prev.is_active());
         assert_eq!(d.pages[0].background.template().paper_color, crate::Rgba::rgb(200, 200, 200));
@@ -443,7 +468,7 @@ mod tests {
         assert_eq!(d.pages[0].background, original);
         assert!(!h.can_undo());
         // Ohne Änderung entsteht kein Undo-Eintrag.
-        let same = d.pages[2].background.clone();
+        let same = d.pages[2].background.template().clone();
         prev.set(&mut d, &[2], &same);
         assert!(prev.finish(&d).changes.is_empty());
     }
@@ -470,5 +495,43 @@ mod tests {
         // Alle Seiten löschen geht nicht.
         assert!(delete_many(&d, &[0, 1, 2, 3]).is_none());
         assert!(delete_many(&d, &[]).is_none());
+    }
+
+    #[test]
+    fn template_change_keeps_pdf() {
+        use crate::asset::{Asset, AssetKind};
+        let mut d = doc3();
+        let mut h = History::default();
+        let id = d.add_asset(Asset::new(AssetKind::Pdf, "x.pdf", b"%PDF".to_vec()));
+        d.pages[1].background = Background::Pdf {
+            asset: id.clone(),
+            page: 3,
+            paper: PaperTemplate::blank(),
+        };
+        let grid = PaperTemplate::of_kind(PaperKind::Grid);
+        run(&mut d, &mut h, |d| set_template(d, &[0, 1], &grid));
+        assert_eq!(d.pages[1].background.pdf(), Some((&id, 3)));
+        assert_eq!(d.pages[1].background.template(), &grid);
+        assert_eq!(d.pages[0].background, Background::Paper(grid));
+        assert_eq!(d.used_assets().len(), 1);
+        d.pages[1].background = Background::default();
+        assert!(d.used_assets().is_empty());
+    }
+
+    #[test]
+    fn pdf_pages_keep_size_and_neighbours_get_paper() {
+        use crate::asset::{Asset, AssetKind};
+        let mut d = doc3();
+        let id = d.add_asset(Asset::new(AssetKind::Pdf, "x.pdf", b"%PDF".to_vec()));
+        d.pages[1].background = Background::Pdf {
+            asset: id,
+            page: 0,
+            paper: PaperTemplate::blank(),
+        };
+        d.pages[1].size = PageSize::from_dimensions(500.0, 700.0);
+        assert!(set_size(&d, &[1], PageSize::A5).changes.is_empty());
+        let fresh = blank_like(Some(&d.pages[1]));
+        assert!(fresh.background.pdf().is_none());
+        assert_eq!(fresh.size, d.pages[1].size);
     }
 }

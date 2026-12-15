@@ -86,6 +86,14 @@ impl Default for PaperTemplate {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Background {
     Paper(PaperTemplate),
+    /// Seite eines eingebetteten PDFs. `paper` liefert Papierfarbe und ein
+    /// optionales Muster, das über dem PDF liegt (Standard: leer, weiß).
+    Pdf {
+        asset: crate::asset::AssetId,
+        page: u32,
+        #[serde(default = "PaperTemplate::blank")]
+        paper: PaperTemplate,
+    },
 }
 
 impl Default for Background {
@@ -118,6 +126,12 @@ const LINED_MARGIN_MM: f32 = 25.0;
 const MARGIN_COLOR: Rgba = Rgba::rgb(0xE8, 0x9A, 0x9A);
 
 impl PaperTemplate {
+    /// Leere weiße Vorlage (Standard für PDF-Seiten).
+    #[must_use]
+    pub fn blank() -> Self {
+        Self::default()
+    }
+
     /// Vorlage dieser Art mit üblichem Abstand.
     #[must_use]
     pub fn of_kind(kind: PaperKind) -> Self {
@@ -344,14 +358,34 @@ impl Background {
     #[must_use]
     pub fn template(&self) -> &PaperTemplate {
         match self {
-            Self::Paper(t) => t,
+            Self::Paper(t) | Self::Pdf { paper: t, .. } => t,
         }
     }
 
     #[must_use]
     pub fn paper_color(&self) -> Rgba {
+        self.template().paper_color
+    }
+
+    /// PDF-Quelle der Seite, falls vorhanden.
+    #[must_use]
+    pub fn pdf(&self) -> Option<(&crate::asset::AssetId, u32)> {
         match self {
-            Self::Paper(t) => t.paper_color,
+            Self::Pdf { asset, page, .. } => Some((asset, *page)),
+            Self::Paper(_) => None,
+        }
+    }
+
+    /// Derselbe Hintergrund mit anderer Vorlage; ein PDF bleibt erhalten.
+    #[must_use]
+    pub fn with_template(&self, t: PaperTemplate) -> Self {
+        match self {
+            Self::Paper(_) => Self::Paper(t),
+            Self::Pdf { asset, page, .. } => Self::Pdf {
+                asset: asset.clone(),
+                page: *page,
+                paper: t,
+            },
         }
     }
 }
