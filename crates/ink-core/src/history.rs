@@ -137,6 +137,15 @@ impl History {
         Ok(pages)
     }
 
+    /// Legt eine Aktion auf den Undo-Stapel, die bereits auf das Dokument
+    /// angewendet wurde (z. B. live beim Radieren). Leert den Redo-Stapel.
+    pub fn record_applied(&mut self, tx: Transaction) {
+        if !tx.changes.is_empty() {
+            self.undo.push(tx);
+            self.redo.clear();
+        }
+    }
+
     /// Macht die letzte Aktion rückgängig. `None`, wenn nichts rückgängig zu machen ist.
     pub fn undo(&mut self, doc: &mut Document) -> Option<Result<BTreeSet<PageId>, HistoryError>> {
         let tx = self.undo.pop()?;

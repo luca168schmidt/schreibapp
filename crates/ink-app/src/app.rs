@@ -4,11 +4,13 @@ use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::Settings;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
+use ink_core::edit;
+use ink_core::id::LayerId;
 use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
-use ink_core::{Document, Stroke, StrokePoint};
+use ink_core::{Document, Point, Stroke, StrokePoint};
 use ink_input::{PenInput, PenPhase, PenSample};
 use ink_render::{CanvasFrame, CanvasRenderer, PageDraw, PageView};
 use std::collections::{BTreeSet, HashMap, VecDeque};
@@ -30,12 +32,25 @@ enum InputSource {
 struct ActiveStroke {
     page: usize,
     stroke: Stroke,
+    /// Ungeglättete Positionen für die Durchstreichen-Erkennung.
+    raw: Vec<Point>,
     stabilizer: Stabilizer,
     last_raw: StrokePoint,
     source: InputSource,
     pointer_id: u32,
     start_ms: u32,
     started: Instant,
+}
+
+/// Laufende Radierbewegung. Änderungen werden live angewendet und beim
+/// Absetzen als ein einziger Undo-Schritt aufgezeichnet.
+struct EraseSession {
+    page: usize,
+    source: InputSource,
+    pointer_id: u32,
+    last: Point,
+    /// Ursprünglicher Inhalt jeder Ebene, die bereits verändert wurde.
+    originals: Vec<(LayerId, Vec<Item>)>,
 }
 
 struct PageMesh {
@@ -82,6 +97,9 @@ pub struct SchreibApp {
     pen: Option<PenInput>,
     pub(crate) pen_backend: String,
     active: Option<ActiveStroke>,
+    erasing: Option<EraseSession>,
+    /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
+    pub(crate) eraser_hover: Option<Pos2>,
     meshes: HashMap<PageId, PageMesh>,
     next_revision: u64,
     renderer_ok: bool,
@@ -136,6 +154,8 @@ impl SchreibApp {
             pen,
             pen_backend,
             active: None,
+            erasing: None,
+            eraser_hover: None,
             meshes: HashMap::new(),
             next_revision: 1,
             renderer_ok,
@@ -191,6 +211,7 @@ impl SchreibApp {
         self.path = path;
         self.dirty = false;
         self.active = None;
+        self.erasing = None;
         self.history.clear();
         self.meshes.clear();
         self.needs_fit = true;
@@ -282,6 +303,7 @@ impl SchreibApp {
 
     pub(crate) fn undo(&mut self) {
         self.commit_stroke();
+        self.end_erase();
         match self.history.undo(&mut self.doc) {
             Some(Ok(pages)) => {
                 self.invalidate(&pages);
@@ -334,6 +356,7 @@ impl SchreibApp {
         self.active = Some(ActiveStroke {
             page,
             stroke,
+            raw: vec![p.pos()],
             stabilizer,
             last_raw: p,
             source,
@@ -347,6 +370,7 @@ impl SchreibApp {
         let min = MIN_POINT_DISTANCE_SCREEN * self.units_per_screen_pt();
         if let Some(a) = &mut self.active {
             a.last_raw = p;
+            a.raw.push(p.pos());
             if let Some(q) = a.stabilizer.push(p) {
                 a.stroke.push(q, min);
             }
@@ -363,6 +387,24 @@ impl SchreibApp {
         }
         active.stroke.points =
             smoothing::smooth_points(&active.stroke.points, self.settings.smoothing, self.units_per_screen_pt());
+
+        // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
+        if self.settings.scribble_enabled
+            && active.stroke.style.pen != ink_core::PenKind::Highlighter
+            && let Some(page) = self.doc.pages.get(active.page)
+            && let Some(tx) = edit::scribble_delete(page, &active.raw, self.settings.scribble_sensitivity)
+        {
+            let removed = tx.changes.len();
+            match self.history.execute(&mut self.doc, tx) {
+                Ok(pages) => {
+                    self.invalidate(&pages);
+                    self.dirty = true;
+                    self.set_status(format!("Durchstreichen: {removed} Strich(e) gelöscht"), false);
+                }
+                Err(e) => self.set_status(format!("Durchstreichen fehlgeschlagen: {e}"), true),
+            }
+            return;
+        }
 
         let Some(page) = self.doc.pages.get_mut(active.page) else { return };
         let page_id = page.id;
@@ -391,6 +433,57 @@ impl SchreibApp {
         }
     }
 
+    // ---------------------------------------------------------------- Radieren
+
+    fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
+        self.commit_stroke();
+        self.end_erase();
+        self.erasing = Some(EraseSession { page, source, pointer_id, last: at, originals: Vec::new() });
+        self.erase_to(at);
+    }
+
+    /// Radiert von der letzten Position bis `to` (Seitenkoordinaten der Startseite).
+    fn erase_to(&mut self, to: Point) {
+        let Some(session) = &mut self.erasing else { return };
+        let Some(page) = self.doc.pages.get_mut(session.page) else { return };
+        let radius = self.settings.eraser_size * 0.5;
+        let mode = self.settings.eraser_mode;
+        let mut changed = false;
+        for layer in page.layers.iter_mut().filter(|l| l.visible) {
+            if let Some(new) = edit::erase_items_along(&layer.items, session.last, to, radius, mode) {
+                if !session.originals.iter().any(|(id, _)| *id == layer.id) {
+                    session.originals.push((layer.id, layer.items.clone()));
+                }
+                layer.items = new;
+                changed = true;
+            }
+        }
+        session.last = to;
+        if changed {
+            let id = page.id;
+            self.meshes.remove(&id);
+        }
+    }
+
+    fn end_erase(&mut self) {
+        let Some(session) = self.erasing.take() else { return };
+        let Some(page) = self.doc.pages.get(session.page) else { return };
+        let mut tx = Transaction::default();
+        for (layer_id, old) in session.originals {
+            let new = page.layers.iter().find(|l| l.id == layer_id).map(|l| l.items.clone()).unwrap_or_default();
+            tx.changes.extend(edit::replace_layer(page.id, layer_id, old, new).changes);
+        }
+        if !tx.changes.is_empty() {
+            self.history.record_applied(tx);
+            self.dirty = true;
+        }
+    }
+
+    /// Soll ein Kontakt radieren? Stift-Rückseite oder gewähltes Radierer-Werkzeug.
+    fn wants_erase(&self, eraser_tip: bool) -> bool {
+        eraser_tip || self.settings.eraser_active
+    }
+
     // ---------------------------------------------------------------- Eingabe
 
     fn handle_native_pen(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot]) {
@@ -408,19 +501,35 @@ impl SchreibApp {
         for s in samples {
             self.debug.record(s);
             let screen = Pos2::new(s.pos_px[0] / ppp, s.pos_px[1] / ppp);
+            let eraser_cursor = s.eraser || self.settings.eraser_active;
             match s.phase {
                 PenPhase::Down => {
                     self.commit_stroke();
-                    // Radieren folgt in Meilenstein 3; die Rückseite zeichnet nicht.
-                    if s.eraser {
-                        continue;
-                    }
-                    if let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, screen) {
+                    self.end_erase();
+                    let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, screen) else { continue };
+                    if self.wants_erase(s.eraser) {
+                        self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                    } else {
                         let p = to_stroke_point(pt, &s, 0);
                         self.begin_stroke(page, InputSource::NativePen, s.pointer_id, s.time_ms, p);
                     }
                 }
                 PenPhase::Move | PenPhase::Up | PenPhase::Cancel => {
+                    if let Some(e) = &self.erasing
+                        && e.source == InputSource::NativePen
+                        && e.pointer_id == s.pointer_id
+                    {
+                        if let Some(slot) = slots.get(e.page) {
+                            let pt = self.camera.page_point(canvas_rect, slot, screen);
+                            if s.phase != PenPhase::Cancel {
+                                self.erase_to(pt);
+                            }
+                        }
+                        if s.phase != PenPhase::Move {
+                            self.end_erase();
+                        }
+                        continue;
+                    }
                     let Some(a) = &self.active else { continue };
                     if a.source != InputSource::NativePen || a.pointer_id != s.pointer_id {
                         continue;
@@ -438,6 +547,7 @@ impl SchreibApp {
                 }
                 PenPhase::Hover | PenPhase::Leave => {}
             }
+            self.eraser_hover = (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen)).then_some(screen);
         }
     }
 
@@ -454,17 +564,37 @@ impl SchreibApp {
                 },
                 egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } => {
                     if pressed {
-                        if blocked || self.touch_active || self.active.is_some() || !response.hovered() {
+                        if blocked
+                            || self.touch_active
+                            || self.active.is_some()
+                            || self.erasing.is_some()
+                            || !response.hovered()
+                        {
                             continue;
                         }
                         if let Some((page, pt)) = self.camera.hit_page(canvas_rect, slots, pos) {
-                            self.begin_stroke(page, InputSource::Pointer, 0, 0, StrokePoint::new(pt.x, pt.y, 1.0));
+                            if self.wants_erase(false) {
+                                self.begin_erase(page, InputSource::Pointer, 0, pt);
+                            } else {
+                                self.begin_stroke(page, InputSource::Pointer, 0, 0, StrokePoint::new(pt.x, pt.y, 1.0));
+                            }
                         }
                     } else if self.active.as_ref().is_some_and(|a| a.source == InputSource::Pointer) {
                         self.commit_stroke();
+                    } else if self.erasing.as_ref().is_some_and(|e| e.source == InputSource::Pointer) {
+                        self.end_erase();
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if let Some(e) = &self.erasing
+                        && e.source == InputSource::Pointer
+                    {
+                        if let Some(slot) = slots.get(e.page) {
+                            let pt = self.camera.page_point(canvas_rect, slot, pos);
+                            self.erase_to(pt);
+                        }
+                        continue;
+                    }
                     let Some(a) = &self.active else { continue };
                     if a.source != InputSource::Pointer {
                         continue;
@@ -476,13 +606,21 @@ impl SchreibApp {
                         self.extend_stroke(p);
                     }
                 }
-                egui::Event::PointerGone
-                    if self.active.as_ref().is_some_and(|a| a.source == InputSource::Pointer) =>
-                {
-                    self.commit_stroke();
+                egui::Event::PointerGone => {
+                    if self.active.as_ref().is_some_and(|a| a.source == InputSource::Pointer) {
+                        self.commit_stroke();
+                    }
+                    if self.erasing.as_ref().is_some_and(|e| e.source == InputSource::Pointer) {
+                        self.end_erase();
+                    }
                 }
                 _ => {}
             }
+        }
+
+        // Radierer-Cursor für die Maus.
+        if self.pen.is_none() || !self.pen.as_ref().is_some_and(PenInput::pen_in_range) {
+            self.eraser_hover = if self.settings.eraser_active { response.hover_pos() } else { None };
         }
 
         // Finger: verschieben statt schreiben.
@@ -570,6 +708,11 @@ impl SchreibApp {
         if self.renderer_ok {
             let frame = CanvasFrame { canvas_size: [canvas_rect.width(), canvas_rect.height()], pages, wet };
             painter.add(frame.into_paint_callback(canvas_rect));
+            if let Some(pos) = self.eraser_hover {
+                let r = (self.settings.eraser_size * 0.5 * self.camera.zoom).max(2.0);
+                painter.circle_filled(pos, r, Color32::from_white_alpha(40));
+                painter.circle_stroke(pos, r, egui::Stroke::new(1.5, Color32::from_gray(90)));
+            }
         } else {
             painter.text(
                 canvas_rect.center(),
@@ -673,6 +816,7 @@ impl eframe::App for SchreibApp {
 
         if ctx.input(|i| i.viewport().close_requested()) {
             self.commit_stroke();
+            self.end_erase();
             self.flush_settings(true);
             if self.dirty && !self.allow_close {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

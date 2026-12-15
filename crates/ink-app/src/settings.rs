@@ -3,6 +3,7 @@
 //! Gespeichert als JSON im Konfigurationsordner des Systems
 //! (Windows: `%APPDATA%\Schreibapp\config\settings.json`).
 
+use ink_core::eraser::EraserMode;
 use ink_core::{PenKind, Rgba, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,15 @@ pub struct Settings {
     pub favorites: Vec<Rgba>,
     pub presets: Vec<Preset>,
     pub show_diagnostics: bool,
+    /// Radierer statt Stift als aktives Werkzeug.
+    pub eraser_active: bool,
+    /// Zuletzt gewählter Radiermodus (gilt auch für die Stift-Rückseite).
+    pub eraser_mode: EraserMode,
+    /// Durchmesser des Radierers in Punkt.
+    pub eraser_size: f32,
+    pub scribble_enabled: bool,
+    /// Empfindlichkeit der Durchstreichen-Erkennung `0..=1`.
+    pub scribble_sensitivity: f32,
 }
 
 impl Default for Settings {
@@ -42,6 +52,11 @@ impl Default for Settings {
             ],
             presets: Vec::new(),
             show_diagnostics: true,
+            eraser_active: false,
+            eraser_mode: EraserMode::Partial,
+            eraser_size: 8.0,
+            scribble_enabled: true,
+            scribble_sensitivity: 0.5,
         }
     }
 }
@@ -91,6 +106,9 @@ impl Settings {
     /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
     fn sanitize(&mut self) {
         self.smoothing = if self.smoothing.is_finite() { self.smoothing.clamp(0.0, 1.0) } else { 0.4 };
+        self.eraser_size = if self.eraser_size.is_finite() { self.eraser_size.clamp(1.0, 100.0) } else { 8.0 };
+        self.scribble_sensitivity =
+            if self.scribble_sensitivity.is_finite() { self.scribble_sensitivity.clamp(0.0, 1.0) } else { 0.5 };
         for s in &mut self.pens {
             if !s.width.is_finite() || s.width <= 0.0 {
                 s.width = StrokeStyle::default_for(s.pen).width;
@@ -144,7 +162,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("sub").join("settings.json");
         assert_eq!(Settings::load(&path), Settings::default());
-        let mut s = Settings { active_pen: PenKind::Pencil, smoothing: 0.9, ..Default::default() };
+        let mut s = Settings {
+            active_pen: PenKind::Pencil,
+            smoothing: 0.9,
+            eraser_mode: EraserMode::WholeStroke,
+            eraser_size: 20.0,
+            scribble_enabled: false,
+            ..Default::default()
+        };
         assert!(s.add_favorite(Rgba::rgb(1, 2, 3)));
         assert!(!s.add_favorite(Rgba::rgb(1, 2, 3)));
         s.presets.push(Preset { name: "Rot fein".into(), style: StrokeStyle::default_for(PenKind::Ballpoint) });

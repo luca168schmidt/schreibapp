@@ -42,6 +42,13 @@ pub enum Item {
 
 impl Item {
     #[must_use]
+    pub fn id(&self) -> crate::id::ItemId {
+        match self {
+            Self::Stroke(s) => s.id,
+        }
+    }
+
+    #[must_use]
     pub fn bounds(&self) -> Rect {
         match self {
             Self::Stroke(s) => s.bounds(),
