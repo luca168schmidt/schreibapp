@@ -23,7 +23,7 @@ mod windows;
 
 use crossbeam_channel::{Receiver, Sender};
 use raw_window_handle::HasWindowHandle;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Phase eines Stiftpunkts.
@@ -65,6 +65,10 @@ pub struct PenSample {
     pub barrel: bool,
     /// Zeitstempel des Systems in Millisekunden.
     pub time_ms: u32,
+    /// Zeitpunkt, zu dem die Fensterprozedur die Nachricht erhalten hat.
+    pub received: std::time::Instant,
+    /// Anzahl der Punkte, die mit derselben Nachricht kamen (zusammengefasste Events).
+    pub batch: u16,
 }
 
 #[derive(Debug)]
@@ -118,6 +122,11 @@ pub(crate) struct Shared {
     capture_rect: Mutex<Option<[f32; 4]>>,
     pen_in_range: AtomicBool,
     cursor: Mutex<PenCursor>,
+    /// Neuester Punkt (für eine Vorschau mit der allerneuesten Position).
+    latest: Mutex<Option<PenSample>>,
+    /// Diagnose: WM_SETCURSOR-Nachrichten insgesamt / davon mit eigenem Zeiger beantwortet.
+    pub(crate) setcursor_seen: AtomicU64,
+    pub(crate) setcursor_applied: AtomicU64,
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -129,6 +138,12 @@ impl Shared {
 
     pub(crate) fn set_in_range(&self, v: bool) {
         self.pen_in_range.store(v, Ordering::Relaxed);
+    }
+
+    pub(crate) fn set_latest(&self, s: PenSample) {
+        if let Ok(mut g) = self.latest.lock() {
+            *g = Some(s);
+        }
     }
 
     pub(crate) fn cursor(&self) -> PenCursor {
@@ -222,6 +237,25 @@ impl PenInput {
             let _ = changed;
             false
         }
+    }
+
+    /// Der zuletzt eingegangene Punkt (unabhängig davon, ob er schon abgeholt wurde).
+    #[must_use]
+    pub fn latest(&self) -> Option<PenSample> {
+        self.shared.latest.lock().ok().and_then(|g| *g)
+    }
+
+    /// Diagnose: (WM_SETCURSOR gesehen, davon mit eigenem Zeiger beantwortet,
+    /// Zustand des Systemzeigers: `Some((sichtbar, unterdrückt))` unter Windows).
+    #[must_use]
+    pub fn cursor_diagnostics(&self) -> (u64, u64, Option<(bool, bool)>) {
+        let seen = self.shared.setcursor_seen.load(Ordering::Relaxed);
+        let applied = self.shared.setcursor_applied.load(Ordering::Relaxed);
+        #[cfg(windows)]
+        let state = windows::system_cursor_state();
+        #[cfg(not(windows))]
+        let state = None;
+        (seen, applied, state)
     }
 
     /// Alle seit dem letzten Aufruf eingegangenen Punkte in zeitlicher Reihenfolge.

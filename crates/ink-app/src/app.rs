@@ -1,7 +1,7 @@
 //! Hauptfenster der Schreibapp.
 
 use crate::canvas::{self, Camera, PageSlot};
-use crate::settings::Settings;
+use crate::settings::{PreviewMode, Settings};
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use ink_core::document::Item;
 use ink_core::edit;
@@ -126,6 +126,12 @@ pub struct SchreibApp {
     pub(crate) apply_to_all: bool,
     /// Beim nächsten Frame zu dieser Seite scrollen.
     scroll_target: Option<usize>,
+    /// Eingangszeit des Stift-Events hinter `eraser_hover`.
+    hover_recv: Option<Instant>,
+    /// Letzte Stiftpositionen (Zeit in ms, physische Pixel) für die Vorhersage.
+    pen_track: VecDeque<(u32, [f32; 2])>,
+    /// Latenz-Protokoll (nur mit `SCHREIBAPP_LATENZ`).
+    latency: Option<crate::latency::LatencyLog>,
     pub(crate) renderer_ok: bool,
     touch_active: bool,
     pending: Option<PendingAction>,
@@ -191,6 +197,9 @@ impl SchreibApp {
             current_page: 0,
             apply_to_all: false,
             scroll_target: None,
+            hover_recv: None,
+            pen_track: VecDeque::new(),
+            latency: crate::latency::LatencyLog::from_env(),
             renderer_ok,
             touch_active: false,
             pending: None,
@@ -201,6 +210,18 @@ impl SchreibApp {
             hex_input: String::new(),
             preset_name: String::new(),
         };
+        if let Some(log) = &mut app.latency {
+            log.header(&format!(
+                "present={} ppp={:.2} stift={} vorschau={:?} vorhersage_ms={}",
+                std::env::var("SCHREIBAPP_PRESENT").unwrap_or_else(|_| "autonovsync".into()),
+                cc.egui_ctx.pixels_per_point(),
+                app.pen_backend,
+                app.settings.preview,
+                app.settings.predict_ms
+            ));
+            let msg = format!("Latenz-Protokoll: {}", log.path.display());
+            app.set_status(msg, false);
+        }
         if let Some(path) = open_path {
             app.load(&path);
         }
@@ -625,6 +646,15 @@ impl SchreibApp {
         let samples: Vec<PenSample> = pen.drain().collect();
         for s in samples {
             self.debug.record(s);
+            if let Some(log) = &mut self.latency {
+                log.event(&s);
+            }
+            match s.phase {
+                PenPhase::Hover | PenPhase::Move => self.track_pen(s.time_ms, s.pos_px),
+                PenPhase::Down | PenPhase::Leave | PenPhase::Up | PenPhase::Cancel => {
+                    self.pen_track.clear();
+                }
+            }
             let screen = Pos2::new(s.pos_px[0] / ppp, s.pos_px[1] / ppp);
             let eraser_cursor = s.eraser || self.settings.eraser_active;
             match s.phase {
@@ -677,6 +707,7 @@ impl SchreibApp {
             self.eraser_hover =
                 (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen))
                     .then_some(screen);
+            self.hover_recv = self.eraser_hover.map(|_| s.received);
         }
     }
 
@@ -958,6 +989,7 @@ impl SchreibApp {
                 canvas_size: [canvas_rect.width(), canvas_rect.height()],
                 pages,
                 wet,
+                prepared_at: self.latency.as_ref().map(|l| Arc::clone(&l.stamp)),
             };
             painter.add(frame.into_paint_callback(canvas_rect));
         } else {
@@ -972,39 +1004,105 @@ impl SchreibApp {
         self.eraser_preview(&ctx, canvas_rect);
     }
 
-    /// Radierer-Vorschau. Beim Schweben (Stift oder Maus) übernimmt der
-    /// Systemzeiger als Kreis: Das Betriebssystem zeichnet ihn an der jeweils
-    /// aktuellsten Position, unabhängig vom Rendern der App. Während der Stift
-    /// radiert (Kontakt), wird der Zeiger ausgeblendet und der Kreis als
-    /// leichtes Overlay im selben Frame wie das Radierergebnis gezeichnet, damit
-    /// beide exakt übereinstimmen. Ohne natives Backend immer Overlay.
+    /// Radierer-Vorschau, je nach Einstellung:
+    /// - Systemzeiger: runder Mauszeiger, vom Betriebssystem gezeichnet.
+    /// - Overlay: Kreis in eigener Ebene, mit der allerneuesten Stiftposition
+    ///   (unmittelbar vor dem Zeichnen abgefragt, nicht nur die des Frame-Anfangs).
+    /// - Overlay + Vorhersage: zusätzlich um die Stiftgeschwindigkeit × Vorlaufzeit
+    ///   verschoben, um die Darstellungslatenz auszugleichen.
+    ///
+    /// Während der Stift radiert (Kontakt), wird immer das Overlay genutzt,
+    /// ohne Vorhersage, damit Kreis und radierte Stelle übereinstimmen.
     fn eraser_preview(&mut self, ctx: &egui::Context, canvas_rect: Rect) {
-        let pos = self.eraser_hover.filter(|p| canvas_rect.contains(*p));
-        let diameter_pt = (self.settings.eraser_size * self.camera.zoom).max(4.0);
+        let ppp = ctx.pixels_per_point();
+        let mut pos = self.eraser_hover.filter(|p| canvas_rect.contains(*p));
+        let mut used_recv = self.hover_recv;
         let pen_contact = self
             .erasing
             .as_ref()
             .is_some_and(|e| e.source == InputSource::NativePen);
+        // Allerneueste Stiftposition (kann nach dem Abholen am Frame-Anfang eingetroffen sein).
+        if pos.is_some()
+            && let Some(pen) = &self.pen
+            && let Some(latest) = pen.latest()
+            && matches!(latest.phase, PenPhase::Hover | PenPhase::Move)
+            && used_recv.is_none_or(|r| latest.received > r)
+        {
+            let p = Pos2::new(latest.pos_px[0] / ppp, latest.pos_px[1] / ppp);
+            if canvas_rect.contains(p) {
+                pos = Some(p);
+                used_recv = Some(latest.received);
+                self.track_pen(latest.time_ms, latest.pos_px);
+            }
+        }
+        let mode = self.settings.preview;
+        // Vorhersage nur beim Schweben (beim Radieren soll der Kreis zur Lücke passen).
+        if mode == PreviewMode::Prognose
+            && !pen_contact
+            && let Some(p) = pos
+            && let Some(v) = self.pen_velocity()
+        {
+            let lead = self.settings.predict_ms.clamp(0.0, 60.0);
+            let mut d = Vec2::new(v[0], v[1]) * lead / ppp;
+            let max = 40.0 / ppp;
+            if d.length() > max {
+                d = d.normalized() * max;
+            }
+            pos = Some(p + d).filter(|q| canvas_rect.contains(*q)).or(pos);
+        }
+        let diameter_pt = (self.settings.eraser_size * self.camera.zoom).max(4.0);
         let mut overlay = pos.is_some();
         if let Some(pen) = &self.pen {
             let cursor = match pos {
                 None => PenCursor::Default,
-                Some(_) if pen_contact => PenCursor::Hidden,
+                Some(_) if pen_contact || mode != PreviewMode::System => PenCursor::Hidden,
                 Some(_) => {
-                    let px = (diameter_pt * ctx.pixels_per_point()).round();
+                    let px = (diameter_pt * ppp).round();
                     PenCursor::Circle {
                         diameter_px: px.clamp(1.0, u32::MAX as f32) as u32,
                     }
                 }
             };
             if pen.set_cursor(cursor) {
-                overlay = pen_contact && pos.is_some();
+                overlay = pos.is_some() && cursor == PenCursor::Hidden;
             } else {
                 // Kreis zu groß für einen Systemzeiger: ausblenden und selbst zeichnen.
                 pen.set_cursor(PenCursor::Hidden);
             }
         }
         self.debug.native_cursor = pos.is_some() && !overlay;
+        if let Some(log) = &mut self.latency {
+            let (seen, applied, state) = self
+                .pen
+                .as_ref()
+                .map_or((0, 0, None), PenInput::cursor_diagnostics);
+            let cursor = match state {
+                Some((show, suppressed)) => format!(
+                    "zeiger:{}{} setcursor:{seen}/{applied}",
+                    if show { "sichtbar" } else { "unsichtbar" },
+                    if suppressed { ",unterdrückt" } else { "" }
+                ),
+                None => "zeiger:- ".to_owned(),
+            };
+            let label = if pos.is_none() {
+                "keine"
+            } else if overlay {
+                if mode == PreviewMode::Prognose && !pen_contact {
+                    "overlay+vorhersage"
+                } else {
+                    "overlay"
+                }
+            } else {
+                "systemzeiger"
+            };
+            log.frame(
+                used_recv,
+                label,
+                pos.map(|p| [p.x * ppp, p.y * ppp]),
+                &cursor,
+            );
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         let Some(pos) = pos.filter(|_| overlay) else {
             return;
         };
@@ -1022,6 +1120,37 @@ impl SchreibApp {
             (r - 1.5).max(0.5),
             egui::Stroke::new(1.0, Color32::from_white_alpha(200)),
         );
+    }
+
+    /// Merkt sich die letzten Stiftpositionen (für die Geschwindigkeit).
+    fn track_pen(&mut self, time_ms: u32, pos_px: [f32; 2]) {
+        if self
+            .pen_track
+            .back()
+            .is_some_and(|&(t, p)| t == time_ms && p == pos_px)
+        {
+            return;
+        }
+        self.pen_track.push_back((time_ms, pos_px));
+        while self
+            .pen_track
+            .front()
+            .is_some_and(|&(t, _)| time_ms.wrapping_sub(t) > 50)
+        {
+            self.pen_track.pop_front();
+        }
+    }
+
+    /// Geschwindigkeit in physischen Pixeln pro ms über die letzten ~50 ms.
+    fn pen_velocity(&self) -> Option<[f32; 2]> {
+        let &(t0, p0) = self.pen_track.front()?;
+        let &(t1, p1) = self.pen_track.back()?;
+        let dt = t1.wrapping_sub(t0);
+        if !(8..=200).contains(&dt) {
+            return None;
+        }
+        let dt = dt as f32;
+        Some([(p1[0] - p0[0]) / dt, (p1[1] - p0[1]) / dt])
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {

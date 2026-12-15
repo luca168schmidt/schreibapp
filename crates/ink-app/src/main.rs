@@ -5,6 +5,7 @@
 
 mod app;
 mod canvas;
+mod latency;
 mod pages_ui;
 mod settings;
 mod toolbar;
@@ -24,8 +25,16 @@ fn main() -> anyhow::Result<()> {
 
     let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
     // Geringe Latenz: kein Warten auf VSync, höchstens ein Frame in der Warteschlange.
-    wgpu_options.surface.present_mode = wgpu::PresentMode::AutoNoVsync;
+    // Für Latenz-Messungen per Umgebungsvariable umschaltbar.
+    wgpu_options.surface.present_mode = match std::env::var("SCHREIBAPP_PRESENT").as_deref() {
+        Ok("fifo") => wgpu::PresentMode::Fifo,
+        Ok("mailbox") => wgpu::PresentMode::Mailbox,
+        Ok("immediate") => wgpu::PresentMode::Immediate,
+        Ok("autovsync") => wgpu::PresentMode::AutoVsync,
+        _ => wgpu::PresentMode::AutoNoVsync,
+    };
     wgpu_options.surface.desired_maximum_frame_latency = Some(1);
+    tracing::info!(present_mode = ?wgpu_options.surface.present_mode, "Darstellung");
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

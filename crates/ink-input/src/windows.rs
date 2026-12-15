@@ -15,9 +15,10 @@ use windows_sys::Win32::UI::Input::Pointer::{
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyCursor, GetCursorPos, HCURSOR, HTCLIENT, ICONINFO, IDC_ARROW,
-    LoadCursorW, PT_PEN, SetCursor, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
-    WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
+    CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, CreateIconIndirect, DestroyCursor,
+    GetCursorInfo, GetCursorPos, HCURSOR, HTCLIENT, ICONINFO, IDC_ARROW, LoadCursorW, PT_PEN,
+    SetCursor, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER,
+    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
 };
 
 /// Eindeutige ID unseres Subclass-Hooks.
@@ -132,11 +133,17 @@ unsafe extern "system" fn subclass_proc(
         // SAFETY: siehe unten (HookState, UI-Thread).
         let state = unsafe { &mut *(data as *mut HookState) };
         let shared = std::sync::Arc::clone(&state.sink.shared);
+        shared
+            .setcursor_seen
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let wanted = shared.cursor();
         // SAFETY: gültiges Fenster dieses Threads.
         if wanted != PenCursor::Default && unsafe { cursor_in_capture(hwnd, &shared) } {
             // SAFETY: wie oben.
             unsafe { set_cursor(state, wanted) };
+            shared
+                .setcursor_applied
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             return 1;
         }
     }
@@ -179,7 +186,9 @@ unsafe fn handle_pointer(state: &mut HookState, hwnd: HWND, msg: u32, wparam: WP
         }
         WM_POINTERLEAVE => {
             state.sink.shared.set_in_range(false);
-            send(state, leave_sample(pointer_id, PenPhase::Leave));
+            let leave = leave_sample(pointer_id, PenPhase::Leave);
+            state.sink.shared.set_latest(leave);
+            send(state, leave);
             return false;
         }
         WM_POINTERCAPTURECHANGED => {
@@ -230,11 +239,23 @@ unsafe fn handle_pointer(state: &mut HookState, hwnd: HWND, msg: u32, wparam: WP
         PenPhase::Hover | PenPhase::Leave => false,
     };
 
+    let received = std::time::Instant::now();
+    let batch = u16::try_from(n).unwrap_or(u16::MAX);
+    let newest_sample = PenSample {
+        received,
+        batch,
+        ..make_sample(pointer_id, &newest, newest_phase, newest_pos)
+    };
+    state.sink.shared.set_latest(newest_sample);
     if consume || newest_phase == PenPhase::Hover {
         for i in (0..n).rev() {
             let info = state.history[i];
             let phase = convert::phase_from_flags(info.pointerInfo.pointerFlags);
-            let sample = make_sample(pointer_id, &info, phase, to_client(&info, rects, origin));
+            let sample = PenSample {
+                received,
+                batch,
+                ..make_sample(pointer_id, &info, phase, to_client(&info, rects, origin))
+            };
             send(state, sample);
         }
     }
@@ -432,6 +453,8 @@ fn make_sample(
         eraser: info.penFlags & (pen::FLAG_ERASER | pen::FLAG_INVERTED) != 0,
         barrel: info.penFlags & pen::FLAG_BARREL != 0,
         time_ms: info.pointerInfo.dwTime,
+        received: std::time::Instant::now(),
+        batch: 1,
     }
 }
 
@@ -448,7 +471,25 @@ fn leave_sample(pointer_id: u32, phase: PenPhase) -> PenSample {
         eraser: false,
         barrel: false,
         time_ms: 0,
+        received: std::time::Instant::now(),
+        batch: 1,
     }
+}
+
+/// Zustand des Systemzeigers: (sichtbar, vom System unterdrückt wegen Stift/Touch).
+pub(crate) fn system_cursor_state() -> Option<(bool, bool)> {
+    let mut info = CURSORINFO {
+        cbSize: std::mem::size_of::<CURSORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: gültiger Ausgabezeiger mit gesetzter Größe.
+    if unsafe { GetCursorInfo(&mut info) } == 0 {
+        return None;
+    }
+    Some((
+        info.flags & CURSOR_SHOWING != 0,
+        info.flags & CURSOR_SUPPRESSED != 0,
+    ))
 }
 
 fn send(state: &HookState, sample: PenSample) {

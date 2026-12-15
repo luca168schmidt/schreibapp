@@ -37,6 +37,35 @@ pub struct Settings {
     pub scribble_sensitivity: f32,
     /// Seitenleiste mit Miniaturen anzeigen.
     pub show_sidebar: bool,
+    /// Art der Radierer-Vorschau.
+    pub preview: PreviewMode,
+    /// Vorhersage der Stiftposition in ms (nur `PreviewMode::Prognose`).
+    pub predict_ms: f32,
+}
+
+/// Wie der Radierer-Kreis angezeigt wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewMode {
+    /// Runder Systemzeiger (Windows zeichnet ihn).
+    System,
+    /// Kreis von der App gezeichnet, neueste Position.
+    Overlay,
+    /// Wie Overlay, Position anhand der Stiftgeschwindigkeit vorausberechnet.
+    #[default]
+    Prognose,
+}
+
+impl PreviewMode {
+    pub const ALL: [Self; 3] = [Self::System, Self::Overlay, Self::Prognose];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::System => "Systemzeiger",
+            Self::Overlay => "Overlay",
+            Self::Prognose => "Overlay + Vorhersage",
+        }
+    }
 }
 
 impl Default for Settings {
@@ -63,6 +92,8 @@ impl Default for Settings {
             scribble_enabled: true,
             scribble_sensitivity: 0.5,
             show_sidebar: true,
+            preview: PreviewMode::default(),
+            predict_ms: 16.0,
         }
     }
 }

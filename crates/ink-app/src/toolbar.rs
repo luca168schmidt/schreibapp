@@ -2,7 +2,7 @@
 
 use crate::app::{PendingAction, SchreibApp};
 use crate::canvas;
-use crate::settings::Preset;
+use crate::settings::{Preset, PreviewMode};
 use egui::containers::menu::{MenuButton, MenuConfig};
 use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
 use ink_core::eraser::EraserMode;
@@ -359,7 +359,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if let Some((msg, err, at)) = &app.status
             && at.elapsed() < Duration::from_secs(8)
         {
@@ -416,5 +416,26 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.debug.erase_max.as_secs_f32() * 1000.0,
             if app.debug.native_cursor { "Systemzeiger" } else { "Overlay" },
         ));
+        ui.separator();
+        let before = (app.settings.preview, app.settings.predict_ms);
+        egui::ComboBox::from_id_salt("vorschau-art")
+            .selected_text(app.settings.preview.label())
+            .show_ui(ui, |ui| {
+                for m in PreviewMode::ALL {
+                    ui.selectable_value(&mut app.settings.preview, m, m.label());
+                }
+            });
+        if app.settings.preview == PreviewMode::Prognose {
+            ui.add(
+                egui::DragValue::new(&mut app.settings.predict_ms)
+                    .range(0.0..=60.0)
+                    .speed(0.5)
+                    .suffix(" ms"),
+            )
+            .on_hover_text("Vorlaufzeit der Vorhersage");
+        }
+        if before != (app.settings.preview, app.settings.predict_ms) {
+            app.settings_changed();
+        }
     });
 }

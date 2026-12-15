@@ -171,6 +171,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 },
                             }],
                             wet: None,
+                            prepared_at: None,
                         };
                         painter.add(frame.into_paint_callback(rect));
                     }

@@ -81,6 +81,8 @@ pub struct CanvasFrame {
     pub pages: Vec<PageDraw>,
     /// Aktiver Strich (Mesh in Seitenkoordinaten) und die Seite, auf der er liegt.
     pub wet: Option<(Arc<LayeredMesh>, PageView)>,
+    /// Diagnose: erhält den Zeitpunkt, zu dem dieser Frame für die GPU vorbereitet wurde.
+    pub prepared_at: Option<Arc<std::sync::Mutex<Option<std::time::Instant>>>>,
 }
 
 impl CanvasFrame {
@@ -406,6 +408,11 @@ impl CallbackTrait for CanvasFrame {
     ) -> Vec<wgpu::CommandBuffer> {
         if let Some(r) = resources.get_mut::<CanvasRenderer>() {
             r.prepare_frame(device, queue, self);
+        }
+        if let Some(stamp) = &self.prepared_at
+            && let Ok(mut g) = stamp.lock()
+        {
+            *g = Some(std::time::Instant::now());
         }
         Vec::new()
     }
