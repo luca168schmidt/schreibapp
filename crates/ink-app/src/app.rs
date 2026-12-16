@@ -245,6 +245,8 @@ pub struct SchreibApp {
     /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
     ruler: Option<ruler::Ruler>,
     ruler_drag: Option<ruler::RulerDrag>,
+    /// Fokusmodus: nur Werkzeugleiste und Seite.
+    pub(crate) focus_mode: bool,
     /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
     title_theme: Option<egui::Theme>,
     /// Dialog „Einstellungen“ (falls offen).
@@ -356,6 +358,7 @@ impl SchreibApp {
             template_dialog: None,
             ruler: None,
             ruler_drag: None,
+            focus_mode: false,
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
@@ -2419,6 +2422,11 @@ impl SchreibApp {
                     self.toggle_presentation(ctx);
                 }
             }
+            Action::Focus => {
+                if in_note || self.focus_mode {
+                    self.focus_mode = !self.focus_mode;
+                }
+            }
             Action::Sidebar => {
                 self.settings.show_sidebar = !self.settings.show_sidebar;
                 self.settings_changed();
@@ -2556,19 +2564,29 @@ impl eframe::App for SchreibApp {
         }
 
         let pal = crate::theme::palette(&ctx);
-        egui::Panel::top("tabs")
-            .show_separator_line(false)
-            .frame(
-                egui::Frame::new()
-                    .fill(pal.tab_bar)
-                    .inner_margin(egui::Margin {
-                        left: 10,
-                        right: 10,
-                        top: 8,
-                        bottom: 4,
-                    }),
-            )
-            .show(ui, |ui| crate::toolbar::tab_bar(self, ui));
+        let focus = self.focus_mode && !self.show_library && !self.tab.is_placeholder();
+        if focus
+            && ctx.memory(|m| m.focused().is_none())
+            && !self.has_selection()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.focus_mode = false;
+        }
+        if !focus {
+            egui::Panel::top("tabs")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(pal.tab_bar)
+                        .inner_margin(egui::Margin {
+                            left: 10,
+                            right: 10,
+                            top: 8,
+                            bottom: 4,
+                        }),
+                )
+                .show(ui, |ui| crate::toolbar::tab_bar(self, ui));
+        }
         if self.settings.show_diagnostics {
             egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         }
@@ -2615,7 +2633,7 @@ impl eframe::App for SchreibApp {
                         crate::toolbar::toolbar(self, ui);
                     }
                 });
-            if self.settings.show_sidebar {
+            if self.settings.show_sidebar && !self.focus_mode {
                 egui::Panel::left("seitenleiste")
                     .show_separator_line(false)
                     .frame(

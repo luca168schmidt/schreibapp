@@ -450,7 +450,10 @@ mod tests {
         b.color = Rgba::rgb(200, 0, 0);
         s.remember_style(&b);
         s.remember_style(&a);
-        assert_eq!(s.recent_colors, vec![Rgba::rgb(10, 20, 30), Rgba::rgb(200, 0, 0)]);
+        assert_eq!(
+            s.recent_colors,
+            vec![Rgba::rgb(10, 20, 30), Rgba::rgb(200, 0, 0)]
+        );
         assert_eq!(s.recent_styles.len(), 2);
         for i in 0..20u8 {
             let mut c = a.clone();

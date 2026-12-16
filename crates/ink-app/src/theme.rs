@@ -318,6 +318,7 @@ pub(crate) enum Icon {
     ChevronRight,
     Sticker,
     StickerAdd,
+    Focus,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -706,6 +707,24 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 line(painter, &[p - vec2(a, 0.0), p + vec2(a, 0.0)], white);
                 line(painter, &[p - vec2(0.0, a), p + vec2(0.0, a)], white);
             }
+        }
+        Icon::Focus => {
+            // Vier nach innen zeigende Ecken.
+            let a = w * 0.36;
+            let k = w * 0.16;
+            for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+                let corner = c + vec2(sx * a, sy * a);
+                line(
+                    painter,
+                    &[
+                        corner - vec2(0.0, sy * k),
+                        corner,
+                        corner - vec2(sx * k, 0.0),
+                    ],
+                    s,
+                );
+            }
+            painter.circle_stroke(c, w * 0.1, s);
         }
         Icon::ChevronLeft | Icon::ChevronRight => {
             let d = if matches!(icon, Icon::ChevronLeft) {

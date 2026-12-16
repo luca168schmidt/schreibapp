@@ -191,6 +191,13 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.spacing_mut().item_spacing.x = 2.0;
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
             popover(&more, |ui| more_menu(app, ui));
+            if app.focus_mode
+                && icon_button(ui, Icon::Focus, true)
+                    .on_hover_text("Fokusmodus beenden (Esc)")
+                    .clicked()
+            {
+                app.focus_mode = false;
+            }
             if icon_button(ui, Icon::Present, false)
                 .on_hover_text(format!(
                     "{} – Vollbild, Laserpointer, Esc beendet",
@@ -302,10 +309,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
         });
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui
-            .checkbox(
-                &mut app.settings.highlighter_straight,
-                "Automatisch gerade",
-            )
+            .checkbox(&mut app.settings.highlighter_straight, "Automatisch gerade")
             .on_hover_text("Textmarker-Striche werden beim Absetzen zu einer geraden Linie")
             .changed();
     }
@@ -553,6 +557,17 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         close = true;
         app.open_template_dialog();
+    }
+    if ui
+        .add(
+            egui::Button::new("Fokusmodus")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::Focus)),
+        )
+        .on_hover_text("Tabs und Seitenleiste ausblenden, nur Werkzeugleiste und Seite")
+        .clicked()
+    {
+        close = true;
+        app.focus_mode = true;
     }
     if ui
         .add(

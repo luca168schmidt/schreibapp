@@ -22,6 +22,7 @@ pub enum Action {
     CloseTab,
     FitWidth,
     Present,
+    Focus,
     Sidebar,
     Pen,
     Eraser,
@@ -32,7 +33,7 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Undo,
         Self::Redo,
         Self::Save,
@@ -42,6 +43,7 @@ impl Action {
         Self::CloseTab,
         Self::FitWidth,
         Self::Present,
+        Self::Focus,
         Self::Sidebar,
         Self::Pen,
         Self::Eraser,
@@ -62,6 +64,7 @@ impl Action {
             Self::CloseTab => "Tab schließen",
             Self::FitWidth => "Auf Seitenbreite einpassen",
             Self::Present => "Präsentieren an/aus",
+            Self::Focus => "Fokusmodus an/aus",
             Self::Sidebar => "Seitenleiste ein/aus",
             Self::Pen => "Stift",
             Self::Eraser => "Radierer",
@@ -87,6 +90,7 @@ impl Action {
             Self::CloseTab => cmd(Key::W),
             Self::FitWidth => cmd(Key::Num0),
             Self::Present => plain(Key::F5),
+            Self::Focus => plain(Key::F11),
             Self::Sidebar => cmd(Key::B),
             Self::Pen => plain(Key::P),
             Self::Eraser => plain(Key::E),
