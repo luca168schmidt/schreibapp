@@ -148,6 +148,25 @@ impl SchreibApp {
                     pen_options(self, ui);
                     ui.add_space(10.0);
 
+                    if cfg!(windows) {
+                        ui.label(egui::RichText::new("Bildschirmausschnitt").strong());
+                        if ui
+                            .checkbox(
+                                &mut self.settings.snip_from_clipboard,
+                                "Bildschirmausschnitt aus der Zwischenablage automatisch einfügen",
+                            )
+                            .changed()
+                        {
+                            self.settings_changed();
+                        }
+                        ui.weak(
+                            "Mit Win+Umschalt+S (oder dem oberen Stiftknopf) einen Ausschnitt \
+                             machen und zur Schreibapp zurückkehren: Er landet in der Mitte \
+                             der sichtbaren Seite.",
+                        );
+                        ui.add_space(10.0);
+                    }
+
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new("Tastenkürzel").strong());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

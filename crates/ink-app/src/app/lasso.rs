@@ -692,6 +692,7 @@ impl SchreibApp {
             .collect();
         // Markierung in die System-Zwischenablage, damit Strg+V hier ankommt.
         ctx.copy_text(CLIPBOARD_MARKER.to_owned());
+        self.clip_watch.last_own_copy = Some(std::time::Instant::now());
         let n = self.clipboard.len();
         self.set_status(format!("{} kopiert", elements(n)), false);
     }

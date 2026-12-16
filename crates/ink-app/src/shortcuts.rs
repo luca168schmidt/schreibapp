@@ -31,10 +31,11 @@ pub enum Action {
     Laser,
     Ruler,
     Palette,
+    ScreenSnip,
 }
 
 impl Action {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Undo,
         Self::Redo,
         Self::Save,
@@ -53,6 +54,7 @@ impl Action {
         Self::Laser,
         Self::Ruler,
         Self::Palette,
+        Self::ScreenSnip,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -75,6 +77,7 @@ impl Action {
             Self::Laser => "Laserpointer",
             Self::Ruler => "Lineal ein/aus",
             Self::Palette => "Befehlspalette",
+            Self::ScreenSnip => "Bildschirmausschnitt",
         }
     }
 
@@ -102,6 +105,8 @@ impl Action {
             Self::Laser => None,
             Self::Ruler => plain(Key::R),
             Self::Palette => cmd(Key::K),
+            // Strg+Umschalt+S ist „Speichern unter“; A wie Ausschnitt.
+            Self::ScreenSnip => Some(Binding::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::A)),
         }
     }
 }

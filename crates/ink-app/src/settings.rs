@@ -140,6 +140,9 @@ pub struct Settings {
     pub recent_styles: Vec<StrokeStyle>,
     /// Belegung der Seitentaste des Stifts (gedrückt halten beim Aufsetzen).
     pub barrel_button: BarrelButton,
+    /// Mit Win+Umschalt+S (oder dem Stiftknopf) kopierte Ausschnitte beim
+    /// Zurückkehren in die App automatisch einfügen.
+    pub snip_from_clipboard: bool,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -326,6 +329,7 @@ impl Default for Settings {
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
             barrel_button: BarrelButton::default(),
+            snip_from_clipboard: true,
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -724,6 +728,23 @@ mod tests {
         });
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
+    }
+
+    #[test]
+    fn snip_from_clipboard_defaults_on_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne das Feld: an.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        assert!(Settings::load(&path).snip_from_clipboard);
+        let s = Settings {
+            snip_from_clipboard: false,
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert!(!back.snip_from_clipboard);
+        assert_eq!(back, s);
     }
 
     #[test]
