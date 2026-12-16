@@ -552,7 +552,7 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.insert_image_dialog();
     }
     if ui
-        .button("Koordinatensystem, Tabelle, Zahlenstrahl …")
+        .button("Koordinatensystem, Funktion, Tabelle …")
         .clicked()
     {
         close = true;

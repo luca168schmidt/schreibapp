@@ -127,6 +127,87 @@ impl Calculation {
     }
 }
 
+/// Eine Funktion des Plotters.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PlotFunction {
+    /// z. B. `x^2 - 1`, `y = sin(x)` oder `f(x) = 1/x`.
+    pub expr: String,
+    pub color: Rgba,
+}
+
+impl Default for PlotFunction {
+    fn default() -> Self {
+        Self {
+            expr: String::new(),
+            color: PLOT_COLORS[0],
+        }
+    }
+}
+
+/// Standardfarben der Funktionsgraphen (der Reihe nach).
+pub const PLOT_COLORS: [Rgba; 6] = [
+    Rgba::rgb(0x2F, 0x6F, 0xED),
+    Rgba::rgb(0xD9, 0x30, 0x25),
+    Rgba::rgb(0x1E, 0x8E, 0x3E),
+    Rgba::rgb(0xE3, 0x74, 0x00),
+    Rgba::rgb(0x8E, 0x44, 0xAD),
+    Rgba::rgb(0x00, 0x89, 0x7B),
+];
+
+/// Funktionsplotter: Koordinatensystem plus Graphen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Plot {
+    pub coord: CoordSystem,
+    pub functions: Vec<PlotFunction>,
+    /// Strichstärke der Graphen in Punkt.
+    pub width: f32,
+}
+
+impl Default for Plot {
+    fn default() -> Self {
+        Self {
+            coord: CoordSystem::default(),
+            functions: vec![PlotFunction {
+                expr: "x^2/2 - 2".into(),
+                color: PLOT_COLORS[0],
+            }],
+            width: 1.6,
+        }
+    }
+}
+
+/// Liest eine Funktion in x; `y =`, `f(x) =` o. Ä. davor wird ignoriert.
+///
+/// # Errors
+/// Bei ungültigem Ausdruck oder anderen Variablen als `x`.
+pub fn parse_function(src: &str) -> Result<crate::calc::Expr, String> {
+    let body = match src.split_once('=') {
+        Some((lhs, rhs)) => {
+            let lhs = lhs.trim();
+            let ok = lhs == "y"
+                || (lhs.ends_with("(x)")
+                    && lhs.len() > 3
+                    && lhs[..lhs.len() - 3]
+                        .chars()
+                        .all(|c| c.is_alphabetic() || c == '_' || c.is_ascii_digit()));
+            if !ok {
+                return Err(format!(
+                    "Links vom „=“ bitte nur y oder f(x), nicht „{lhs}“"
+                ));
+            }
+            rhs
+        }
+        None => src,
+    };
+    let e = crate::calc::parse(body).map_err(|e| e.to_string())?;
+    if let Some(v) = e.variables().into_iter().find(|v| v != "x") {
+        return Err(format!("Unbekannte Variable „{v}“ (nur x erlaubt)"));
+    }
+    Ok(e)
+}
+
 /// Eine der Vorlagen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Template {
@@ -134,6 +215,7 @@ pub enum Template {
     Table(Table),
     NumberLine(NumberLine),
     Calc(Calculation),
+    Plot(Plot),
 }
 
 impl Template {
@@ -144,6 +226,7 @@ impl Template {
             Self::Table(_) => "Tabelle",
             Self::NumberLine(_) => "Zahlenstrahl",
             Self::Calc(_) => "Rechnung",
+            Self::Plot(_) => "Funktionsgraph",
         }
     }
 
@@ -155,6 +238,7 @@ impl Template {
             Self::Table(t) => table(t),
             Self::NumberLine(n) => number_line(n),
             Self::Calc(c) => calculation(c),
+            Self::Plot(p) => plot(p),
         }
     }
 }
@@ -362,6 +446,125 @@ fn calculation(c: &Calculation) -> Vec<Item> {
     ))]
 }
 
+/// Teilstück eines Graphen auf `[lo, hi]` in y beschneiden.
+fn clip_y(a: (f64, f64), b: (f64, f64), lo: f64, hi: f64) -> Option<((f64, f64), (f64, f64))> {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    let dy = b.1 - a.1;
+    for (p, q) in [(-dy, a.1 - lo), (dy, hi - a.1)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                t0 = t0.max(r);
+            } else {
+                t1 = t1.min(r);
+            }
+        }
+    }
+    if t0 > t1 {
+        return None;
+    }
+    let at = |t: f64| (a.0 + (b.0 - a.0) * t, a.1 + dy * t);
+    Some((at(t0), at(t1)))
+}
+
+/// Abtastpunkte eines Graphen als Polylinien in Werte-Koordinaten.
+/// Unterbricht bei Definitionslücken und Polstellen, beschneidet auf `y0..y1`.
+#[must_use]
+pub fn sample_function(
+    f: &crate::calc::Expr,
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+    samples: usize,
+) -> Vec<Vec<(f64, f64)>> {
+    let mut out: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut cur: Vec<(f64, f64)> = Vec::new();
+    let n = samples.clamp(2, 20_000);
+    let range = y1 - y0;
+    let eval = |x: f64| f.eval_with("x", x);
+    let mut prev: Option<(f64, f64)> = None;
+    let flush = |cur: &mut Vec<(f64, f64)>, out: &mut Vec<Vec<(f64, f64)>>| {
+        if cur.len() >= 2 {
+            out.push(std::mem::take(cur));
+        } else {
+            cur.clear();
+        }
+    };
+    for i in 0..=n {
+        let x = x0 + (x1 - x0) * i as f64 / n as f64;
+        let y = eval(x);
+        let p = (x, y);
+        if !y.is_finite() {
+            flush(&mut cur, &mut out);
+            prev = None;
+            continue;
+        }
+        if let Some(a) = prev {
+            // Polstelle: großer Sprung, und die Mitte liegt nicht dazwischen.
+            let jump = (p.1 - a.1).abs() > range * 0.25 && {
+                let m = eval((a.0 + p.0) * 0.5);
+                !m.is_finite() || m < a.1.min(p.1) || m > a.1.max(p.1)
+            };
+            if jump {
+                flush(&mut cur, &mut out);
+            } else if let Some((s, e)) = clip_y(a, p, y0, y1) {
+                let joined = cur
+                    .last()
+                    .is_some_and(|l| (l.0 - s.0).abs() < 1e-12 && (l.1 - s.1).abs() < 1e-9);
+                if !joined {
+                    flush(&mut cur, &mut out);
+                    cur.push(s);
+                }
+                cur.push(e);
+            } else {
+                flush(&mut cur, &mut out);
+            }
+        }
+        prev = Some(p);
+    }
+    flush(&mut cur, &mut out);
+    out
+}
+
+fn plot(p: &Plot) -> Vec<Item> {
+    let mut out = coord(&p.coord);
+    if out.is_empty() {
+        return out;
+    }
+    let c = &p.coord;
+    let (x0, x1) = (c.x_min.min(c.x_max), c.x_max.max(c.x_min));
+    let (y0, y1) = (c.y_min.min(c.y_max), c.y_max.max(c.y_min));
+    let u = c.unit;
+    // Etwa alle 0,75 pt ein Abtastpunkt.
+    let samples = ((x1 - x0) * u / 0.75).ceil() as usize;
+    let width = p.width.clamp(0.3, 8.0);
+    for func in &p.functions {
+        let Ok(e) = parse_function(&func.expr) else {
+            continue;
+        };
+        for seg in sample_function(
+            &e,
+            f64::from(x0),
+            f64::from(x1),
+            f64::from(y0),
+            f64::from(y1),
+            samples,
+        ) {
+            let pts: Vec<Point> = seg
+                .iter()
+                .map(|&(x, y)| Point::new((x as f32 - x0) * u, (y1 - y as f32) * u))
+                .collect();
+            out.push(polyline(&pts, func.color, width));
+        }
+    }
+    out
+}
+
 fn number_line(n: &NumberLine) -> Vec<Item> {
     let mut out = Vec::new();
     let (a, b) = (n.min.min(n.max), n.max.max(n.min));
@@ -463,6 +666,34 @@ mod tests {
         };
         assert!(bad.result().is_err());
         assert!(Template::Calc(bad).build().is_empty());
+    }
+
+    #[test]
+    fn plotter_breaks_at_poles_and_clips() {
+        let parabola = parse_function("y = x^2").unwrap_or_else(|e| panic!("{e}"));
+        // x² auf [-3, 3], y bis 4: zwei Teilbögen fallen weg, ein Stück bleibt.
+        let segs = sample_function(&parabola, -3.0, 3.0, -1.0, 4.0, 600);
+        assert_eq!(segs.len(), 1);
+        for &(_, y) in segs.iter().flatten() {
+            assert!((-1.0 - 1e-9..=4.0 + 1e-9).contains(&y));
+        }
+        // 1/x: Polstelle bei 0 → zwei Äste, keine senkrechte Linie.
+        let hyper = parse_function("f(x)=1/x").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sample_function(&hyper, -5.0, 5.0, -5.0, 5.0, 1001).len(), 2);
+        // tan auf [-5, 5]: Polstellen bei ±π/2, ±3π/2 → fünf Äste.
+        let tan = parse_function("tan(x)").unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(sample_function(&tan, -5.0, 5.0, -5.0, 5.0, 2000).len(), 5);
+        // sqrt: Definitionslücke links.
+        let root = parse_function("sqrt(x)").unwrap_or_else(|e| panic!("{e}"));
+        let segs = sample_function(&root, -5.0, 5.0, -5.0, 5.0, 500);
+        assert_eq!(segs.len(), 1);
+        assert!(segs[0][0].0 >= -0.02);
+        assert!(parse_function("a*x").is_err());
+        assert!(parse_function("g = x").is_err());
+        // Plot = Koordinatensystem + Graph.
+        let items = Template::Plot(Plot::default()).build();
+        let base = Template::Coord(CoordSystem::default()).build().len();
+        assert!(items.len() > base);
     }
 
     #[test]

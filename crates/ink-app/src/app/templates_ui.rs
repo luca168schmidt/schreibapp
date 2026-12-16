@@ -1,4 +1,4 @@
-//! Dialog „Element einfügen“: Koordinatensystem, Tabelle, Zahlenstrahl.
+//! Dialog „Element einfügen“: Koordinatensystem, Funktionsgraph, Tabelle, Zahlenstrahl, Rechnung.
 
 use super::SchreibApp;
 use super::lasso::Selection;
@@ -7,7 +7,9 @@ use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 use ink_core::Point;
 use ink_core::document::Item;
 use ink_core::selection;
-use ink_core::templates::{Calculation, CoordSystem, NumberLine, Table, Template};
+use ink_core::templates::{
+    Calculation, CoordSystem, NumberLine, PLOT_COLORS, Plot, PlotFunction, Table, Template,
+};
 
 const CM: f32 = 72.0 / 2.54;
 
@@ -106,6 +108,74 @@ fn cm(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusi
     }
 }
 
+fn coord_fields(ui: &mut egui::Ui, c: &mut CoordSystem) {
+    num(ui, "x von", &mut c.x_min, 0.5, -1000.0..=1000.0);
+    num(ui, "bis", &mut c.x_max, 0.5, -1000.0..=1000.0);
+    ui.end_row();
+    num(ui, "y von", &mut c.y_min, 0.5, -1000.0..=1000.0);
+    num(ui, "bis", &mut c.y_max, 0.5, -1000.0..=1000.0);
+    ui.end_row();
+    num(ui, "Schritt", &mut c.step, 0.1, 0.01..=1000.0);
+    cm(ui, "Einheit", &mut c.unit, 0.1..=10.0);
+    ui.end_row();
+    ui.checkbox(&mut c.grid, "Gitter");
+    ui.checkbox(&mut c.labels, "Beschriftung");
+    ui.end_row();
+}
+
+/// Liste der Funktionen mit Farbe, Fehleranzeige, Entfernen und Hinzufügen.
+fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
+    let mut remove = None;
+    let n = p.functions.len();
+    for (i, f) in p.functions.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let mut c = to_color32(f.color);
+            if ui.color_edit_button_srgba(&mut c).changed() {
+                let [r, g, b, _] = c.to_array();
+                f.color = ink_core::Rgba::rgb(r, g, b);
+            }
+            ui.label("f(x) =");
+            ui.add(
+                egui::TextEdit::singleline(&mut f.expr)
+                    .hint_text("z. B. sin(x) oder 0,5x^2 − 1")
+                    .desired_width(300.0),
+            );
+            if n > 1 && ui.small_button("✕").on_hover_text("Entfernen").clicked() {
+                remove = Some(i);
+            }
+        });
+        if !f.expr.trim().is_empty()
+            && let Err(e) = ink_core::templates::parse_function(&f.expr)
+        {
+            ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
+        }
+    }
+    if let Some(i) = remove {
+        p.functions.remove(i);
+    }
+    ui.horizontal(|ui| {
+        if p.functions.len() < PLOT_COLORS.len() && ui.button("+ Funktion").clicked() {
+            let color = PLOT_COLORS
+                .iter()
+                .copied()
+                .find(|c| !p.functions.iter().any(|f| f.color == *c))
+                .unwrap_or(PLOT_COLORS[0]);
+            p.functions.push(PlotFunction {
+                expr: String::new(),
+                color,
+            });
+        }
+        ui.label("Strichstärke");
+        ui.add(
+            egui::DragValue::new(&mut p.width)
+                .speed(0.05)
+                .range(0.3..=8.0)
+                .suffix(" pt")
+                .max_decimals(1),
+        );
+    });
+}
+
 impl SchreibApp {
     pub(crate) fn open_template_dialog(&mut self) {
         self.template_dialog = Some(Template::Coord(CoordSystem::default()));
@@ -147,6 +217,12 @@ impl SchreibApp {
                     tpl = Template::NumberLine(NumberLine::default());
                 }
                 if ui
+                    .selectable_label(matches!(tpl, Template::Plot(_)), "Funktion")
+                    .clicked()
+                {
+                    tpl = Template::Plot(Plot::default());
+                }
+                if ui
                     .selectable_label(matches!(tpl, Template::Calc(_)), "Rechnung")
                     .clicked()
                 {
@@ -158,20 +234,8 @@ impl SchreibApp {
                 .num_columns(4)
                 .spacing(vec2(10.0, 6.0))
                 .show(ui, |ui| match &mut tpl {
-                    Template::Coord(c) => {
-                        num(ui, "x von", &mut c.x_min, 0.5, -1000.0..=1000.0);
-                        num(ui, "bis", &mut c.x_max, 0.5, -1000.0..=1000.0);
-                        ui.end_row();
-                        num(ui, "y von", &mut c.y_min, 0.5, -1000.0..=1000.0);
-                        num(ui, "bis", &mut c.y_max, 0.5, -1000.0..=1000.0);
-                        ui.end_row();
-                        num(ui, "Schritt", &mut c.step, 0.1, 0.01..=1000.0);
-                        cm(ui, "Einheit", &mut c.unit, 0.1..=10.0);
-                        ui.end_row();
-                        ui.checkbox(&mut c.grid, "Gitter");
-                        ui.checkbox(&mut c.labels, "Beschriftung");
-                        ui.end_row();
-                    }
+                    Template::Coord(c) => coord_fields(ui, c),
+                    Template::Plot(p) => coord_fields(ui, &mut p.coord),
                     Template::Table(t) => {
                         ui.label("Zeilen");
                         ui.add(egui::DragValue::new(&mut t.rows).range(1..=60));
@@ -223,6 +287,10 @@ impl SchreibApp {
                         ui.end_row();
                     }
                 });
+            if let Template::Plot(p) = &mut tpl {
+                ui.add_space(4.0);
+                function_list(ui, p);
+            }
             if matches!(tpl, Template::Calc(_)) {
                 ui.weak(
                     "Funktionen: sin cos tan asin acos atan sinh cosh tanh exp ln log log2 \
