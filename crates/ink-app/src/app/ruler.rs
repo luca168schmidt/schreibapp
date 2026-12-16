@@ -239,7 +239,7 @@ impl SchreibApp {
             egui::Align2::CENTER_CENTER,
             format!("{deg:.0}°"),
             egui::FontId::proportional(13.0),
-            crate::theme::ACCENT,
+            crate::theme::accent(),
         );
         // Dreh-Knopf.
         let k = to(r.knob());
@@ -247,14 +247,14 @@ impl SchreibApp {
             k,
             KNOB_R,
             Color32::WHITE,
-            Stroke::new(1.5, crate::theme::ACCENT),
+            Stroke::new(1.5, crate::theme::accent()),
         );
         let arc: Vec<Pos2> = (0..=12)
             .map(|i| k + Vec2::angled(-2.6 + 4.2 * i as f32 / 12.0) * (KNOB_R * 0.55))
             .collect();
         painter.add(egui::Shape::line(
             arc,
-            Stroke::new(1.4, crate::theme::ACCENT),
+            Stroke::new(1.4, crate::theme::accent()),
         ));
     }
 }

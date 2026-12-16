@@ -245,6 +245,8 @@ pub struct SchreibApp {
     /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
     ruler: Option<ruler::Ruler>,
     ruler_drag: Option<ruler::RulerDrag>,
+    /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
+    title_theme: Option<egui::Theme>,
     /// Dialog „Einstellungen“ (falls offen).
     pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
     /// Geladene Sticker.
@@ -354,6 +356,7 @@ impl SchreibApp {
             template_dialog: None,
             ruler: None,
             ruler_drag: None,
+            title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
             laser: laser::Laser::default(),
@@ -378,7 +381,7 @@ impl SchreibApp {
             search_input: String::new(),
             search_open: false,
         };
-        crate::theme::apply(&cc.egui_ctx, app.settings.appearance);
+        crate::theme::apply(&cc.egui_ctx, &app.settings);
         if let Some(log) = &mut app.latency {
             log.header(&format!(
                 "present={} ppp={:.2} stift={} vorschau={:?} vorhersage_ms={}",
@@ -2483,18 +2486,25 @@ impl eframe::App for SchreibApp {
             }
         }
 
+        crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
         self.presentation_keys(&ctx);
         if self.presenting() && (self.show_library || self.tab.is_placeholder()) {
             self.toggle_presentation(&ctx);
         }
         if self.presenting() {
+            let pal = crate::theme::palette(&ctx);
             egui::Panel::top("praesentation")
+                .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(crate::theme::palette(&ctx).bar)
-                        .inner_margin(egui::Margin::symmetric(8, 3)),
+                        .fill(pal.desk)
+                        .inner_margin(egui::Margin::symmetric(10, 6)),
                 )
-                .show(ui, |ui| crate::toolbar::presentation_bar(self, ui));
+                .show(ui, |ui| {
+                    crate::theme::float_frame(pal)
+                        .inner_margin(egui::Margin::symmetric(8, 2))
+                        .show(ui, |ui| crate::toolbar::presentation_bar(self, ui));
+                });
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| self.canvas(ui));
@@ -2505,11 +2515,18 @@ impl eframe::App for SchreibApp {
             return;
         }
 
+        let pal = crate::theme::palette(&ctx);
         egui::Panel::top("tabs")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(crate::theme::palette(&ctx).tab_bar)
-                    .inner_margin(egui::Margin::symmetric(8, 5)),
+                    .fill(pal.tab_bar)
+                    .inner_margin(egui::Margin {
+                        left: 10,
+                        right: 10,
+                        top: 8,
+                        bottom: 4,
+                    }),
             )
             .show(ui, |ui| crate::toolbar::tab_bar(self, ui));
         if self.settings.show_diagnostics {
@@ -2528,16 +2545,44 @@ impl eframe::App for SchreibApp {
             self.eraser_hover = None;
             egui::CentralPanel::default().show(ui, |ui| crate::library::library_ui(self, ui));
         } else {
+            // Schwebend: Leiste als abgerundete Fläche mit Schatten über dem Tisch.
+            // Sie liegt trotzdem in einem eigenen Streifen über der Schreibfläche,
+            // damit der Stift-Capture sie nie verdeckt.
+            let floating = self.settings.floating_toolbar;
+            let outer = if floating {
+                egui::Frame::new()
+                    .fill(pal.desk)
+                    .inner_margin(egui::Margin {
+                        left: 10,
+                        right: 10,
+                        top: 4,
+                        bottom: 8,
+                    })
+            } else {
+                egui::Frame::new()
+                    .fill(pal.bar)
+                    .inner_margin(egui::Margin::symmetric(10, 4))
+            };
             egui::Panel::top("toolbar")
-                .frame(
-                    egui::Frame::new()
-                        .fill(crate::theme::palette(&ctx).bar)
-                        .inner_margin(egui::Margin::symmetric(8, 4))
-                        .stroke(egui::Stroke::new(1.0, crate::theme::palette(&ctx).line)),
-                )
-                .show(ui, |ui| crate::toolbar::toolbar(self, ui));
+                .show_separator_line(false)
+                .frame(outer)
+                .show(ui, |ui| {
+                    if floating {
+                        crate::theme::float_frame(pal)
+                            .inner_margin(egui::Margin::symmetric(8, 2))
+                            .show(ui, |ui| crate::toolbar::toolbar(self, ui));
+                    } else {
+                        crate::toolbar::toolbar(self, ui);
+                    }
+                });
             if self.settings.show_sidebar {
                 egui::Panel::left("seitenleiste")
+                    .show_separator_line(false)
+                    .frame(
+                        egui::Frame::new()
+                            .fill(if floating { pal.desk } else { pal.sidebar })
+                            .inner_margin(egui::Margin::symmetric(8, 6)),
+                    )
                     .resizable(false)
                     .exact_size(crate::pages_ui::SIDEBAR_WIDTH)
                     .show(ui, |ui| crate::pages_ui::sidebar(self, ui));

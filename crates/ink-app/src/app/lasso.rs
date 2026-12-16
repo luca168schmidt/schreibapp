@@ -727,7 +727,7 @@ impl SchreibApp {
     }
 
     fn crop_overlay(&mut self, painter: &egui::Painter, canvas: Rect, slots: &[PageSlot]) {
-        let accent = crate::theme::ACCENT;
+        let accent = crate::theme::accent();
         let Some((page, _, _, img)) = self.single_image() else {
             return;
         };
@@ -769,7 +769,7 @@ impl SchreibApp {
         canvas: Rect,
         slots: &[PageSlot],
     ) {
-        let accent = crate::theme::ACCENT;
+        let accent = crate::theme::accent();
         if let Some(LassoInput {
             state: LassoState::Drawing { page, points },
             ..

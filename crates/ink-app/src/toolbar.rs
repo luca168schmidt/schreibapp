@@ -21,14 +21,15 @@ fn from_color32(c: Color32) -> Rgba {
 pub(crate) fn swatch(ui: &mut egui::Ui, c: Rgba, selected: bool, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
     let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, Color32::WHITE);
-    painter.rect_filled(rect, 4.0, to_color32(c));
+    let r = f32::from(crate::theme::RADIUS_S).min(size * 0.3);
+    painter.rect_filled(rect, r, Color32::WHITE);
+    painter.rect_filled(rect, r, to_color32(c));
     let stroke = if selected {
         egui::Stroke::new(2.0, ui.visuals().selection.stroke.color)
     } else {
         egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
     };
-    painter.rect_stroke(rect, 4.0, stroke, egui::StrokeKind::Outside);
+    painter.rect_stroke(rect, r, stroke, egui::StrokeKind::Outside);
     resp
 }
 
@@ -366,7 +367,7 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             egui::Stroke::new(
                                 1.0,
                                 if resp.hovered() {
-                                    crate::theme::ACCENT
+                                    crate::theme::accent()
                                 } else {
                                     pal.line
                                 },
@@ -980,7 +981,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let pointer = ui.ctx().pointer_interact_pos();
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        if icon_button_sized(ui, Icon::Library, app.show_library, 30.0)
+        if icon_button_sized(ui, Icon::Library, app.show_library, 36.0)
             .on_hover_text("Bibliothek: alle Notizen und Ordner")
             .clicked()
         {
@@ -997,28 +998,27 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             continue;
                         };
                         let label = format!("{}{title}", if dirty { "• " } else { "" });
+                        // Aktiver Tab: helle Pille mit Schatten und Akzent-Strich, weich eingeblendet.
+                        let t = ui.ctx().animate_bool_with_time(
+                            egui::Id::unique(("schreibapp-tab", i)),
+                            active,
+                            crate::theme::anim_time(ui.ctx()),
+                        );
+                        let p = crate::theme::pal(ui);
                         let frame = egui::Frame::new()
                             .inner_margin(egui::Margin {
-                                left: 12,
-                                right: 4,
-                                top: 4,
-                                bottom: 4,
+                                left: 14,
+                                right: 6,
+                                top: 6,
+                                bottom: 6,
                             })
-                            .corner_radius(8.0)
-                            .fill(if active {
-                                crate::theme::pal(ui).tab_active
-                            } else {
-                                Color32::TRANSPARENT
-                            })
-                            .shadow(if active {
-                                egui::Shadow {
-                                    offset: [0, 1],
-                                    blur: 4,
-                                    spread: 0,
-                                    color: Color32::from_black_alpha(25),
-                                }
-                            } else {
-                                egui::Shadow::NONE
+                            .corner_radius(crate::theme::RADIUS_M)
+                            .fill(p.tab_active.gamma_multiply(t))
+                            .shadow(egui::Shadow {
+                                offset: [0, 2],
+                                blur: 10,
+                                spread: 0,
+                                color: p.shadow.gamma_multiply(t * 0.8),
                             });
                         let inner = frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -1032,7 +1032,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                     .selectable(false)
                                     .sense(Sense::click_and_drag()),
                                 );
-                                let x = icon_button_sized(ui, Icon::Close, false, 18.0)
+                                let x = icon_button_sized(ui, Icon::Close, false, 24.0)
                                     .on_hover_text(with_key(
                                         app,
                                         "Schließen",
@@ -1044,6 +1044,17 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         });
                         let (label_resp, close_resp) = inner.inner;
                         let rect = inner.response.rect;
+                        if t > 0.0 {
+                            let y = rect.bottom() - 3.0;
+                            let half = 10.0 * t;
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(rect.center().x - half, y),
+                                    egui::pos2(rect.center().x + half, y),
+                                ],
+                                egui::Stroke::new(3.0, crate::theme::accent().gamma_multiply(t)),
+                            );
+                        }
                         rects.push((i, rect));
                         if close_resp.clicked() || label_resp.middle_clicked() {
                             close = Some(i);
@@ -1057,7 +1068,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                 });
             });
-        if icon_button_sized(ui, Icon::Plus, false, 28.0)
+        if icon_button_sized(ui, Icon::Plus, false, 34.0)
             .on_hover_text(with_key(app, "Neue Notiz", crate::shortcuts::Action::New))
             .clicked()
         {

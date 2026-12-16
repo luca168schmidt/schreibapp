@@ -300,7 +300,7 @@ impl SchreibApp {
         let font = FontId::proportional((e.font_size * scale).max(4.0));
         let color = to_color32(e.color);
         let lh = e.font_size * TextItem::LINE_HEIGHT * scale;
-        let accent = crate::theme::ACCENT;
+        let accent = crate::theme::accent();
         let area = egui::Area::new(egui::Id::unique("textfeld"))
             .fixed_pos(pos)
             .order(egui::Order::Foreground)

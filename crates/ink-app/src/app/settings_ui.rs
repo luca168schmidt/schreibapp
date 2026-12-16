@@ -30,57 +30,109 @@ impl SchreibApp {
             ui.set_width(580.0);
             ui.heading("Einstellungen");
             ui.add_space(8.0);
-
-            ui.label(egui::RichText::new("Erscheinungsbild").strong());
-            ui.horizontal(|ui| {
-                for a in Appearance::ALL {
-                    if ui
-                        .selectable_label(self.settings.appearance == a, a.label())
-                        .clicked()
-                        && self.settings.appearance != a
-                    {
-                        self.settings.appearance = a;
-                        crate::theme::set_appearance(ui.ctx(), a);
-                        self.settings_changed();
-                    }
-                }
-            });
-            ui.add_space(10.0);
-
-            ui.label(egui::RichText::new("Stift").strong());
-            pen_options(self, ui);
-            ui.add_space(10.0);
-
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Tastenkürzel").strong());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(
-                            !self.settings.shortcuts.is_empty(),
-                            egui::Button::new("Alle zurücksetzen"),
-                        )
-                        .clicked()
-                    {
-                        self.settings.shortcuts.clear();
-                        dlg.capturing = None;
-                        dlg.note = None;
-                        self.settings_changed();
-                    }
-                });
-            });
-            ui.label(
-                egui::RichText::new(
-                    "Auf ein Kürzel tippen und die neue Tastenkombination drücken. \
-                     Kopieren, Ausschneiden, Einfügen und Entf bleiben fest.",
-                )
-                .small()
-                .weak(),
-            );
+            let max_h = ui.ctx().content_rect().height() * 0.72;
             egui::ScrollArea::vertical()
-                .max_height(ui.ctx().content_rect().height() * 0.45)
-                .show(ui, |ui| shortcut_grid(self, ui, &mut dlg));
+                .max_height(max_h)
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Erscheinungsbild").strong());
+                    ui.horizontal(|ui| {
+                        for a in Appearance::ALL {
+                            if ui
+                                .selectable_label(self.settings.appearance == a, a.label())
+                                .clicked()
+                                && self.settings.appearance != a
+                            {
+                                self.settings.appearance = a;
+                                crate::theme::set_appearance(ui.ctx(), a);
+                                self.settings_changed();
+                            }
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Akzentfarbe").strong());
+                    ui.horizontal_wrapped(|ui| {
+                        let cur = self.settings.accent;
+                        for (name, c) in crate::theme::ACCENTS {
+                            let rgba = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                            if crate::theme::color_dot(ui, c, cur == rgba, 34.0)
+                                .on_hover_text(name)
+                                .clicked()
+                            {
+                                self.settings.accent = rgba;
+                                crate::theme::apply(ui.ctx(), &self.settings);
+                                self.settings_changed();
+                            }
+                        }
+                        let mut c = egui::Color32::from_rgb(cur.r, cur.g, cur.b);
+                        if egui::color_picker::color_edit_button_srgba(
+                            ui,
+                            &mut c,
+                            egui::color_picker::Alpha::Opaque,
+                        )
+                        .on_hover_text("Eigene Akzentfarbe")
+                        .changed()
+                        {
+                            self.settings.accent = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                            crate::theme::apply(ui.ctx(), &self.settings);
+                            self.settings_changed();
+                        }
+                    });
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new("Oberfläche").strong());
+                    if ui
+                        .checkbox(
+                            &mut self.settings.floating_toolbar,
+                            "Werkzeugleiste schwebend (abgerundet, mit Schatten)",
+                        )
+                        .changed()
+                    {
+                        self.settings_changed();
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.animations,
+                            "Animationen (kurze Übergänge bei Menüs, Tabs und Werkzeugen)",
+                        )
+                        .changed()
+                    {
+                        crate::theme::apply(ui.ctx(), &self.settings);
+                        self.settings_changed();
+                    }
+                    ui.add_space(10.0);
+
+                    ui.label(egui::RichText::new("Stift").strong());
+                    pen_options(self, ui);
+                    ui.add_space(10.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("Tastenkürzel").strong());
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add_enabled(
+                                    !self.settings.shortcuts.is_empty(),
+                                    egui::Button::new("Alle zurücksetzen"),
+                                )
+                                .clicked()
+                            {
+                                self.settings.shortcuts.clear();
+                                dlg.capturing = None;
+                                dlg.note = None;
+                                self.settings_changed();
+                            }
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new(
+                            "Auf ein Kürzel tippen und die neue Tastenkombination drücken. \
+                     Kopieren, Ausschneiden, Einfügen und Entf bleiben fest.",
+                        )
+                        .small()
+                        .weak(),
+                    );
+                    shortcut_grid(self, ui, &mut dlg);
+                });
             if let Some(n) = &dlg.note {
-                ui.label(egui::RichText::new(n).color(crate::theme::ACCENT));
+                ui.label(egui::RichText::new(n).color(crate::theme::accent()));
             }
             ui.add_space(8.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

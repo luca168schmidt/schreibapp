@@ -68,6 +68,12 @@ pub struct Settings {
     pub ui_rev: u32,
     /// Hell, Dunkel oder wie Windows.
     pub appearance: Appearance,
+    /// Akzentfarbe für aktive Elemente.
+    pub accent: Rgba,
+    /// Werkzeugleiste als schwebende, abgerundete Leiste statt fester Kante.
+    pub floating_toolbar: bool,
+    /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
+    pub animations: bool,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -181,6 +187,9 @@ impl Default for Settings {
             backups: true,
             ui_rev: UI_REV,
             appearance: Appearance::default(),
+            accent: Rgba::rgb(0x2F, 0x6F, 0xED),
+            floating_toolbar: true,
+            animations: true,
             shortcuts: std::collections::BTreeMap::new(),
         }
     }

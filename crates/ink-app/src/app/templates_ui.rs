@@ -195,7 +195,7 @@ impl SchreibApp {
                     .add_enabled(
                         ok,
                         egui::Button::new("Einfügen")
-                            .fill(crate::theme::ACCENT.gamma_multiply(0.2)),
+                            .fill(crate::theme::accent().gamma_multiply(0.2)),
                     )
                     .clicked()
                 {
