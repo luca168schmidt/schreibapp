@@ -13,8 +13,8 @@ fn color_under(
     pt: Point,
     tol: f32,
 ) -> Option<Rgba> {
-    let items: Vec<&Item> = page.visible_items().collect();
-    for item in items.into_iter().rev() {
+    // In Bildschirm-Reihenfolge (Text über Handschrift über Bildern).
+    for item in page.items_top_down() {
         match item {
             Item::Stroke(s) => {
                 if ink_core::eraser::touches(s, pt, tol) {

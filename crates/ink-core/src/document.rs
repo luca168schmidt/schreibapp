@@ -646,6 +646,21 @@ impl Page {
             .flat_map(|l| l.items.iter())
     }
 
+    /// Sichtbare Elemente in der Reihenfolge, in der sie auf dem Bildschirm
+    /// übereinander liegen, oberstes zuerst: Text über Handschrift über Bildern
+    /// (so zeichnen App und Export), innerhalb einer Art das zuletzt gezeichnete zuerst.
+    pub fn items_top_down(&self) -> impl Iterator<Item = &Item> {
+        let rank = |it: &Item| match it {
+            Item::Text(_) => 0,
+            Item::Stroke(_) => 1,
+            Item::Image(_) => 2,
+        };
+        (0..3).flat_map(move |r| {
+            let items: Vec<&Item> = self.visible_items().collect();
+            items.into_iter().rev().filter(move |it| rank(it) == r)
+        })
+    }
+
     #[must_use]
     pub fn item_count(&self) -> usize {
         self.layers.iter().map(|l| l.items.len()).sum()

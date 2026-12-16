@@ -415,11 +415,12 @@ pub fn reorder_items(page: &Page, ids: &HashSet<ItemId>, to_front: bool) -> Tran
 }
 
 /// Oberstes sichtbares Element unter `pt` (Striche mit Toleranz `tol`, Text
-/// und Bilder über ihr Rechteck).
+/// und Bilder über ihr Rechteck), so wie es auf dem Bildschirm oben liegt.
 #[must_use]
 pub fn item_at(page: &Page, pt: Point, tol: f32) -> Option<ItemId> {
-    let items: Vec<&Item> = page.visible_items().collect();
-    items.into_iter().rev().find_map(|item| {
+    // In Bildschirm-Reihenfolge: ein Strich über einem (später eingefügten) Bild
+    // liegt sichtbar oben und wird auch zuerst getroffen.
+    page.items_top_down().find_map(|item| {
         let hit = match item {
             Item::Stroke(s) => crate::eraser::touches(s, pt, tol),
             Item::Text(_) | Item::Image(_) => item.bounds().contains(pt),
@@ -1050,5 +1051,37 @@ mod tests {
                 .visible_items()
                 .all(|it| it.as_stroke().is_some_and(|s| s.style.color.a == 255))
         );
+    }
+
+    #[test]
+    fn tap_hits_what_lies_on_top_on_screen() {
+        // Bild nach dem Strich eingefügt: in der Liste weiter oben, auf dem
+        // Bildschirm aber unter der Handschrift. Früher traf das Antippen des
+        // Strichs das Bild.
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(0.0, 50.0, 0.5), 0.0);
+        s.push(StrokePoint::new(100.0, 50.0, 0.5), 0.0);
+        let stroke = Item::Stroke(s);
+        let img = Item::Image(crate::document::ImageItem::new(
+            crate::asset::AssetId::of(b"x"),
+            [100, 100],
+            Point::new(50.0, 50.0),
+            100.0,
+        ));
+        let text = Item::Text(crate::document::TextItem::new(
+            "a".into(),
+            vec!["a".into()],
+            12.0,
+            Rgba::rgb(0, 0, 0),
+            40.0,
+            Point::new(80.0, 45.0),
+        ));
+        let (sid, iid, tid) = (stroke.id(), img.id(), text.id());
+        let doc = doc_with(vec![text, stroke, img]);
+        let page = &doc.pages[0];
+        assert_eq!(item_at(page, Point::new(30.0, 50.0), 3.0), Some(sid));
+        assert_eq!(item_at(page, Point::new(30.0, 80.0), 3.0), Some(iid));
+        // Text liegt über allem.
+        assert_eq!(item_at(page, Point::new(90.0, 50.0), 3.0), Some(tid));
     }
 }
