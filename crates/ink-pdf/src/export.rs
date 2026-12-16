@@ -36,6 +36,20 @@ impl Engine {
             Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
             None => (0..doc.pages.len()).collect(),
         };
+        Ok(self.build_export(doc, &indices)?.save_to_bytes()?)
+    }
+
+    /// Baut die Export-PDF der Seiten `indices` (noch nicht gespeichert).
+    pub(crate) fn build_export(
+        &mut self,
+        doc: &Document,
+        indices: &[usize],
+    ) -> Result<PdfDocument<'static>> {
+        let indices: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&i| i < doc.pages.len())
+            .collect();
         // Benötigte PDFs öffnen.
         for i in &indices {
             if let Some((id, _)) = doc.pages[*i].background.pdf() {
@@ -86,7 +100,7 @@ impl Engine {
             write_page(&out, &mut target, doc, page, font, &geom)?;
             target.regenerate_content()?;
         }
-        Ok(out.save_to_bytes()?)
+        Ok(out)
     }
 
     /// Rendert eine Seite des Dokuments (wie im Export) als PNG mit `dpi`.
@@ -167,7 +181,7 @@ impl Engine {
 }
 
 /// Papier, Muster und Striche einer Seite schreiben.
-fn write_page<'a>(
+pub(crate) fn write_page<'a>(
     out: &PdfDocument<'a>,
     target: &mut PdfPage<'a>,
     doc: &Document,

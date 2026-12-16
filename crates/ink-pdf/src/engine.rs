@@ -161,7 +161,7 @@ impl Engine {
     }
 }
 
-fn open_error(e: PdfiumError) -> PdfError {
+pub(crate) fn open_error(e: PdfiumError) -> PdfError {
     match e {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             PdfError::Password
@@ -178,7 +178,7 @@ pub(crate) fn page_of<'a>(doc: &'a PdfDocument<'static>, page: u32) -> Result<Pd
     Ok(doc.pages().get(idx)?)
 }
 
-fn info_of(doc: &PdfDocument<'_>) -> PdfInfo {
+pub(crate) fn info_of(doc: &PdfDocument<'_>) -> PdfInfo {
     PdfInfo {
         page_sizes: doc
             .pages()

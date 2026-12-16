@@ -384,6 +384,36 @@ fn tmp_path(path: &Path) -> PathBuf {
     PathBuf::from(s)
 }
 
+/// Liest ein Dokument samt Journal-Kennzeichnung aus beliebiger Quelle
+/// (z. B. aus einer in eine PDF eingebetteten Notiz).
+pub fn read_marked_from<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)> {
+    read_full(reader)
+}
+
+/// Schreibt das Dokument (mit Kennzeichnung) in einen Puffer.
+pub fn to_bytes(doc: &Document, marker: Option<&SaveMarker>) -> Result<Vec<u8>> {
+    let cursor = write_marked(doc, io::Cursor::new(Vec::new()), marker)?;
+    Ok(cursor.into_inner())
+}
+
+/// Schreibt `bytes` atomar nach `path`: erst eine Temp-Datei im selben
+/// Ordner schreiben und synchronisieren, dann umbenennen. Schlägt etwas
+/// fehl, bleibt die alte Datei unversehrt und die Temp-Datei wird entfernt.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = tmp_path(path);
+    let result = (|| -> io::Result<()> {
+        let mut file = File::create(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// Speichert atomar: erst in `<datei>.tmp` schreiben und synchronisieren,
 /// dann umbenennen. Bei einem Absturz bleibt die alte Datei unversehrt.
 pub fn save(doc: &Document, path: &Path) -> Result<()> {

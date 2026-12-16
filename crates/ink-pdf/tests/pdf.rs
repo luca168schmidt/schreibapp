@@ -375,3 +375,49 @@ fn export_writes_text_fields_as_real_text() {
     assert!(first && second);
     assert!(!(170..200).any(|y| dark(pixel(&mut e, &out, 0, 108.0, y as f32))));
 }
+
+#[test]
+fn pdf_with_notes_is_visible_and_reloads_editable() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Seite eins", "Seite zwei"], false).unwrap();
+    // Frisch öffnen: keine eingebettete Notiz, feste IDs.
+    let a = e
+        .load_pdf_document(original.clone(), "Übung", "Übung.pdf")
+        .unwrap();
+    assert!(!a.embedded);
+    let b = e
+        .load_pdf_document(original.clone(), "Übung", "Übung.pdf")
+        .unwrap();
+    assert_eq!(a.doc.pages[1].id, b.doc.pages[1].id);
+    assert_eq!(a.doc.pages.len(), 2);
+
+    let mut doc = a.doc;
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(100.0, 400.0), (300.0, 400.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        6.0,
+    ));
+    let saved = e.pdf_with_notes(&doc, None).unwrap();
+
+    // Andere Programme sehen die Striche; der Originaltext bleibt Text.
+    let out = asset(saved.clone());
+    assert_eq!(e.open(&out).unwrap().page_count(), 2);
+    assert!(e.page_text(&out.id, 1).unwrap().contains("zwei"));
+    assert!(dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+
+    // Wieder öffnen: Striche sind bearbeitbar, Hintergrund ist das Original
+    // (ohne eingebrannte Striche, sonst würden sie doppelt gezeichnet).
+    let re = e.load_pdf_document(saved.clone(), "Übung", "Übung.pdf").unwrap();
+    assert!(re.embedded);
+    assert_eq!(re.doc.pages[0].item_count(), 1);
+    assert_eq!(re.doc.pages[0].id, doc.pages[0].id);
+    let bg = re.doc.assets.values().next().unwrap();
+    assert_eq!(&*bg.data, original.as_slice());
+
+    // Erneut speichern ersetzt die eingebettete Notiz (nicht zwei Anhänge).
+    let again = e.pdf_with_notes(&re.doc, None).unwrap();
+    let re2 = e.load_pdf_document(again, "Übung", "Übung.pdf").unwrap();
+    assert!(re2.embedded);
+    assert_eq!(re2.doc.pages[0].item_count(), 1);
+}
