@@ -2,8 +2,9 @@
 
 ## Morgen-Zusammenfassung
 
-**Kurz:** Teil 1 (Design) ist fertig, von Teil 2 sind die Meilensteine M9 bis M13 komplett und M14 begonnen
-(Schaltzeichen). Jede Funktion ist einzeln committet und auf `main` gepusht; nach jedem Commit liefen
+**Kurz:** Teil 1 (Design) ist fertig, von Teil 2 sind die Meilensteine M9 bis M13 komplett, M14 begonnen
+(Schaltzeichen) und aus M15 drei Funktionen fertig (Platz einfügen, Seiten zwischen Dokumenten kopieren,
+Seitentitel mit Inhaltsverzeichnis). Jede Funktion ist einzeln committet und auf `main` gepusht; nach jedem Commit liefen
 `cargo build --release`, `cargo test` (alle Crates) und `cargo clippy` (Linux und Windows-Ziel, `-D warnings`) grün.
 Schreiben und Radieren wurden nicht angefasst (nur der Radierer bekam einen Filter, eine Abfrage je getroffenem Strich).
 
@@ -73,7 +74,8 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 
 ## Offen
 - M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.
-- M15 Seiten und Dokumente, M16 PDFs, M17 Audio, M18 Erkennung (siehe docs/PLAN.md, Abschnitt 11).
+- M15 Rest: Ebenen, interne Links, Papiervorlage aus Bild/PDF, Split-View, Handschrift ausrichten.
+- M16 PDFs, M17 Audio, M18 Erkennung (siehe docs/PLAN.md, Abschnitt 11).
 
 ## Fehlgeschlagen / übersprungen
 - Nichts ist fehlgeschlagen oder zurückgesetzt worden.
