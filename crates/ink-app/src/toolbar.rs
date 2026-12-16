@@ -824,6 +824,23 @@ fn set_color(app: &mut SchreibApp, c: Rgba) {
 }
 
 fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let recent = app.settings.recent_colors.clone();
+    if !recent.is_empty() {
+        ui.label(egui::RichText::new("Zuletzt verwendet").small().weak());
+        ui.horizontal_wrapped(|ui| {
+            let cur = app.settings.active_style().color;
+            for c in recent {
+                let same = c.r == cur.r && c.g == cur.g && c.b == cur.b;
+                if color_dot(ui, to_color32(c), same, 30.0)
+                    .on_hover_text(c.to_string())
+                    .clicked()
+                {
+                    set_color(app, c);
+                }
+            }
+        });
+        ui.add_space(4.0);
+    }
     {
         let mut c = to_color32(app.settings.active_style().color);
         if egui::color_picker::color_picker_color32(
@@ -852,7 +869,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 }
             }
         });
-        if ui.button("★ Zu Favoriten hinzufügen").clicked() {
+        if ui.button("Zu Favoriten hinzufügen").clicked() {
             let c = app.settings.active_style().color;
             if app.settings.add_favorite(c) {
                 app.settings_changed();
@@ -862,6 +879,30 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let recent = app.settings.recent_styles.clone();
+    if !recent.is_empty() {
+        ui.strong("Zuletzt benutzt");
+        ui.horizontal_wrapped(|ui| {
+            for st in recent {
+                let tip = to_color32(st.color).to_opaque();
+                let r = icon_button(ui, pen_icon(st.pen, tip), false).on_hover_text(format!(
+                    "{} · {} · {:.1} pt",
+                    st.pen.label(),
+                    st.color,
+                    st.width
+                ));
+                if r.clicked() {
+                    app.settings.apply_preset(&Preset {
+                        name: String::new(),
+                        style: st.clone(),
+                    });
+                    app.set_tool(Tool::Pen);
+                    app.settings_changed();
+                }
+            }
+        });
+        ui.add_space(6.0);
+    }
     ui.strong("Presets");
     {
         if app.settings.presets.is_empty() {

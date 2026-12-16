@@ -74,6 +74,10 @@ pub struct Settings {
     pub floating_toolbar: bool,
     /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
     pub animations: bool,
+    /// Zuletzt benutzte Farben (neueste zuerst, deckend).
+    pub recent_colors: Vec<Rgba>,
+    /// Zuletzt benutzte Stifte (Typ, Farbe, Breite; neueste zuerst).
+    pub recent_styles: Vec<StrokeStyle>,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -190,6 +194,8 @@ impl Default for Settings {
             accent: Rgba::rgb(0x2F, 0x6F, 0xED),
             floating_toolbar: true,
             animations: true,
+            recent_colors: Vec::new(),
+            recent_styles: Vec::new(),
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -220,6 +226,31 @@ impl Settings {
             .find(|s| s.pen == self.active_pen)
             .cloned()
             .unwrap_or_else(|| StrokeStyle::default_for(self.active_pen))
+    }
+
+    /// Merkt Farbe und Stift eines gerade geschriebenen Strichs.
+    /// Gibt `true` zurück, wenn sich etwas geändert hat.
+    pub fn remember_style(&mut self, style: &StrokeStyle) -> bool {
+        const MAX_COLORS: usize = 8;
+        const MAX_STYLES: usize = 6;
+        let c = Rgba::rgb(style.color.r, style.color.g, style.color.b);
+        let mut changed = false;
+        if self.recent_colors.first() != Some(&c) {
+            self.recent_colors.retain(|x| *x != c);
+            self.recent_colors.insert(0, c);
+            self.recent_colors.truncate(MAX_COLORS);
+            changed = true;
+        }
+        let same = |a: &StrokeStyle, b: &StrokeStyle| {
+            a.pen == b.pen && a.color == b.color && (a.width - b.width).abs() < 0.05
+        };
+        if !self.recent_styles.first().is_some_and(|f| same(f, style)) {
+            self.recent_styles.retain(|x| !same(x, style));
+            self.recent_styles.insert(0, style.clone());
+            self.recent_styles.truncate(MAX_STYLES);
+            changed = true;
+        }
+        changed
     }
 
     /// Fügt eine Favoriten-Farbe hinzu (ohne Duplikate). Gibt `true` zurück, wenn sie neu war.
@@ -400,5 +431,27 @@ mod tests {
         });
         assert_eq!(s.active_pen, PenKind::Highlighter);
         assert_eq!(s.active_style(), style);
+    }
+
+    #[test]
+    fn remembers_recent_colors_and_styles() {
+        let mut s = Settings::default();
+        let mut a = StrokeStyle::default_for(PenKind::Ballpoint);
+        a.color = Rgba::rgb(10, 20, 30);
+        assert!(s.remember_style(&a));
+        assert!(!s.remember_style(&a));
+        let mut b = a.clone();
+        b.color = Rgba::rgb(200, 0, 0);
+        s.remember_style(&b);
+        s.remember_style(&a);
+        assert_eq!(s.recent_colors, vec![Rgba::rgb(10, 20, 30), Rgba::rgb(200, 0, 0)]);
+        assert_eq!(s.recent_styles.len(), 2);
+        for i in 0..20u8 {
+            let mut c = a.clone();
+            c.color = Rgba::rgb(i, i, i);
+            s.remember_style(&c);
+        }
+        assert_eq!(s.recent_colors.len(), 8);
+        assert_eq!(s.recent_styles.len(), 6);
     }
 }

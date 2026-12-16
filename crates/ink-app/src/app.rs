@@ -1505,6 +1505,9 @@ impl SchreibApp {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
                 self.mark_dirty(page_id);
                 self.tab.dirty = true;
+                if self.settings.remember_style(&active.stroke.style) {
+                    self.settings_changed();
+                }
             }
             Err(e) => self.set_status(format!("Strich konnte nicht übernommen werden: {e}"), true),
         }

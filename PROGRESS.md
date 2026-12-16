@@ -2,9 +2,10 @@
 
 ## Fertig
 - Teil 1: Design modernisiert (siehe DECISIONS.md).
+- M9.1 Zuletzt verwendete Farben und Stifte (Farb-Popover „Zuletzt verwendet“, Stift-Popover „Zuletzt benutzt“).
 
 ## Offen
-- Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 9) und Umsetzung.
+- Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.
 
 ## Fehlgeschlagen / übersprungen
 - (noch nichts)
