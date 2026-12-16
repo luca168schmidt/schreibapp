@@ -601,6 +601,10 @@ pub struct Page {
     /// Seitentitel fürs Inhaltsverzeichnis (leer = kein Eintrag).
     #[serde(default)]
     pub title: String,
+    /// Farbe des Lesezeichens (nur mit Titel; `None` = Standardfarbe).
+    /// Ältere Dateien: keine; ältere Programme ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bookmark_color: Option<crate::color::Rgba>,
 }
 
 impl Default for Page {
@@ -619,6 +623,7 @@ impl Page {
             layers: vec![Layer::default()],
             marks: Vec::new(),
             title: String::new(),
+            bookmark_color: None,
         }
     }
 

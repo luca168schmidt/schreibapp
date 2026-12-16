@@ -90,6 +90,8 @@ pub(crate) enum PageAction {
     Copy(usize),
     Paste(usize),
     SetTitle(usize, String),
+    /// Farbe des Lesezeichens (Seitentitel) setzen.
+    SetBookmarkColor(usize, Option<Rgba>),
     DeleteSelection,
     ClearSelection,
     InsertAt(usize),
@@ -141,6 +143,11 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
         PageAction::SetTitle(i, title) => {
             if let Some(tx) = pages::set_title(&app.tab.doc, i, &title) {
                 app.apply(tx, "Seitentitel");
+            }
+        }
+        PageAction::SetBookmarkColor(i, color) => {
+            if let Some(tx) = pages::set_bookmark_color(&app.tab.doc, i, color) {
+                app.apply(tx, "Lesezeichenfarbe");
             }
         }
         PageAction::CopySelection => {
@@ -250,19 +257,24 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
-        let toc: Vec<(usize, String)> = pages::table_of_contents(&app.tab.doc)
+        let toc: Vec<(usize, String, Rgba)> = pages::bookmarks(&app.tab.doc)
             .into_iter()
-            .map(|(i, t)| (i, t.to_owned()))
+            .map(|e| (e.page, e.title.to_owned(), e.color))
             .collect();
         ui.menu_button(egui::RichText::new("Inhalt").small(), |ui| {
             if toc.is_empty() {
-                ui.weak("Noch keine Seitentitel.\nTitel im Seitenmenü vergeben.");
+                ui.weak("Noch keine Lesezeichen.\nTitel im Seitenmenü vergeben.");
             }
-            for (i, t) in &toc {
-                if ui.button(format!("{}  {t}", i + 1)).clicked() {
-                    action = Some(PageAction::Show(*i));
-                    ui.close();
-                }
+            for (i, t, c) in &toc {
+                ui.horizontal(|ui| {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 5.0, to_color32(*c));
+                    if ui.button(format!("{}  {t}", i + 1)).clicked() {
+                        action = Some(PageAction::Show(*i));
+                        ui.close();
+                    }
+                });
             }
         })
         .response
@@ -408,6 +420,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
                     };
                     painter.rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Outside);
+                    // Lesezeichen als Band oben rechts in seiner Farbe.
+                    if let Some(page) = app.tab.doc.pages.get(i)
+                        && !page.title.is_empty()
+                    {
+                        let c = page.bookmark_color.unwrap_or(pages::BOOKMARK_COLORS[0].1);
+                        draw_ribbon(
+                            &painter,
+                            Pos2::new(rect.max.x - 30.0, rect.min.y),
+                            to_color32(c),
+                        );
+                    }
                     // Lern-Markierungen als farbige Fähnchen am linken Rand.
                     if let Some(page) = app.tab.doc.pages.get(i) {
                         for (k, m) in page.marks.iter().enumerate() {
@@ -597,6 +620,24 @@ fn spacing_choices(kind: PaperKind) -> &'static [f32] {
 }
 
 /// Seitentitel für die Seitenleiste kürzen.
+/// Lesezeichen-Band (oben offen, unten eingekerbt) ab `top_left`.
+fn draw_ribbon(painter: &Painter, top_left: Pos2, color: egui::Color32) {
+    let (w, h, notch) = (9.0, 14.0, 4.0);
+    let at = |x: f32, y: f32| top_left + Vec2::new(x, y);
+    painter.rect_filled(
+        Rect::from_min_max(at(0.0, 0.0), at(w, h - notch)),
+        0.0,
+        color,
+    );
+    // Zwei Zipfel unten (jeweils konvex, die Kerbe bleibt frei).
+    for tail in [
+        vec![at(0.0, h - notch), at(w * 0.5, h - notch), at(0.0, h)],
+        vec![at(w * 0.5, h - notch), at(w, h - notch), at(w, h)],
+    ] {
+        painter.add(egui::Shape::convex_polygon(tail, color, egui::Stroke::NONE));
+    }
+}
+
 fn short_title(t: &str) -> String {
     const MAX: usize = 14;
     if t.chars().count() > MAX {
@@ -620,6 +661,7 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let tpl = page.background.template().clone();
     let size = page.size;
     let page_title = page.title.clone();
+    let bookmark_color = page.bookmark_color;
     let n = app.tab.doc.pages.len();
     let mut action: Option<PageAction> = None;
     let button = crate::theme::icon_button(ui, crate::theme::Icon::Page, false)
@@ -649,6 +691,23 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         action = Some(PageAction::SetTitle(cur, app.title_buf.clone()));
                     }
                 });
+                // Farbe des Lesezeichens (nur mit Titel).
+                if !page_title.is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.label("Lesezeichen");
+                        let current = bookmark_color.unwrap_or(pages::BOOKMARK_COLORS[0].1);
+                        for (name, c) in pages::BOOKMARK_COLORS {
+                            if swatch(ui, c, c == current, 18.0)
+                                .on_hover_text(name)
+                                .clicked()
+                            {
+                                // Standardfarbe nicht eigens speichern.
+                                let pick = (c != pages::BOOKMARK_COLORS[0].1).then_some(c);
+                                action = Some(PageAction::SetBookmarkColor(cur, pick));
+                            }
+                        }
+                    });
+                }
             }
             ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
             ui.separator();

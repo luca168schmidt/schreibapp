@@ -133,12 +133,72 @@ pub fn set_title(doc: &Document, index: usize, title: &str) -> Option<Transactio
     let p = doc.pages.get(index)?;
     let new = title.trim().to_owned();
     (new != p.title).then(|| {
-        Transaction::new(vec![Change::SetPageTitle {
+        let mut changes = vec![Change::SetPageTitle {
             page: p.id,
             old: p.title.clone(),
-            new,
+            new: new.clone(),
+        }];
+        // Ohne Titel kein Lesezeichen: dessen Farbe fällt mit weg.
+        if new.is_empty() && p.bookmark_color.is_some() {
+            changes.push(Change::SetPageBookmarkColor {
+                page: p.id,
+                old: p.bookmark_color,
+                new: None,
+            });
+        }
+        Transaction::new(changes)
+    })
+}
+
+/// Farben für Lesezeichen (Name, Farbe); `None` an der Seite = erste Farbe.
+pub const BOOKMARK_COLORS: [(&str, crate::color::Rgba); 6] = [
+    ("Blau", crate::color::Rgba::rgb(0x2F, 0x6F, 0xED)),
+    ("Rot", crate::color::Rgba::rgb(0xE5, 0x39, 0x35)),
+    ("Orange", crate::color::Rgba::rgb(0xF5, 0x9E, 0x0B)),
+    ("Grün", crate::color::Rgba::rgb(0x2E, 0x7D, 0x32)),
+    ("Violett", crate::color::Rgba::rgb(0x7C, 0x4D, 0xFF)),
+    ("Grau", crate::color::Rgba::rgb(0x75, 0x75, 0x75)),
+];
+
+/// Setzt die Lesezeichenfarbe der Seite `index`. `None`, wenn unverändert.
+#[must_use]
+pub fn set_bookmark_color(
+    doc: &Document,
+    index: usize,
+    color: Option<crate::color::Rgba>,
+) -> Option<Transaction> {
+    let p = doc.pages.get(index)?;
+    (p.bookmark_color != color).then(|| {
+        Transaction::new(vec![Change::SetPageBookmarkColor {
+            page: p.id,
+            old: p.bookmark_color,
+            new: color,
         }])
     })
+}
+
+/// Eintrag im Inhaltsverzeichnis (ein benanntes Lesezeichen).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TocEntry<'a> {
+    pub page: usize,
+    pub title: &'a str,
+    /// Farbe des Lesezeichens (Standard: erste der [`BOOKMARK_COLORS`]).
+    pub color: crate::color::Rgba,
+}
+
+/// Inhaltsverzeichnis mit Farben, in Seitenreihenfolge.
+#[must_use]
+pub fn bookmarks(doc: &Document) -> Vec<TocEntry<'_>> {
+    doc.pages
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.title.is_empty())
+        .map(|(i, p)| TocEntry {
+            page: i,
+            title: p.title.as_str(),
+            color: p.bookmark_color.unwrap_or(BOOKMARK_COLORS[0].1),
+        })
+        .collect()
 }
 
 /// Inhaltsverzeichnis: (Seitenindex, Titel) aller Seiten mit Titel.
@@ -431,6 +491,7 @@ pub fn endless_growth(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::Rgba;
     use crate::document::Item;
     use crate::history::History;
     use crate::paper::{PaperKind, PaperTemplate};
@@ -761,5 +822,58 @@ mod tests {
         assert_eq!(table_of_contents(&d), vec![(1, "Kapitel 2")]);
         assert!(matches!(h.undo(&mut d), Some(Ok(_))));
         assert!(table_of_contents(&d).is_empty());
+    }
+
+    #[test]
+    fn colored_bookmarks_build_toc_and_undo() {
+        let mut d = doc3();
+        let mut h = History::default();
+        let red = BOOKMARK_COLORS[1].1;
+        for (i, t) in [(2, "Anhang"), (0, "Einleitung")] {
+            if let Some(tx) = set_title(&d, i, t) {
+                assert!(h.execute(&mut d, tx).is_ok());
+            }
+        }
+        if let Some(tx) = set_bookmark_color(&d, 2, Some(red)) {
+            assert!(h.execute(&mut d, tx).is_ok());
+        }
+        assert!(set_bookmark_color(&d, 2, Some(red)).is_none());
+        assert!(set_bookmark_color(&d, 9, Some(red)).is_none());
+        let toc = bookmarks(&d);
+        let rows: Vec<(usize, &str, Rgba)> =
+            toc.iter().map(|e| (e.page, e.title, e.color)).collect();
+        // Seitenreihenfolge; ohne eigene Farbe die Standardfarbe.
+        assert_eq!(
+            rows,
+            vec![(0, "Einleitung", BOOKMARK_COLORS[0].1), (2, "Anhang", red)]
+        );
+        // Farbe rückgängig.
+        assert!(matches!(h.undo(&mut d), Some(Ok(_))));
+        assert_eq!(d.pages[2].bookmark_color, None);
+        assert!(matches!(h.redo(&mut d), Some(Ok(_))));
+        assert_eq!(d.pages[2].bookmark_color, Some(red));
+        // Titel löschen entfernt das Lesezeichen samt Farbe – in einem Schritt.
+        if let Some(tx) = set_title(&d, 2, "") {
+            assert!(h.execute(&mut d, tx).is_ok());
+        }
+        assert_eq!(d.pages[2].bookmark_color, None);
+        assert_eq!(bookmarks(&d).len(), 1);
+        assert!(matches!(h.undo(&mut d), Some(Ok(_))));
+        assert_eq!(d.pages[2].title, "Anhang");
+        assert_eq!(d.pages[2].bookmark_color, Some(red));
+    }
+
+    #[test]
+    fn pages_without_bookmark_color_deserialize() {
+        // Ältere Seiten (Journal, Zwischenablage) kennen das Feld nicht.
+        let p = Page::default();
+        let mut v = serde_json::to_value(&p).unwrap();
+        assert!(
+            v.get("bookmark_color").is_none(),
+            "leer wird nicht geschrieben"
+        );
+        v.as_object_mut().unwrap().remove("bookmark_color");
+        let back: Page = serde_json::from_value(v).unwrap();
+        assert_eq!(back.bookmark_color, None);
     }
 }

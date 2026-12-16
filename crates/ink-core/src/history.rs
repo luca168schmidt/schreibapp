@@ -65,6 +65,12 @@ pub enum Change {
         old: String,
         new: String,
     },
+    /// Ändert die Farbe des Lesezeichens einer Seite.
+    SetPageBookmarkColor {
+        page: PageId,
+        old: Option<crate::color::Rgba>,
+        new: Option<crate::color::Rgba>,
+    },
 }
 
 impl Change {
@@ -128,6 +134,11 @@ impl Change {
                 old: new,
                 new: old,
             },
+            Self::SetPageBookmarkColor { page, old, new } => Self::SetPageBookmarkColor {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
@@ -140,7 +151,10 @@ impl Change {
             | Self::SetBackground { page, .. }
             | Self::SetPageSize { page, .. } => Some(*page),
             Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
-            Self::MovePage { .. } | Self::SetPageMarks { .. } | Self::SetPageTitle { .. } => None,
+            Self::MovePage { .. }
+            | Self::SetPageMarks { .. }
+            | Self::SetPageTitle { .. }
+            | Self::SetPageBookmarkColor { .. } => None,
         }
     }
 
@@ -193,6 +207,10 @@ impl Change {
             }
             Self::SetPageTitle { page, new, .. } => {
                 Self::page_mut(doc, *page)?.title.clone_from(new);
+                return Ok(());
+            }
+            Self::SetPageBookmarkColor { page, new, .. } => {
+                Self::page_mut(doc, *page)?.bookmark_color = *new;
                 return Ok(());
             }
         };

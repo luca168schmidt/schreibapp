@@ -45,6 +45,8 @@ fn files_of_format_3_still_load() {
     assert_eq!(doc.title, "Altes Format");
     assert_eq!(doc.pages.len(), 3);
     assert_eq!(doc.pages[0].title, "Erste Seite");
+    // Lesezeichenfarben gab es noch nicht.
+    assert!(doc.pages.iter().all(|p| p.bookmark_color.is_none()));
     // Dieselben Striche wie beim Erzeugen (deterministische Beispielschrift).
     let expected = sample::handwriting(2, 30, 40);
     let strokes = |p: &ink_core::document::Page| -> Vec<Vec<ink_core::StrokePoint>> {

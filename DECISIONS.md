@@ -162,3 +162,7 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 ## Ruckler- und Fehlersuche (16.12., A6)
 - Seiten sind Copy-on-write (`SharedPage` = `Arc<Page>` mit `Deref`/`DerefMut` über `Arc::make_mut`). Kopien des Dokuments fürs Autosave/Export teilen unveränderte Seiten; vorher kostete der Schnappschuss bei 100 vollen Seiten ~33 ms im UI-Thread (spürbarer Hänger alle paar Sekunden). Schreibender Zugriff kopiert nur die betroffene Seite, und nur solange ein Speichervorgang sie noch hält. Dateiformat und Journal unverändert (serialisiert wie `Page`).
 - Durchstreichen-Geste: Überdeckung nach Strichlänge (wie das Lasso seit A2), Schwelle unverändert 50 %.
+
+## Bedienung (B5, 16.12.)
+
+- **Lesezeichen:** Ein Lesezeichen ist weiterhin der Seitentitel (Inhaltsverzeichnis wie bisher daraus); neu ist eine Farbe je Lesezeichen (`Page::bookmark_color`, optional, `skip_serializing_if` leer – alte Dateien laden, ältere Programme ignorieren das Feld, Format bleibt v4). Sechs feste Farben im Seitenmenü (Standard Blau wird nicht eigens gespeichert), farbiges Band an der Miniatur, farbiger Punkt im „Inhalt“-Menü. Titel löschen entfernt die Farbe im selben Undo-Schritt.

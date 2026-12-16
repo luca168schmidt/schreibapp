@@ -145,6 +145,9 @@ struct PageMeta {
     /// Seitentitel (Inhaltsverzeichnis); ältere Programme ignorieren das Feld.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     title: String,
+    /// Lesezeichenfarbe; ältere Dateien: keine, ältere Programme ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bookmark_color: Option<ink_core::Rgba>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -301,6 +304,7 @@ fn write_full<W: Write + Seek>(
                 background: p.background.clone(),
                 marks: p.marks.clone(),
                 title: p.title.clone(),
+                bookmark_color: p.bookmark_color,
                 layers: p
                     .layers
                     .iter()
@@ -475,6 +479,7 @@ fn read_full<R: Read + Seek>(
             layers,
             marks: pm.marks,
             title: pm.title,
+            bookmark_color: pm.bookmark_color,
         });
     }
 
@@ -684,6 +689,14 @@ mod tests {
         let mut doc = sample_doc();
         doc.pages[0].marks = vec![PageMark::Important, PageMark::Exam];
         doc.pages[0].title = "Kapitel 1: Ohm".to_owned();
+        assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_keeps_bookmark_color() {
+        let mut doc = sample_doc();
+        doc.pages[0].title = "Kapitel 1".to_owned();
+        doc.pages[0].bookmark_color = Some(Rgba::rgb(0xE5, 0x39, 0x35));
         assert_eq!(roundtrip(&doc), doc);
     }
 
