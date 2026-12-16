@@ -8,8 +8,8 @@ use ink_core::Point;
 use ink_core::document::Item;
 use ink_core::selection;
 use ink_core::templates::{
-    Calculation, CoordSystem, Logic, LogicKind, NumberLine, PLOT_COLORS, Plot, PlotFunction, Table,
-    Template,
+    Calculation, CoordSystem, LogGrid, Logic, LogicKind, NumberLine, PLOT_COLORS, Plot,
+    PlotFunction, PolarGrid, Table, Template,
 };
 
 const CM: f32 = 72.0 / 2.54;
@@ -119,8 +119,45 @@ fn coord_fields(ui: &mut egui::Ui, c: &mut CoordSystem) {
     num(ui, "Schritt", &mut c.step, 0.1, 0.01..=1000.0);
     cm(ui, "Einheit", &mut c.unit, 0.1..=10.0);
     ui.end_row();
+    ui.label("Achsen");
+    ui.add(egui::TextEdit::singleline(&mut c.x_name).desired_width(60.0));
+    ui.label("/");
+    ui.horizontal(|ui| {
+        ui.add(egui::TextEdit::singleline(&mut c.y_name).desired_width(60.0));
+        if ui
+            .small_button("Re/Im")
+            .on_hover_text("Komplexe Zahlenebene")
+            .clicked()
+        {
+            c.x_name = "Re".into();
+            c.y_name = "Im".into();
+        }
+        if ui.small_button("x/y").clicked() {
+            c.x_name = "x".into();
+            c.y_name = "y".into();
+        }
+    });
+    ui.end_row();
     ui.checkbox(&mut c.grid, "Gitter");
     ui.checkbox(&mut c.labels, "Beschriftung");
+    ui.end_row();
+}
+
+fn decades(ui: &mut egui::Ui, label: &str, d: &mut u32, start: &mut i32) {
+    ui.label(label);
+    ui.add(
+        egui::DragValue::new(d)
+            .range(0..=8)
+            .custom_formatter(|v, _| {
+                if v < 0.5 {
+                    "linear".into()
+                } else {
+                    format!("{v:.0} Dekaden")
+                }
+            }),
+    );
+    ui.label("ab 10^");
+    ui.add(egui::DragValue::new(start).range(-12..=12));
     ui.end_row();
 }
 
@@ -199,9 +236,14 @@ impl SchreibApp {
             ui.heading("Element einfügen");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                let is_coord = matches!(
+                    tpl,
+                    Template::Coord(_) | Template::Polar(_) | Template::Log(_)
+                );
                 if ui
-                    .selectable_label(matches!(tpl, Template::Coord(_)), "Koordinatensystem")
+                    .selectable_label(is_coord, "Koordinatensystem")
                     .clicked()
+                    && !is_coord
                 {
                     tpl = Template::Coord(CoordSystem::default());
                 }
@@ -237,12 +279,55 @@ impl SchreibApp {
                 }
             });
             ui.separator();
+            if matches!(
+                tpl,
+                Template::Coord(_) | Template::Polar(_) | Template::Log(_)
+            ) {
+                ui.horizontal(|ui| {
+                    ui.label("Art");
+                    if ui
+                        .selectable_label(matches!(tpl, Template::Coord(_)), "Kartesisch")
+                        .clicked()
+                    {
+                        tpl = Template::Coord(CoordSystem::default());
+                    }
+                    if ui
+                        .selectable_label(matches!(tpl, Template::Polar(_)), "Polar")
+                        .clicked()
+                    {
+                        tpl = Template::Polar(PolarGrid::default());
+                    }
+                    if ui
+                        .selectable_label(matches!(tpl, Template::Log(_)), "Logarithmisch")
+                        .clicked()
+                    {
+                        tpl = Template::Log(LogGrid::default());
+                    }
+                });
+            }
             egui::Grid::new("vorlage-werte")
                 .num_columns(4)
                 .spacing(vec2(10.0, 6.0))
                 .show(ui, |ui| match &mut tpl {
                     Template::Coord(c) => coord_fields(ui, c),
                     Template::Plot(p) => coord_fields(ui, &mut p.coord),
+                    Template::Polar(p) => {
+                        num(ui, "Radius bis", &mut p.max_r, 0.5, 0.5..=100.0);
+                        num(ui, "Schritt", &mut p.step, 0.1, 0.05..=100.0);
+                        ui.end_row();
+                        num(ui, "Winkel alle", &mut p.angle_step, 1.0, 5.0..=180.0);
+                        cm(ui, "Einheit", &mut p.unit, 0.1..=10.0);
+                        ui.end_row();
+                        ui.checkbox(&mut p.labels, "Beschriftung");
+                        ui.end_row();
+                    }
+                    Template::Log(l) => {
+                        decades(ui, "x-Achse", &mut l.x_decades, &mut l.x_start);
+                        decades(ui, "y-Achse", &mut l.y_decades, &mut l.y_start);
+                        cm(ui, "Dekade", &mut l.decade, 1.0..=15.0);
+                        ui.checkbox(&mut l.labels, "Beschriftung");
+                        ui.end_row();
+                    }
                     Template::Table(t) => {
                         ui.label("Zeilen");
                         ui.add(egui::DragValue::new(&mut t.rows).range(1..=60));

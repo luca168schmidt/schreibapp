@@ -30,6 +30,9 @@ pub struct CoordSystem {
     pub unit: f32,
     pub grid: bool,
     pub labels: bool,
+    /// Achsennamen, z. B. „x“/„y“, „Re“/„Im“ oder „t in s“/„v in m/s“.
+    pub x_name: String,
+    pub y_name: String,
 }
 
 impl Default for CoordSystem {
@@ -42,6 +45,64 @@ impl Default for CoordSystem {
             step: 1.0,
             unit: 1.0 / 2.54 * 72.0, // 1 cm
             grid: true,
+            labels: true,
+            x_name: "x".into(),
+            y_name: "y".into(),
+        }
+    }
+}
+
+/// Polarkoordinaten-Netz: Kreise und Strahlen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolarGrid {
+    /// Größter Radius in Einheiten.
+    pub max_r: f32,
+    /// Abstand der Kreise in Einheiten.
+    pub step: f32,
+    /// Winkelabstand der Strahlen in Grad.
+    pub angle_step: f32,
+    /// Länge einer Einheit in Punkt.
+    pub unit: f32,
+    pub labels: bool,
+}
+
+impl Default for PolarGrid {
+    fn default() -> Self {
+        Self {
+            max_r: 5.0,
+            step: 1.0,
+            angle_step: 30.0,
+            unit: 1.0 / 2.54 * 72.0,
+            labels: true,
+        }
+    }
+}
+
+/// Logarithmisches Papier (einfach- oder doppelt-logarithmisch).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LogGrid {
+    /// Dekaden auf der x-Achse; 0 = linear (10 Teile).
+    pub x_decades: u32,
+    /// Dekaden auf der y-Achse; 0 = linear (10 Teile).
+    pub y_decades: u32,
+    /// Startexponent der Beschriftung (10^start).
+    pub x_start: i32,
+    pub y_start: i32,
+    /// Länge einer Dekade (bzw. der ganzen linearen Achse / 10 · 10) in Punkt.
+    pub decade: f32,
+    pub labels: bool,
+}
+
+impl Default for LogGrid {
+    fn default() -> Self {
+        Self {
+            x_decades: 3,
+            y_decades: 0,
+            x_start: 0,
+            y_start: 0,
+            decade: 4.0 / 2.54 * 72.0,
             labels: true,
         }
     }
@@ -256,6 +317,8 @@ pub enum Template {
     Calc(Calculation),
     Plot(Plot),
     Logic(Logic),
+    Polar(PolarGrid),
+    Log(LogGrid),
 }
 
 impl Template {
@@ -268,6 +331,8 @@ impl Template {
             Self::Calc(_) => "Rechnung",
             Self::Plot(_) => "Funktionsgraph",
             Self::Logic(l) => l.kind.label(),
+            Self::Polar(_) => "Polarkoordinaten",
+            Self::Log(_) => "Logarithmenpapier",
         }
     }
 
@@ -281,6 +346,8 @@ impl Template {
             Self::Calc(c) => calculation(c),
             Self::Plot(p) => plot(p),
             Self::Logic(l) => logic(l),
+            Self::Polar(p) => polar(p),
+            Self::Log(l) => log_grid(l),
         }
     }
 }
@@ -464,8 +531,20 @@ fn coord(c: &CoordSystem) -> Vec<Item> {
         }
     }
     if c.labels {
-        out.push(label("x".into(), w + over, ax + tick + 1.5));
-        out.push(label("y".into(), ay + 9.0, -over - LABEL_SIZE * 1.6));
+        let xn = c.x_name.trim();
+        if !xn.is_empty() {
+            let half = xn.chars().count() as f32 * LABEL_SIZE * 0.3;
+            out.push(label(xn.to_owned(), w + over - half + 4.0, ax + tick + 1.5));
+        }
+        let yn = c.y_name.trim();
+        if !yn.is_empty() {
+            let half = yn.chars().count() as f32 * LABEL_SIZE * 0.3;
+            out.push(label(
+                yn.to_owned(),
+                ay + 7.0 + half,
+                -over - LABEL_SIZE * 1.6,
+            ));
+        }
     }
     out
 }
@@ -813,6 +892,140 @@ fn timing(f: &crate::logic::Formula, name: &str) -> Vec<Item> {
     out
 }
 
+fn polar(p: &PolarGrid) -> Vec<Item> {
+    let mut out = Vec::new();
+    if !positive(p.max_r) || !positive(p.unit) || !positive(p.step) {
+        return out;
+    }
+    let rmax = p.max_r * p.unit;
+    let c = Point::new(rmax + 16.0, rmax + 16.0);
+    let rings = ((p.max_r / p.step).floor() as usize).min(200);
+    for k in 1..=rings {
+        let r = k as f32 * p.step * p.unit;
+        let n = ((r * 0.6) as usize).clamp(24, 720);
+        let pts: Vec<Point> = (0..=n)
+            .map(|i| {
+                let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                Point::new(c.x + r * a.cos(), c.y - r * a.sin())
+            })
+            .collect();
+        let outer = k == rings;
+        out.push(polyline(
+            &pts,
+            if outer { INK } else { GRID },
+            if outer { 1.0 } else { 0.5 },
+        ));
+        if p.labels {
+            out.push(label(
+                format_number(k as f32 * p.step),
+                c.x + r - 5.0,
+                c.y + 2.0,
+            ));
+        }
+    }
+    let r_end = rings as f32 * p.step * p.unit;
+    if p.angle_step >= 1.0 {
+        let spokes = ((360.0 / p.angle_step).floor() as usize).min(360);
+        for k in 0..spokes {
+            let deg = k as f32 * p.angle_step;
+            let a = deg.to_radians();
+            let dir = Point::new(a.cos(), -a.sin());
+            let axis = (deg % 90.0).abs() < 1e-3;
+            out.push(line(
+                c,
+                c + dir * r_end,
+                if axis { INK } else { GRID },
+                if axis { 1.0 } else { 0.5 },
+            ));
+            if p.labels {
+                let t = c + dir * (r_end + 9.0);
+                out.push(label(
+                    format!("{}°", format_number(deg)),
+                    t.x,
+                    t.y - LABEL_SIZE * 0.65,
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Positionen (0..1) der Teilstriche einer Achse mit `decades` Dekaden (0 = linear).
+fn log_positions(decades: u32) -> Vec<(f32, bool)> {
+    if decades == 0 {
+        return (0..=10).map(|i| (i as f32 / 10.0, i % 5 == 0)).collect();
+    }
+    let d = decades.min(8);
+    let mut v = Vec::new();
+    for k in 0..d {
+        for m in 1..10 {
+            let pos = (k as f32 + (m as f32).log10()) / d as f32;
+            v.push((pos, m == 1));
+        }
+    }
+    v.push((1.0, true));
+    v
+}
+
+fn log_grid(l: &LogGrid) -> Vec<Item> {
+    let mut out = Vec::new();
+    if !positive(l.decade) {
+        return out;
+    }
+    let len = |d: u32| if d == 0 { 3.0 } else { d.min(8) as f32 } * l.decade;
+    let (w, h) = (len(l.x_decades), len(l.y_decades));
+    for (pos, major) in log_positions(l.x_decades) {
+        let x = pos * w;
+        let edge = pos <= 0.0 || pos >= 1.0;
+        out.push(line(
+            Point::new(x, 0.0),
+            Point::new(x, h),
+            if major || edge { INK } else { GRID },
+            if edge {
+                1.0
+            } else if major {
+                0.7
+            } else {
+                0.4
+            },
+        ));
+    }
+    for (pos, major) in log_positions(l.y_decades) {
+        let y = h - pos * h;
+        let edge = pos <= 0.0 || pos >= 1.0;
+        out.push(line(
+            Point::new(0.0, y),
+            Point::new(w, y),
+            if major || edge { INK } else { GRID },
+            if edge {
+                1.0
+            } else if major {
+                0.7
+            } else {
+                0.4
+            },
+        ));
+    }
+    if l.labels {
+        let decade_label = |e: i32| format!("10^{e}").replace('-', "−");
+        if l.x_decades > 0 {
+            for k in 0..=l.x_decades.min(8) {
+                let x = k as f32 * l.decade;
+                out.push(label(decade_label(l.x_start + k as i32), x, h + 3.0));
+            }
+        }
+        if l.y_decades > 0 {
+            for k in 0..=l.y_decades.min(8) {
+                let y = h - k as f32 * l.decade;
+                let text = decade_label(l.y_start + k as i32);
+                let width = text.chars().count() as f32 * LABEL_SIZE * 0.6 + 2.0;
+                out.push(label(text, -4.0 - width * 0.5, y - LABEL_SIZE * 0.65));
+            }
+        }
+    }
+    out
+}
+
 fn number_line(n: &NumberLine) -> Vec<Item> {
     let mut out = Vec::new();
     let (a, b) = (n.min.min(n.max), n.max.max(n.min));
@@ -982,6 +1195,35 @@ mod tests {
             kind: LogicKind::KMap,
         };
         assert!(Template::Logic(too_many).build().is_empty());
+    }
+
+    #[test]
+    fn polar_and_log_paper() {
+        let p = Template::Polar(PolarGrid::default()).build();
+        // 5 Kreise + 12 Strahlen; 5 Radien- + 12 Winkelbeschriftungen.
+        assert_eq!(counts(&p), (5 + 12, 5 + 12));
+        let semi = Template::Log(LogGrid::default()).build();
+        // x: 3 Dekaden · 9 + 1 Linien, y: 11 lineare Linien; 4 Beschriftungen.
+        assert_eq!(counts(&semi), (28 + 11, 4));
+        let loglog = Template::Log(LogGrid {
+            x_decades: 2,
+            y_decades: 2,
+            ..LogGrid::default()
+        })
+        .build();
+        assert_eq!(counts(&loglog), (19 + 19, 3 + 3));
+        // Achsennamen frei wählbar (komplexe Ebene).
+        let complex = Template::Coord(CoordSystem {
+            x_name: "Re".into(),
+            y_name: "Im".into(),
+            ..CoordSystem::default()
+        })
+        .build();
+        assert!(
+            complex
+                .iter()
+                .any(|i| matches!(i, Item::Text(t) if t.text == "Im"))
+        );
     }
 
     #[test]
