@@ -620,6 +620,26 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.open_calc_dialog();
     }
     if ui
+        .button("Legende einfügen")
+        .on_hover_text(
+            "Textfeld mit Zeigerlinie – mit dem Finger lange drücken setzt sie an die Stelle",
+        )
+        .clicked()
+    {
+        close = true;
+        app.insert_callout(None);
+    }
+    if ui
+        .button("Messen …")
+        .on_hover_text("Länge, Fläche und Winkel messen, Maßstab der Seite kalibrieren")
+        .clicked()
+    {
+        close = true;
+        if !app.measure_active() {
+            app.toggle_measure();
+        }
+    }
+    if ui
         .add(
             egui::Button::new("Fokusmodus")
                 .shortcut_text(key_hint(app, crate::shortcuts::Action::Focus)),

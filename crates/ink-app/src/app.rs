@@ -2,6 +2,7 @@
 
 mod aids;
 mod barrel;
+mod callout;
 mod files;
 mod gestures;
 mod insert;

@@ -32,6 +32,7 @@ pub enum MenuItem {
     SelectAll,
     Snip,
     Measure,
+    Callout,
     // Seite
     PageBefore,
     PageAfter,
@@ -66,7 +67,7 @@ pub const MAX_QUICK: usize = 5;
 pub const MAX_ROWS: usize = 6;
 
 impl MenuItem {
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 36] = [
         Self::Paste,
         Self::Image,
         Self::Text,
@@ -78,6 +79,7 @@ impl MenuItem {
         Self::SelectAll,
         Self::Snip,
         Self::Measure,
+        Self::Callout,
         Self::PageBefore,
         Self::PageAfter,
         Self::PageDuplicate,
@@ -116,7 +118,8 @@ impl MenuItem {
             | Self::Coords
             | Self::SelectAll
             | Self::Snip
-            | Self::Measure => MenuContext::Empty,
+            | Self::Measure
+            | Self::Callout => MenuContext::Empty,
             Self::PageBefore
             | Self::PageAfter
             | Self::PageDuplicate
@@ -157,6 +160,7 @@ impl MenuItem {
             Self::SelectAll => "Alles auswählen",
             Self::Snip => "Bildschirmausschnitt einfügen",
             Self::Measure => "Messen (Länge, Fläche, Winkel)",
+            Self::Callout => "Legende hier einfügen",
             Self::PageBefore => "Neue Seite davor",
             Self::PageAfter => "Neue Seite danach",
             Self::PageDuplicate => "Seite duplizieren",
@@ -291,6 +295,7 @@ mod tests {
             MenuItem::Coords,
             MenuItem::SelectAll,
             MenuItem::Measure,
+            MenuItem::Callout,
         ] {
             assert!(empty.contains(&i), "{i:?}");
         }
