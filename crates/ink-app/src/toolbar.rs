@@ -585,6 +585,19 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.insert_image_dialog();
     }
     if ui
+        .add(
+            egui::Button::new("Bildschirmausschnitt")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::ScreenSnip)),
+        )
+        .on_hover_text(
+            "App kurz ausblenden, Bereich des Bildschirms aufziehen und als Bild einfügen",
+        )
+        .clicked()
+    {
+        close = true;
+        app.start_screen_snip(&ctx);
+    }
+    if ui
         .button("Koordinaten, Funktion, Tabelle, Logik …")
         .clicked()
     {

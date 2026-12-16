@@ -67,6 +67,13 @@ pub(crate) fn prepare_color_image(img: &ColorImage) -> Result<Prepared, String> 
     encode_png(&buf)
 }
 
+/// Rohes RGBA (Bildschirmausschnitt, System-Zwischenablage) als PNG.
+pub(crate) fn prepare_rgba(w: u32, h: u32, rgba: Vec<u8>) -> Result<Prepared, String> {
+    let buf =
+        image::RgbaImage::from_raw(w, h, rgba).ok_or_else(|| "Bild: ungültige Größe".to_owned())?;
+    encode_png(&buf)
+}
+
 fn encode_png(img: &image::RgbaImage) -> Result<Prepared, String> {
     let mut data = Vec::new();
     img.write_to(&mut Cursor::new(&mut data), image::ImageFormat::Png)
