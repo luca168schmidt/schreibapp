@@ -5,6 +5,7 @@
 
 mod app;
 mod assoc;
+mod buttons;
 mod canvas;
 mod docfile;
 mod filelock;

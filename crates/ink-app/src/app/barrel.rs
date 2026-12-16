@@ -8,14 +8,20 @@
 //!
 //! Die Radierer-Rückseite des Stifts hat immer Vorrang.
 //!
+//! Belegung siehe [`crate::buttons`]: außer Werkzeugen auch eine Farbe (nur
+//! dieser Strich) oder eine Aktion (läuft beim Aufsetzen einmal, der Strich
+//! schreibt dann nicht).
+//!
 //! Eine per Seitentaste entstandene Auswahl bleibt nach dem Loslassen
 //! bestehen, obwohl wieder das vorige Werkzeug gilt ([`floating_down`]):
 //! Aufsetzen auf ihr verschiebt sie, Aufsetzen daneben hebt sie auf und das
 //! Werkzeug arbeitet im selben Aufsetzen normal (der Strich wird nicht
 //! verschluckt).
 
-use crate::settings::{BarrelButton, Tool};
-use ink_core::PenKind;
+use crate::buttons::ButtonBinding;
+use crate::settings::Tool;
+use crate::shortcuts::Action;
+use ink_core::{PenKind, Rgba};
 
 /// Werkzeug, das die Seitentaste für einen Strich vorgibt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,6 +29,10 @@ pub(crate) enum BarrelTool {
     Lasso,
     Eraser,
     Highlighter,
+    /// Aktiver Stift in dieser Farbe.
+    Color(Rgba),
+    /// Aktion beim Aufsetzen; der Strich selbst schreibt nicht.
+    Action(Action),
 }
 
 /// Merkt sich, ob der laufende Strich per Seitentaste umgeschaltet wurde.
@@ -40,16 +50,18 @@ impl BarrelSwitch {
         pointer_id: u32,
         eraser: bool,
         barrel: bool,
-        setting: BarrelButton,
+        setting: ButtonBinding,
     ) -> Option<BarrelTool> {
         let tool = if eraser || !barrel {
             None
         } else {
             match setting {
-                BarrelButton::Lasso => Some(BarrelTool::Lasso),
-                BarrelButton::Eraser => Some(BarrelTool::Eraser),
-                BarrelButton::Highlighter => Some(BarrelTool::Highlighter),
-                BarrelButton::Off => None,
+                ButtonBinding::Lasso => Some(BarrelTool::Lasso),
+                ButtonBinding::Eraser => Some(BarrelTool::Eraser),
+                ButtonBinding::Highlighter => Some(BarrelTool::Highlighter),
+                ButtonBinding::Color(c) => Some(BarrelTool::Color(c)),
+                ButtonBinding::Action(a) => Some(BarrelTool::Action(a)),
+                ButtonBinding::Off => None,
             }
         };
         self.stroke = tool.map(|t| (pointer_id, t));
@@ -81,8 +93,16 @@ impl BarrelSwitch {
         match self.current() {
             Some(BarrelTool::Lasso) => Tool::Lasso,
             Some(BarrelTool::Eraser) => Tool::Eraser,
-            Some(BarrelTool::Highlighter) => Tool::Pen,
-            None => chosen,
+            Some(BarrelTool::Highlighter | BarrelTool::Color(_)) => Tool::Pen,
+            Some(BarrelTool::Action(_)) | None => chosen,
+        }
+    }
+
+    /// Farbe des laufenden Strichs, falls die Seitentaste sie vorgibt.
+    pub(crate) fn color(&self) -> Option<Rgba> {
+        match self.current() {
+            Some(BarrelTool::Color(c)) => Some(c),
+            _ => None,
         }
     }
 
@@ -135,6 +155,7 @@ pub(crate) fn floating_down(chosen: Tool, hit: SelectionHit, may_drag: bool) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings::BarrelButton;
 
     const TOOLS: [Tool; 5] = [
         Tool::Pen,
@@ -149,7 +170,7 @@ mod tests {
         for chosen in TOOLS {
             let mut b = BarrelSwitch::default();
             assert_eq!(
-                b.down(7, false, true, BarrelButton::Lasso),
+                b.down(7, false, true, BarrelButton::Lasso.into()),
                 Some(BarrelTool::Lasso)
             );
             assert_eq!(b.tool(chosen), Tool::Lasso);
@@ -177,17 +198,17 @@ mod tests {
             for chosen in TOOLS {
                 let mut b = BarrelSwitch::default();
                 // Ohne Seitentaste: immer das gewählte Werkzeug.
-                assert_eq!(b.down(1, false, false, setting), None);
+                assert_eq!(b.down(1, false, false, setting.into()), None);
                 assert_eq!(b.tool(chosen), chosen);
                 assert_eq!(b.pen(PenKind::Fountain), PenKind::Fountain);
                 b.up(1);
                 // Mit Seitentaste: je nach Einstellung.
-                assert_eq!(b.down(1, false, true, setting), with_barrel);
+                assert_eq!(b.down(1, false, true, setting.into()), with_barrel);
                 let want_tool = match with_barrel {
                     Some(BarrelTool::Lasso) => Tool::Lasso,
                     Some(BarrelTool::Eraser) => Tool::Eraser,
-                    Some(BarrelTool::Highlighter) => Tool::Pen,
-                    None => chosen,
+                    Some(BarrelTool::Highlighter | BarrelTool::Color(_)) => Tool::Pen,
+                    Some(BarrelTool::Action(_)) | None => chosen,
                 };
                 assert_eq!(b.tool(chosen), want_tool, "{setting:?} bei {chosen:?}");
                 let want_pen = if setting == BarrelButton::Highlighter {
@@ -204,10 +225,36 @@ mod tests {
     }
 
     #[test]
+    fn color_and_action_per_stroke() {
+        let red = Rgba::rgb(200, 0, 0);
+        let mut b = BarrelSwitch::default();
+        assert_eq!(
+            b.down(1, false, true, ButtonBinding::Color(red)),
+            Some(BarrelTool::Color(red))
+        );
+        assert_eq!(b.tool(Tool::Lasso), Tool::Pen);
+        assert_eq!(b.color(), Some(red));
+        assert_eq!(b.pen(PenKind::Pencil), PenKind::Pencil);
+        b.up(1);
+        assert_eq!(b.color(), None);
+        assert_eq!(b.tool(Tool::Lasso), Tool::Lasso);
+        // Aktion: Werkzeug bleibt, keine Farbe; Radierer-Rückseite gewinnt.
+        let act = ButtonBinding::Action(Action::Undo);
+        assert_eq!(
+            b.down(2, false, true, act),
+            Some(BarrelTool::Action(Action::Undo))
+        );
+        assert_eq!(b.tool(Tool::Text), Tool::Text);
+        assert_eq!(b.color(), None);
+        assert_eq!(b.down(3, true, true, act), None);
+        assert_eq!(b.down(4, false, false, act), None);
+    }
+
+    #[test]
     fn eraser_end_wins_over_barrel() {
         for setting in BarrelButton::ALL {
             let mut b = BarrelSwitch::default();
-            assert_eq!(b.down(3, true, true, setting), None, "{setting:?}");
+            assert_eq!(b.down(3, true, true, setting.into()), None, "{setting:?}");
             assert_eq!(b.tool(Tool::Pen), Tool::Pen);
             assert_eq!(b.pen(PenKind::Pencil), PenKind::Pencil);
         }
@@ -217,11 +264,11 @@ mod tests {
     fn only_the_down_counts() {
         let mut b = BarrelSwitch::default();
         // Ohne Taste aufgesetzt, Taste erst im Strich gedrückt: kein Umschalten.
-        assert_eq!(b.down(2, false, false, BarrelButton::Lasso), None);
+        assert_eq!(b.down(2, false, false, BarrelButton::Lasso.into()), None);
         assert_eq!(b.tool(Tool::Pen), Tool::Pen);
         // Mit Taste aufgesetzt: gilt bis zum Absetzen, auch wenn sie losgelassen wird.
         assert_eq!(
-            b.down(2, false, true, BarrelButton::Lasso),
+            b.down(2, false, true, BarrelButton::Lasso.into()),
             Some(BarrelTool::Lasso)
         );
         // Absetzen eines anderen Zeigers beendet den Strich nicht.
@@ -230,15 +277,15 @@ mod tests {
         b.up(2);
         assert_eq!(b.tool(Tool::Pen), Tool::Pen);
         // Ein neuer Strich ohne Taste setzt zurück, auch ohne vorheriges Up.
-        b.down(4, false, true, BarrelButton::Eraser);
-        assert_eq!(b.down(4, false, false, BarrelButton::Eraser), None);
+        b.down(4, false, true, BarrelButton::Eraser.into());
+        assert_eq!(b.down(4, false, false, BarrelButton::Eraser.into()), None);
         assert_eq!(b.tool(Tool::Pen), Tool::Pen);
     }
 
     #[test]
     fn hover_returns_to_previous_tool_even_without_up() {
         let mut b = BarrelSwitch::default();
-        b.down(5, false, true, BarrelButton::Lasso);
+        b.down(5, false, true, BarrelButton::Lasso.into());
         assert_eq!(b.tool(Tool::Pen), Tool::Lasso);
         // Absetzen ging verloren, der Stift schwebt wieder.
         b.hover();
@@ -277,7 +324,9 @@ mod tests {
         // Ein Aufsetzen: liefert, was passiert, und ob die Auswahl danach noch besteht.
         let down = |b: &mut BarrelSwitch, barrel: bool, selected: bool, inside: bool| {
             let chosen = Tool::Pen;
-            if b.down(1, false, barrel, BarrelButton::Lasso).is_some() {
+            if b.down(1, false, barrel, BarrelButton::Lasso.into())
+                .is_some()
+            {
                 // Lasso: auf der Auswahl ziehen, sonst neues Lasso.
                 return if selected && inside {
                     (Did::MoveSelection, true)

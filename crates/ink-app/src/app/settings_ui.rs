@@ -1,7 +1,7 @@
 //! Dialog „Einstellungen“: Erscheinungsbild, Stift-Optionen, Tastenkürzel.
 
 use super::SchreibApp;
-use crate::settings::{Appearance, BarrelButton, PreviewMode};
+use crate::settings::{Appearance, PreviewMode};
 use crate::shortcuts::{self, Action, Binding};
 
 /// Zustand des geöffneten Dialogs.
@@ -369,7 +369,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.settings.preview,
         app.settings.predict_ms,
         app.settings.show_diagnostics,
-        app.settings.barrel_button,
+        app.settings.buttons,
     );
     ui.horizontal(|ui| {
         ui.label("Radierer-Vorschau");
@@ -390,21 +390,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
             );
         }
     });
-    ui.horizontal(|ui| {
-        ui.label("Seitentaste");
-        egui::ComboBox::from_id_salt("seitentaste")
-            .selected_text(app.settings.barrel_button.label())
-            .show_ui(ui, |ui| {
-                for b in BarrelButton::ALL {
-                    ui.selectable_value(&mut app.settings.barrel_button, b, b.label());
-                }
-            });
-    })
-    .response
-    .on_hover_text(
-        "Seitentaste gedrückt halten und schreiben: gilt nur für diesen Strich, \
-         danach wieder das gewählte Werkzeug",
-    );
+    super::buttons_ui::button_grid(app, ui);
     let mut changed = false;
     changed |= ui
         .checkbox(
@@ -438,7 +424,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.settings.preview,
             app.settings.predict_ms,
             app.settings.show_diagnostics,
-            app.settings.barrel_button,
+            app.settings.buttons,
         )
     {
         app.settings_changed();

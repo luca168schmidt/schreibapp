@@ -141,7 +141,13 @@ pub struct Settings {
     /// Zuletzt benutzte Stifte (Typ, Farbe, Breite; neueste zuerst).
     pub recent_styles: Vec<StrokeStyle>,
     /// Belegung der Seitentaste des Stifts (gedrückt halten beim Aufsetzen).
+    /// Nur noch für ältere Dateien: maßgeblich ist `buttons` (siehe `buttons::migrate`).
     pub barrel_button: BarrelButton,
+    /// Belegung von Seitentaste und Maustasten (siehe `buttons`).
+    pub buttons: crate::buttons::ButtonBindings,
+    /// Stand der Tastenbelegung; fehlt er (ältere Datei), 0.
+    #[serde(default)]
+    pub buttons_rev: u32,
     /// Mit Win+Umschalt+S (oder dem Stiftknopf) kopierte Ausschnitte beim
     /// Zurückkehren in die App automatisch einfügen.
     pub snip_from_clipboard: bool,
@@ -162,6 +168,7 @@ pub struct Settings {
 }
 
 /// Was die Seitentaste (Barrel-Button) des Stifts für einen Strich bewirkt.
+/// Frühere Einstellung; heute nur noch zum Übernehmen (siehe `buttons`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BarrelButton {
@@ -177,16 +184,8 @@ pub enum BarrelButton {
 }
 
 impl BarrelButton {
+    #[cfg(test)]
     pub const ALL: [Self; 4] = [Self::Lasso, Self::Eraser, Self::Highlighter, Self::Off];
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Lasso => "Lasso",
-            Self::Eraser => "Radierer",
-            Self::Highlighter => "Textmarker",
-            Self::Off => "Aus",
-        }
-    }
 }
 
 /// Sortierung der Bibliothek (Ordner stehen immer vorn).
@@ -343,6 +342,8 @@ impl Default for Settings {
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
             barrel_button: BarrelButton::default(),
+            buttons: crate::buttons::ButtonBindings::default(),
+            buttons_rev: crate::buttons::BUTTONS_REV,
             snip_from_clipboard: true,
             touch_tap_gestures: true,
             menu_outside_draws: true,
@@ -619,6 +620,8 @@ impl Settings {
             self.predict_ms = DEFAULT_PREDICT_MS;
             self.preview_rev = PREVIEW_REV;
         }
+        self.buttons_rev =
+            crate::buttons::migrate(self.buttons_rev, self.barrel_button, &mut self.buttons);
         self.predict_ms = if self.predict_ms.is_finite() {
             self.predict_ms.clamp(0.0, 60.0)
         } else {
@@ -990,6 +993,29 @@ mod tests {
         }
         let json = std::fs::read_to_string(&path).unwrap();
         assert!(json.contains(r#""barrel_button": "off""#), "{json}");
+    }
+
+    #[test]
+    fn old_barrel_button_is_migrated_to_buttons() {
+        use crate::buttons::{BUTTONS_REV, ButtonBinding};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Datei aus der Zeit vor der freien Belegung: Wert wird übernommen.
+        std::fs::write(&path, br#"{"barrel_button": "highlighter"}"#).unwrap();
+        let s = Settings::load(&path);
+        assert_eq!(s.buttons.barrel, ButtonBinding::Highlighter);
+        assert_eq!(s.buttons.mouse_right, ButtonBinding::Off);
+        assert_eq!(s.buttons_rev, BUTTONS_REV);
+        // Ohne alte Angabe: Lasso wie bisher.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        assert_eq!(Settings::load(&path).buttons.barrel, ButtonBinding::Lasso);
+        // Neue Belegung bleibt nach dem Speichern erhalten.
+        let mut own = s;
+        own.buttons.barrel = ButtonBinding::Color(Rgba::rgb(200, 0, 0));
+        own.buttons.mouse_back = ButtonBinding::Action(crate::shortcuts::Action::Undo);
+        own.save(&path).unwrap();
+        let again = Settings::load(&path);
+        assert_eq!(again, own);
     }
 
     #[test]

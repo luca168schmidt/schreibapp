@@ -1,6 +1,7 @@
 //! Hauptfenster der Schreibapp.
 
 mod barrel;
+mod buttons_ui;
 mod files;
 mod gestures;
 mod insert;
@@ -1505,7 +1506,11 @@ impl SchreibApp {
         // Seitentaste „Textmarker“: dieser Strich mit dem Textmarker.
         let pen = self.barrel.pen(self.settings.active_pen);
         let extra = self.settings.pen_extra(pen);
-        let style = self.settings.style_for(pen);
+        let mut style = self.settings.style_for(pen);
+        // Seitentaste „Farbe“: Farbton nur für diesen Strich, Deckkraft bleibt.
+        if let Some(c) = self.barrel.color() {
+            style.color = ink_core::Rgba::with_alpha(c.r, c.g, c.b, style.color.a);
+        }
         let mut stabilizer = Stabilizer::new(extra.smoothing, self.units_per_screen_pt());
         let mut tip = ink_core::tip::TipBaker::new(extra.tip, &style);
         let mut stroke = Stroke::new(tip.stored_style(&style));
@@ -1787,7 +1792,7 @@ impl SchreibApp {
             let screen = Pos2::new(s.pos_px[0] / ppp, s.pos_px[1] / ppp);
             let barrel_eraser = s.phase == PenPhase::Hover
                 && s.barrel
-                && self.settings.barrel_button == crate::settings::BarrelButton::Eraser;
+                && self.settings.buttons.barrel == crate::buttons::ButtonBinding::Eraser;
             let eraser_cursor =
                 s.eraser || barrel_eraser || self.barrel.tool(self.settings.tool) == Tool::Eraser;
             match s.phase {
@@ -1812,10 +1817,15 @@ impl SchreibApp {
                         s.pointer_id,
                         s.eraser,
                         s.barrel,
-                        self.settings.barrel_button,
+                        self.settings.buttons.barrel,
                     );
                     if !s.eraser && self.picking_color {
                         self.pick_color_at(canvas_rect, slots, screen);
+                        continue;
+                    }
+                    if let Some(barrel::BarrelTool::Action(action)) = by_barrel {
+                        // Belegte Aktion: einmal ausführen, der Strich schreibt nicht.
+                        self.run_action(ctx, action);
                         continue;
                     }
                     if let Some(tool) = by_barrel {
@@ -1996,7 +2006,8 @@ impl SchreibApp {
                     self.begin_erase(page, source, s.pointer_id, pt);
                 }
             }
-            barrel::BarrelTool::Highlighter => {
+            barrel::BarrelTool::Action(_) => {}
+            barrel::BarrelTool::Highlighter | barrel::BarrelTool::Color(_) => {
                 // Lineal anfassen und verschieben wie mit dem normalen Stift.
                 if self.ruler_down(canvas_rect, screen, source, u64::from(s.pointer_id)) {
                     return;
@@ -2123,6 +2134,15 @@ impl SchreibApp {
                         self.ruler_up();
                     } else if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
+                    }
+                }
+                egui::Event::PointerButton {
+                    button,
+                    pressed: true,
+                    ..
+                } if !blocked && !self.touch_active && response.hovered() => {
+                    if let Some(b) = crate::buttons::Button::from_pointer(button) {
+                        self.mouse_button(ctx, b);
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
@@ -2742,6 +2762,25 @@ impl SchreibApp {
                 (cur + 1) % n
             };
             self.activate(i);
+        }
+    }
+
+    /// Belegte Maustaste über der Schreibfläche gedrückt (siehe [`crate::buttons`]).
+    fn mouse_button(&mut self, ctx: &egui::Context, button: crate::buttons::Button) {
+        use crate::buttons::MouseEffect;
+        match crate::buttons::mouse_effect(self.settings.buttons.get(button)) {
+            MouseEffect::None => {}
+            MouseEffect::Run(action) => self.run_action(ctx, action),
+            MouseEffect::Highlighter => {
+                self.settings.active_pen = ink_core::PenKind::Highlighter;
+                self.set_tool(Tool::Pen);
+                self.settings_changed();
+            }
+            MouseEffect::Color(c) => {
+                self.settings.set_pen_color(c);
+                self.set_tool(Tool::Pen);
+                self.settings_changed();
+            }
         }
     }
 
