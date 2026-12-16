@@ -540,12 +540,16 @@ mod tests {
 
     #[test]
     fn import_keeps_device_specific_values() {
-        let mut here = Settings::default();
-        here.library_dir = Some(PathBuf::from("/hier"));
-        here.open_tabs = vec![PathBuf::from("/hier/a.snote")];
-        let mut other = Settings::default();
-        other.smoothing = 0.9;
-        other.library_dir = Some(PathBuf::from("/woanders"));
+        let mut here = Settings {
+            library_dir: Some(PathBuf::from("/hier")),
+            open_tabs: vec![PathBuf::from("/hier/a.snote")],
+            ..Settings::default()
+        };
+        let other = Settings {
+            smoothing: 0.9,
+            library_dir: Some(PathBuf::from("/woanders")),
+            ..Settings::default()
+        };
         let json = serde_json::to_vec(&other.portable()).unwrap_or_default();
         assert!(here.import_json(&json).is_ok());
         assert!((here.smoothing - 0.9).abs() < 1e-6);
