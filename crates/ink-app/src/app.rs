@@ -1916,7 +1916,11 @@ impl SchreibApp {
                         self.commit_stroke();
                     }
                 }
-                PenPhase::Hover => self.laser.hover = Some(screen),
+                PenPhase::Hover => {
+                    // Schweben = kein Kontakt: ein Seitentasten-Werkzeug endet spätestens hier.
+                    self.barrel.hover();
+                    self.laser.hover = Some(screen);
+                }
                 PenPhase::Leave => {
                     self.barrel.up(s.pointer_id);
                     self.laser.hover = None;

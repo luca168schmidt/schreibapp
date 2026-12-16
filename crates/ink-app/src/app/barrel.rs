@@ -7,6 +7,12 @@
 //! Loslassen der Taste mitten im Strich ändert nichts.
 //!
 //! Die Radierer-Rückseite des Stifts hat immer Vorrang.
+//!
+//! Eine per Seitentaste entstandene Auswahl bleibt nach dem Loslassen
+//! bestehen, obwohl wieder das vorige Werkzeug gilt ([`floating_down`]):
+//! Aufsetzen auf ihr verschiebt sie, Aufsetzen daneben hebt sie auf und das
+//! Werkzeug arbeitet im selben Aufsetzen normal (der Strich wird nicht
+//! verschluckt).
 
 use crate::settings::{BarrelButton, Tool};
 use ink_core::PenKind;
@@ -57,6 +63,13 @@ impl BarrelSwitch {
         }
     }
 
+    /// Stift schwebt (kein Kontakt). Ein Seitentasten-Strich kann dann nicht
+    /// mehr laufen – auch wenn das Absetzen verloren ging (Fenster verlassen,
+    /// Fokuswechsel), gilt sofort wieder das vorige Werkzeug.
+    pub(crate) fn hover(&mut self) {
+        self.stroke = None;
+    }
+
     /// Werkzeug des laufenden Strichs, falls die Seitentaste es vorgibt.
     pub(crate) fn current(&self) -> Option<BarrelTool> {
         self.stroke.map(|(_, t)| t)
@@ -80,6 +93,42 @@ impl BarrelSwitch {
         } else {
             chosen
         }
+    }
+}
+
+/// Wo ein Kontakt relativ zu einer bestehenden Auswahl aufsetzt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SelectionHit {
+    /// Es gibt keine Auswahl.
+    NoSelection,
+    /// Neben der Auswahl.
+    Outside,
+    /// Auf dem Auswahlrahmen oder einem Anfasser.
+    Inside,
+}
+
+/// Was ein Aufsetzen mit der Auswahl macht, wenn nicht das Lasso das gewählte
+/// Werkzeug ist (die Auswahl stammt dann z. B. von der Seitentaste).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FloatingDown {
+    /// Nichts zu tun (keine Auswahl, oder das Lasso kümmert sich selbst).
+    Ignore,
+    /// Auswahl ziehen (verschieben, skalieren, drehen); kein Strich.
+    Drag,
+    /// Auswahl aufheben und im **selben** Aufsetzen mit dem Werkzeug
+    /// weitermachen – der erste Strich wird nicht verschluckt.
+    ClearAndContinue,
+}
+
+/// Entscheidung für Stift (Spitze/Rückseite) und Maus. `may_drag`: dieser
+/// Kontakt darf die Auswahl ziehen (nicht mit der Radierer-Rückseite).
+/// Finger laufen über `touch.rs` (sie schreiben nie).
+pub(crate) fn floating_down(chosen: Tool, hit: SelectionHit, may_drag: bool) -> FloatingDown {
+    match hit {
+        SelectionHit::NoSelection => FloatingDown::Ignore,
+        _ if chosen == Tool::Lasso => FloatingDown::Ignore,
+        SelectionHit::Inside if may_drag => FloatingDown::Drag,
+        SelectionHit::Inside | SelectionHit::Outside => FloatingDown::ClearAndContinue,
     }
 }
 
@@ -184,5 +233,85 @@ mod tests {
         b.down(4, false, true, BarrelButton::Eraser);
         assert_eq!(b.down(4, false, false, BarrelButton::Eraser), None);
         assert_eq!(b.tool(Tool::Pen), Tool::Pen);
+    }
+
+    #[test]
+    fn hover_returns_to_previous_tool_even_without_up() {
+        let mut b = BarrelSwitch::default();
+        b.down(5, false, true, BarrelButton::Lasso);
+        assert_eq!(b.tool(Tool::Pen), Tool::Lasso);
+        // Absetzen ging verloren, der Stift schwebt wieder.
+        b.hover();
+        assert_eq!(b.tool(Tool::Pen), Tool::Pen);
+    }
+
+    #[test]
+    fn floating_selection_decisions() {
+        use FloatingDown::{ClearAndContinue, Drag, Ignore};
+        use SelectionHit::{Inside, NoSelection, Outside};
+        for chosen in [Tool::Pen, Tool::Eraser, Tool::Text, Tool::Laser] {
+            assert_eq!(floating_down(chosen, NoSelection, true), Ignore);
+            assert_eq!(floating_down(chosen, Inside, true), Drag, "{chosen:?}");
+            assert_eq!(floating_down(chosen, Outside, true), ClearAndContinue);
+            // Radierer-Rückseite zieht nie: Auswahl weg, radieren.
+            assert_eq!(floating_down(chosen, Inside, false), ClearAndContinue);
+            assert_eq!(floating_down(chosen, Outside, false), ClearAndContinue);
+        }
+        // Mit dem Lasso als Werkzeug entscheidet das Lasso selbst.
+        for hit in [NoSelection, Outside, Inside] {
+            assert_eq!(floating_down(Tool::Lasso, hit, true), Ignore);
+        }
+    }
+
+    /// Ablauf wie in `handle_native_pen`: Seitentaste → Lasso, Loslassen →
+    /// Stift, Aufsetzen außerhalb → Auswahl weg und Strich im selben Down,
+    /// innerhalb → Verschieben. Gilt genauso für die Maus (ohne Seitentaste).
+    #[test]
+    fn lasso_by_barrel_then_back_to_pen() {
+        #[derive(Debug, PartialEq)]
+        enum Did {
+            Lasso,
+            MoveSelection,
+            Stroke,
+        }
+        // Ein Aufsetzen: liefert, was passiert, und ob die Auswahl danach noch besteht.
+        let down = |b: &mut BarrelSwitch, barrel: bool, selected: bool, inside: bool| {
+            let chosen = Tool::Pen;
+            if b.down(1, false, barrel, BarrelButton::Lasso).is_some() {
+                // Lasso: auf der Auswahl ziehen, sonst neues Lasso.
+                return if selected && inside {
+                    (Did::MoveSelection, true)
+                } else {
+                    (Did::Lasso, true)
+                };
+            }
+            let hit = match (selected, inside) {
+                (false, _) => SelectionHit::NoSelection,
+                (true, true) => SelectionHit::Inside,
+                (true, false) => SelectionHit::Outside,
+            };
+            match floating_down(b.tool(chosen), hit, true) {
+                FloatingDown::Drag => (Did::MoveSelection, true),
+                FloatingDown::ClearAndContinue => (Did::Stroke, false),
+                FloatingDown::Ignore => (Did::Stroke, selected),
+            }
+        };
+        let mut b = BarrelSwitch::default();
+        // Mit Seitentaste einkreisen.
+        assert_eq!(down(&mut b, true, false, false), (Did::Lasso, true));
+        assert_eq!(b.tool(Tool::Pen), Tool::Lasso);
+        b.up(1);
+        // Taste losgelassen: sofort wieder Stift, Auswahl bleibt.
+        assert_eq!(b.tool(Tool::Pen), Tool::Pen);
+        // Auf der Auswahl aufsetzen: verschieben, Auswahl bleibt.
+        assert_eq!(down(&mut b, false, true, true), (Did::MoveSelection, true));
+        b.up(1);
+        // Daneben aufsetzen: Auswahl weg, Strich beginnt im selben Down.
+        assert_eq!(down(&mut b, false, true, false), (Did::Stroke, false));
+        b.up(1);
+        // Danach normal weiterschreiben.
+        assert_eq!(down(&mut b, false, false, false), (Did::Stroke, false));
+        // Taste gedrückt auf der Auswahl: auch dann verschieben.
+        assert_eq!(down(&mut b, true, true, true), (Did::MoveSelection, true));
     }
 }

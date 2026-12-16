@@ -257,51 +257,70 @@ impl SchreibApp {
         source: InputSource,
         pointer_id: u32,
     ) -> bool {
-        if let Some(srect) = self.selection_screen_rect(canvas, slots)
-            && let Some((page, prect)) = self.selection_page_rect()
-            && let Some(slot) = slots.get(page)
-        {
-            let pt = self.tab.camera.page_point(canvas, slot, screen);
-            let corners = [
-                prect.min,
-                Point::new(prect.max.x, prect.min.y),
-                prect.max,
-                Point::new(prect.min.x, prect.max.y),
-            ];
-            let center = (prect.min + prect.max) * 0.5;
-            let kind = match Self::hit_handle(srect, screen) {
-                Some(Handle::Corner(i)) => Some(DragKind::Scale {
-                    anchor: corners[(i + 2) % 4],
-                }),
-                Some(Handle::Rotate) => Some(DragKind::Rotate {
-                    center,
-                    start_angle: angle_of(pt - center),
-                }),
-                None => srect.contains(screen).then_some(DragKind::Move),
-            };
-            if let Some(kind) = kind {
-                let originals = self.selected_originals();
-                if !originals.is_empty() {
-                    self.lasso = Some(LassoInput {
-                        source,
-                        pointer_id,
-                        state: LassoState::Dragging {
-                            kind,
-                            start: pt,
-                            originals,
-                        },
-                    });
-                    return true;
-                }
-            }
+        self.selection_drag_kind(canvas, slots, screen)
+            .is_some_and(|(kind, pt)| self.start_selection_drag(kind, pt, source, pointer_id))
+    }
+
+    /// Welche Art Ziehen ein Kontakt bei `screen` auf der Auswahl beginnen
+    /// würde (und wo auf der Seite); `None`: Auswahl nicht getroffen.
+    fn selection_drag_kind(
+        &self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+    ) -> Option<(DragKind, Point)> {
+        let srect = self.selection_screen_rect(canvas, slots)?;
+        let (page, prect) = self.selection_page_rect()?;
+        let slot = slots.get(page)?;
+        let pt = self.tab.camera.page_point(canvas, slot, screen);
+        let corners = [
+            prect.min,
+            Point::new(prect.max.x, prect.min.y),
+            prect.max,
+            Point::new(prect.min.x, prect.max.y),
+        ];
+        let center = (prect.min + prect.max) * 0.5;
+        let kind = match Self::hit_handle(srect, screen) {
+            Some(Handle::Corner(i)) => Some(DragKind::Scale {
+                anchor: corners[(i + 2) % 4],
+            }),
+            Some(Handle::Rotate) => Some(DragKind::Rotate {
+                center,
+                start_angle: angle_of(pt - center),
+            }),
+            None => srect.contains(screen).then_some(DragKind::Move),
+        };
+        kind.map(|k| (k, pt))
+    }
+
+    fn start_selection_drag(
+        &mut self,
+        kind: DragKind,
+        start: Point,
+        source: InputSource,
+        pointer_id: u32,
+    ) -> bool {
+        let originals = self.selected_originals();
+        if originals.is_empty() {
+            return false;
         }
-        false
+        self.lasso = Some(LassoInput {
+            source,
+            pointer_id,
+            state: LassoState::Dragging {
+                kind,
+                start,
+                originals,
+            },
+        });
+        true
     }
 
     /// Stift/Maus setzt mit einem anderen Werkzeug als dem Lasso auf, während
     /// noch eine Auswahl besteht (z. B. per Seitentaste entstanden). Trifft der
     /// Kontakt die Auswahl und darf ziehen, wird sie wie mit dem Lasso bewegt
-    /// (`true`); sonst wird sie aufgehoben und das Werkzeug arbeitet normal.
+    /// (`true`); sonst wird sie aufgehoben und das Werkzeug arbeitet im selben
+    /// Aufsetzen normal (`false`, siehe [`super::barrel::floating_down`]).
     pub(super) fn floating_selection_down(
         &mut self,
         canvas: Rect,
@@ -311,15 +330,32 @@ impl SchreibApp {
         pointer_id: u32,
         may_drag: bool,
     ) -> bool {
-        if self.settings.tool == Tool::Lasso || self.tab.selection.is_none() {
-            return false;
+        use super::barrel::{FloatingDown, SelectionHit, floating_down};
+        let drag = if self.tab.selection.is_some() && self.settings.tool != Tool::Lasso {
+            self.selection_drag_kind(canvas, slots, screen)
+        } else {
+            None
+        };
+        let hit = match (self.tab.selection.is_some(), drag.is_some()) {
+            (false, _) => SelectionHit::NoSelection,
+            (true, true) => SelectionHit::Inside,
+            (true, false) => SelectionHit::Outside,
+        };
+        match floating_down(self.settings.tool, hit, may_drag) {
+            FloatingDown::Ignore => false,
+            FloatingDown::Drag
+                if drag.is_some_and(|(kind, pt)| {
+                    self.start_selection_drag(kind, pt, source, pointer_id)
+                }) =>
+            {
+                true
+            }
+            FloatingDown::Drag | FloatingDown::ClearAndContinue => {
+                self.tab.selection = None;
+                self.crop_mode = false;
+                false
+            }
         }
-        if may_drag && self.selection_drag_down(canvas, slots, screen, source, pointer_id) {
-            return true;
-        }
-        self.tab.selection = None;
-        self.crop_mode = false;
-        false
     }
 
     /// Finger beginnt, die Auswahl zu ziehen (Verschieben, Skalieren, Drehen

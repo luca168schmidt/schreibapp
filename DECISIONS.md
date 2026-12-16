@@ -133,3 +133,9 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Eine „Auswahl exportieren“-Funktion gibt es nicht; Export arbeitet seitenweise und war nicht betroffen.
 - Vor dem Speichern zeigt ein kleiner Dialog (Modal wie „Element einfügen“) die Vorschau mit Elementzahl; „Speichern“ (Enter) / „Abbrechen“ (Esc). Solange er offen ist, bedient der Stift ihn wie eine Maus.
 - Die Sticker-Vorschau (Dialog und Ablage) zeichnet jetzt alles: Textmarker mit Deckkraft, alle Textzeilen in echter Größe, Haftnotiz-/Klebeband-Fläche und Bilder als echte Bilder (Texturen über den vorhandenen Bild-Cache, Dekodieren im Hintergrund) statt grauer Platzhalter.
+
+## Seitentaste: nach dem Lasso zurück zum Stift (16.12., Lucas Vorgabe)
+
+- Die Seitentaste gilt pro Aufsetzen: mit gedrückter Taste aufgesetzt = Lasso für diesen Kontakt, sonst das gewählte Werkzeug. Wird die Taste **mitten im Lasso-Strich** losgelassen, wird das Lasso noch fertig ausgewertet (sonst wäre die Auswahl verloren); jedes folgende Aufsetzen ohne Taste ist sofort wieder Stift. Zusätzlich setzt jedes Schweben (kein Kontakt) den Seitentasten-Zustand zurück, falls ein Absetzen verloren ging.
+- Die Auswahl bleibt nach dem Loslassen bestehen. Entscheidung beim Aufsetzen als reine Funktion `barrel::floating_down` (Werkzeug, Treffer, darf ziehen): auf der Auswahl → verschieben/skalieren/drehen; daneben → Auswahl aufheben **und im selben Aufsetzen** normal schreiben/radieren (erster Strich wird nicht verschluckt); Radierer-Rückseite zieht nie. Ist das Lasso selbst gewählt, entscheidet weiter das Lasso.
+- Maus geht über dieselbe Funktion (gleiches Verhalten). Finger schreiben nie: Antippen daneben hebt die Auswahl nur auf, ein Finger auf ihr verschiebt sie (unverändert).
