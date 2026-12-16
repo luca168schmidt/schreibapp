@@ -502,6 +502,16 @@ impl SchreibApp {
             let msg = format!("Latenz-Protokoll: {}", log.path.display());
             app.set_status(msg, false);
         }
+        // Dateizuordnung eingeschaltet, aber die Exe liegt woanders (neuer Build):
+        // Pfad im Explorer nachziehen.
+        if cfg!(windows)
+            && app.settings.file_association
+            && let Ok(exe) = std::env::current_exe()
+            && !crate::assoc::is_registered(&exe)
+            && let Err(e) = crate::assoc::register(&exe)
+        {
+            tracing::warn!("Dateizuordnung nicht aktualisiert: {e}");
+        }
         app.restore_session();
         // Notiz oder PDF aus dem Explorer (Doppelklick, „Öffnen mit“, aufs
         // Programmsymbol gezogen): wird an ihrem Ort bearbeitet.

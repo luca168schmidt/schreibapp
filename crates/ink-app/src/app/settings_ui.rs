@@ -129,6 +129,9 @@ impl SchreibApp {
                     {
                         self.settings_changed();
                     }
+                    if cfg!(windows) {
+                        file_association_ui(self, ui);
+                    }
                     ui.add_space(10.0);
 
                     ui.label(egui::RichText::new("Stift").strong());
@@ -390,4 +393,49 @@ fn capture_key(
     let moved = shortcuts::assign(&mut app.settings.shortcuts, action, Some(b));
     dlg.note = moved.map(|m| moved_note(m, action));
     app.settings_changed();
+}
+
+/// Windows: Schreibapp im Explorer anbieten (Doppelklick, „Öffnen mit“).
+fn file_association_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let mut on = app.settings.file_association;
+    if ui
+        .checkbox(
+            &mut on,
+            "Im Explorer anbieten: .snote-Notizen per Doppelklick, PDFs unter „Öffnen mit“",
+        )
+        .changed()
+    {
+        let result = std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| {
+                if on {
+                    crate::assoc::register(&exe)
+                } else {
+                    crate::assoc::unregister(&exe)
+                }
+            });
+        match result {
+            Ok(()) => {
+                app.settings.file_association = on;
+                app.settings_changed();
+                app.set_status(
+                    if on {
+                        "Im Explorer eingetragen"
+                    } else {
+                        "Aus dem Explorer entfernt"
+                    },
+                    false,
+                );
+            }
+            Err(e) => app.set_status(format!("Dateizuordnung: {e}"), true),
+        }
+    }
+    if app.settings.file_association {
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Als Standard für alle PDFs festlegen geht nur in den Windows-Einstellungen:");
+            if ui.link("Standard-Apps öffnen …").clicked() {
+                crate::assoc::open_default_apps_settings();
+            }
+        });
+    }
 }

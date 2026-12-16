@@ -70,3 +70,8 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Single-Instance: exklusive Sperre auf `instanz.lock` im lokalen Datenordner (`File::try_lock`, hängt am Handle → nach Absturz sofort frei). Übergabe über `127.0.0.1` mit zufälligem Token aus `instanz.json`; kein Netz nach außen. Zweiter Start ruft `AllowSetForegroundWindow`, damit die laufende App nach vorn kommen darf. Notausgang zum Testen: `SCHREIBAPP_MEHRFACH=1`.
 - Dateisperre: Lese-Handle mit Share-Modus `FILE_SHARE_READ` pro offenem Tab. Andere Programme dürfen lesen (Edge zeigt die PDF), aber nicht schreiben. Keine Sperrdateien. Für das eigene atomare Ersetzen und für Umbenennen/Verschieben in der Bibliothek wird die Sperre kurz gelöst und danach erneuert.
 - Fremde Schreibsperre: Rückfrage „Schreibgeschützt öffnen“ (kein Autosave, Strg+S = Speichern unter) oder „Als Kopie öffnen“ (Entwurf, Strg+S fragt nach dem Ort).
+
+## Öffnen aus dem Explorer (16.12., Lucas Vorgabe)
+
+- Startparameter: alle Pfade (Doppelklick, „Öffnen mit“, mehrere Dateien aufs Programmsymbol gezogen) werden absolut gemacht und geöffnet; läuft die App schon, gehen sie an diese (Single-Instance). Ziehen ins Fenster wie bisher.
+- Dateizuordnung nur per Einstellung (Standard aus), nur `HKCU`, ohne Adminrechte, vollständig entfernbar: `.snote` → Schreibapp als Standard, PDF nur unter „Öffnen mit“ und in „Standard-Apps“ (Windows lässt Programme den PDF-Standard nicht selbst setzen; Link zu den Windows-Einstellungen). Liegt die Exe nach einem Build woanders, zieht die App den Pfad beim Start nach.

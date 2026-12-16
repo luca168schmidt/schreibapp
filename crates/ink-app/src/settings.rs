@@ -88,6 +88,8 @@ pub struct Settings {
     pub opened_at: std::collections::BTreeMap<String, u64>,
     /// Vor dem ersten Überschreiben einer fremden PDF `Name.original.pdf` anlegen.
     pub keep_pdf_original: bool,
+    /// Windows: im Explorer für PDFs und `.snote` anbieten (nur auf Wunsch).
+    pub file_association: bool,
     /// Zuletzt in einem Dateidialog benutzter Ordner.
     pub last_dir: Option<PathBuf>,
     /// Dateistand nach dem letzten eigenen Speichern: Pfad → Stand. Weicht die
@@ -252,6 +254,7 @@ impl Default for Settings {
             library_sort: LibrarySort::default(),
             opened_at: std::collections::BTreeMap::new(),
             keep_pdf_original: true,
+            file_association: false,
             last_dir: None,
             file_stamps: std::collections::BTreeMap::new(),
             folder_colors: std::collections::BTreeMap::new(),
