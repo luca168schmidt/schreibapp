@@ -96,16 +96,8 @@ impl Item {
         }
         match self {
             Self::Stroke(s) => {
-                if s.points.is_empty() {
-                    return false;
-                }
-                // Großteil der Punkte im Lasso: kleine Überstände sind erlaubt.
-                let inside = s
-                    .points
-                    .iter()
-                    .filter(|p| point_in_polygon(p.pos(), lasso))
-                    .count();
-                inside as f32 >= LASSO_MIN_INSIDE * s.points.len() as f32
+                // Großteil der Strichlänge im Lasso: kleine Überstände sind erlaubt.
+                stroke_inside_share(s, lasso) >= LASSO_MIN_INSIDE
             }
             Self::Image(img) => {
                 // 3×3 Stichproben über die Bildfläche.
@@ -118,6 +110,50 @@ impl Item {
         }
     }
 }
+
+/// Anteil der Strichlänge innerhalb des Lassos (0…1).
+///
+/// Gewichtet nach Länge, nicht nach Punktzahl: Linien aus Vorlagen (Gitter,
+/// Achsen eines Koordinatensystems) haben nur zwei Punkte. Lag ein Endpunkt
+/// knapp außerhalb, waren das 50 % der Punkte und die ganze Linie fiel aus der
+/// Auswahl, obwohl sie fast vollständig umkreist war. Lange Abschnitte werden
+/// in Stücke von höchstens [`LASSO_SAMPLE`] Punkt geteilt (Handschrift hat
+/// ohnehin kurze Abschnitte, kostet also nicht mehr als vorher).
+fn stroke_inside_share(s: &crate::stroke::Stroke, lasso: &[Point]) -> f32 {
+    let Some(first) = s.points.first() else {
+        return 0.0;
+    };
+    let mut total = 0.0_f32;
+    let mut inside = 0.0_f32;
+    for w in s.points.windows(2) {
+        let (a, b) = (w[0].pos(), w[1].pos());
+        let len = a.distance(b);
+        if !len.is_finite() || len <= f32::EPSILON {
+            continue;
+        }
+        let n = (len / LASSO_SAMPLE).ceil().clamp(1.0, 64.0);
+        let piece = len / n;
+        for k in 0..n as u32 {
+            let t = (k as f32 + 0.5) / n;
+            if point_in_polygon(a + (b - a) * t, lasso) {
+                inside += piece;
+            }
+            total += piece;
+        }
+    }
+    if total <= f32::EPSILON {
+        // Punkt oder Strich ohne Ausdehnung.
+        return if point_in_polygon(first.pos(), lasso) {
+            1.0
+        } else {
+            0.0
+        };
+    }
+    inside / total
+}
+
+/// Längste Teilstrecke beim Prüfen eines Strichs gegen das Lasso (Punkt).
+const LASSO_SAMPLE: f32 = 4.0;
 
 /// 3×3 Stichproben (Koordinaten 0…1 über die Fläche) – genug davon im Lasso?
 fn grid_inside(lasso: &[Point], at: impl Fn(f32, f32) -> Point) -> bool {
@@ -132,7 +168,7 @@ fn grid_inside(lasso: &[Point], at: impl Fn(f32, f32) -> Point) -> bool {
     inside as f32 >= LASSO_MIN_INSIDE * 9.0
 }
 
-/// Anteil der Punkte eines Strichs, die im Lasso liegen müssen.
+/// Anteil eines Elements (Strichlänge bzw. Fläche), der im Lasso liegen muss.
 const LASSO_MIN_INSIDE: f32 = 0.6;
 
 /// Gerade-Ungerade-Regel; der Polygonzug wird implizit geschlossen.
@@ -531,12 +567,13 @@ mod tests {
     #[test]
     fn lasso_selects_mostly_enclosed_strokes() {
         let inside = stroke(&[(20.0, 20.0), (40.0, 30.0), (50.0, 40.0)]);
+        // 40 % der Länge im Lasso (bis x = 100), 70 % im großzügigen (bis 130).
         let poking_out = stroke(&[
-            (30.0, 30.0),
             (60.0, 30.0),
             (110.0, 30.0),
             (120.0, 30.0),
             (125.0, 30.0),
+            (160.0, 30.0),
         ]);
         let outside = stroke(&[(200.0, 200.0), (220.0, 210.0)]);
         let ids: Vec<_> = [&inside, &poking_out, &outside]
@@ -694,5 +731,132 @@ mod tests {
         assert_eq!(ids.len(), 1);
         assert_eq!(Some(ids[0]), page.visible_items().nth(1).map(Item::id));
         assert!(items_below(page, 50.0, LassoFilter::Text).is_empty());
+    }
+
+    /// Achteck um `r` (Rand `pad`), Ecken um `cut` abgeschnitten – wie ein
+    /// von Hand gezogenes Lasso, das die Ecken nicht ganz erwischt.
+    fn octagon(r: Rect, pad: f32, cut: f32) -> Vec<Point> {
+        let (x0, y0, x1, y1) = (r.min.x - pad, r.min.y - pad, r.max.x + pad, r.max.y + pad);
+        vec![
+            Point::new(x0 + cut, y0),
+            Point::new(x1 - cut, y0),
+            Point::new(x1, y0 + cut),
+            Point::new(x1, y1 - cut),
+            Point::new(x1 - cut, y1),
+            Point::new(x0 + cut, y1),
+            Point::new(x0, y1 - cut),
+            Point::new(x0, y0 + cut),
+        ]
+    }
+
+    fn bounds_of(items: &[Item]) -> Rect {
+        let mut r = Rect::EMPTY;
+        for it in items {
+            r.include_point(it.bounds().min);
+            r.include_point(it.bounds().max);
+        }
+        r
+    }
+
+    #[test]
+    fn lasso_takes_whole_coordinate_system_with_labels() {
+        use crate::templates::{CoordSystem, Template};
+        let items = Template::Coord(CoordSystem::default()).build();
+        let texts = items.iter().filter(|i| matches!(i, Item::Text(_))).count();
+        assert!(texts > 10, "Beschriftung fehlt");
+        let lasso = octagon(bounds_of(&items), 4.0, 35.0);
+        // Das Lasso schneidet Endpunkte von Gitterlinien ab (Linien aus zwei
+        // Punkten): genau der Fall, in dem früher ein Teil fehlte.
+        let clipped = items
+            .iter()
+            .filter(|i| match i {
+                Item::Stroke(s) => s.points.iter().any(|p| !point_in_polygon(p.pos(), &lasso)),
+                _ => false,
+            })
+            .count();
+        assert!(clipped > 0);
+        let all: Vec<ItemId> = items.iter().map(Item::id).collect();
+        let doc = doc_with(items);
+        assert_eq!(lasso_hits(&doc.pages[0], &lasso), all);
+        // Auch als Rechteck-Lasso knapp am Gitter (unten/rechts 2 pt zu eng).
+        let b = bounds_of(&doc.pages[0].visible_items().cloned().collect::<Vec<_>>());
+        let tight = rect_lasso(
+            Point::new(b.min.x - 1.0, b.min.y - 1.0),
+            Point::new(b.max.x - 2.0, b.max.y - 2.0),
+        );
+        let hits = lasso_hits(&doc.pages[0], &tight);
+        assert!(
+            hits.len() + 2 >= all.len(),
+            "{} von {} erfasst",
+            hits.len(),
+            all.len()
+        );
+    }
+
+    #[test]
+    fn lasso_takes_mixed_item_types() {
+        use crate::document::{ImageItem, TextItem};
+        let ink = stroke(&[(20.0, 20.0), (60.0, 25.0), (80.0, 60.0)]);
+        let mut hl = stroke(&[(10.0, 90.0), (150.0, 90.0)]);
+        if let Item::Stroke(s) = &mut hl {
+            s.style.pen = crate::stroke::PenKind::Highlighter;
+        }
+        let dot = stroke(&[(100.0, 100.0)]);
+        let text = Item::Text(TextItem::new(
+            "Hallo\nWelt".into(),
+            vec!["Hallo".into(), "Welt".into()],
+            12.0,
+            Rgba::rgb(0, 0, 0),
+            60.0,
+            Point::new(30.0, 110.0),
+        ));
+        let note = Item::Text(TextItem::sticky_note(
+            "Notiz".into(),
+            12.0,
+            50.0,
+            Rgba::rgb(0xFF, 0xF1, 0x76),
+            Point::new(110.0, 20.0),
+        ));
+        let img = Item::Image(ImageItem::new(
+            crate::asset::AssetId::of(b"bild"),
+            [40, 20],
+            Point::new(60.0, 160.0),
+            80.0,
+        ));
+        let items = vec![ink, hl, dot, text, note, img];
+        let all: Vec<ItemId> = items.iter().map(Item::id).collect();
+        let lasso = octagon(bounds_of(&items), 3.0, 6.0);
+        let doc = doc_with(items);
+        let page = &doc.pages[0];
+        assert_eq!(lasso_hits(page, &lasso), all);
+        let ids: HashSet<ItemId> = all.iter().copied().collect();
+        let got: Vec<ItemId> = collect_items(page, &ids).iter().map(Item::id).collect();
+        assert_eq!(got, all, "alle Typen in Zeichenreihenfolge");
+        let b = selection_bounds(page, &ids);
+        for it in page.visible_items() {
+            assert!(b.contains(it.bounds().min) && b.contains(it.bounds().max));
+        }
+    }
+
+    #[test]
+    fn lasso_over_several_templates_takes_each_completely() {
+        // Gruppen gibt es im Datenmodell nicht: Vorlagen bestehen aus einzelnen
+        // Strichen und Textfeldern. Ein Lasso um mehrere muss alle Teile erfassen.
+        use crate::templates::{CoordSystem, Table, Template};
+        let coord = Template::Coord(CoordSystem::default()).build();
+        let shift = Affine::translate(Point::new(0.0, 360.0));
+        let table: Vec<Item> = Template::Table(Table::default())
+            .build()
+            .iter()
+            .map(|i| i.transformed(&shift))
+            .collect();
+        let across = stroke(&[(-10.0, 200.0), (150.0, 330.0), (300.0, 420.0)]);
+        let mut items = coord;
+        items.extend(table);
+        items.push(across);
+        let all: Vec<ItemId> = items.iter().map(Item::id).collect();
+        let lasso = octagon(bounds_of(&items), 4.0, 25.0);
+        let doc = doc_with(items);
+        assert_eq!(lasso_hits(&doc.pages[0], &lasso), all);
     }
 }

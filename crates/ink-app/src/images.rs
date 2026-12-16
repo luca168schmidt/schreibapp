@@ -145,8 +145,19 @@ impl ImageCache {
     }
 
     fn texture(&mut self, ctx: &egui::Context, doc: &Document, id: &AssetId) -> Option<&Entry> {
+        self.texture_of(ctx, doc.assets.get(id), id)
+    }
+
+    /// Textur zu `asset` (`None`: Bilddaten fehlen); dekodiert beim ersten Mal
+    /// im Hintergrund.
+    fn texture_of(
+        &mut self,
+        ctx: &egui::Context,
+        asset: Option<&ink_core::asset::Asset>,
+        id: &AssetId,
+    ) -> Option<&Entry> {
         if !self.entries.contains_key(id) {
-            let Some(asset) = doc.assets.get(id) else {
+            let Some(asset) = asset else {
                 self.entries.insert(id.clone(), Entry::Failed);
                 return self.entries.get(id);
             };
@@ -205,6 +216,27 @@ impl ImageCache {
                         egui::Stroke::NONE,
                     ));
                 }
+            }
+        }
+    }
+
+    /// Zeichnet ein einzelnes Bild (z. B. in einer Sticker-Vorschau) mit den
+    /// Bilddaten `asset`; solange es dekodiert wird, eine graue Fläche.
+    pub(crate) fn paint_image(
+        &mut self,
+        painter: &egui::Painter,
+        asset: Option<&ink_core::asset::Asset>,
+        img: &ImageItem,
+        corners: [Pos2; 4],
+    ) {
+        match self.texture_of(painter.ctx(), asset, &img.asset) {
+            Some(Entry::Ready(tex)) => paint_quad(painter, tex.id(), img, corners),
+            _ => {
+                painter.add(egui::Shape::convex_polygon(
+                    corners.to_vec(),
+                    Color32::from_gray(0xEC),
+                    egui::Stroke::new(1.0, Color32::from_gray(0xC8)),
+                ));
             }
         }
     }

@@ -424,7 +424,12 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             egui::StrokeKind::Inside,
                         );
                         if let Some(s) = app.stickers.list.as_ref().and_then(|l| l.get(i)) {
-                            crate::app::paint_sticker_preview(&painter, rect.shrink(8.0), s);
+                            crate::app::paint_sticker_preview(
+                                &painter,
+                                rect.shrink(8.0),
+                                s,
+                                &mut app.images,
+                            );
                         }
                         if editing {
                             let c = rect.right_top() + egui::vec2(-12.0, 12.0);

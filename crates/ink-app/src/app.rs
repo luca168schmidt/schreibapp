@@ -349,6 +349,8 @@ pub struct SchreibApp {
     pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
     /// Geladene Sticker.
     pub(crate) stickers: stickers::StickerShelf,
+    /// Sticker vor dem Speichern (Vorschau-Dialog offen).
+    pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
     /// Präsentationsmodus aktiv.
@@ -487,6 +489,7 @@ impl SchreibApp {
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
+            sticker_draft: None,
             laser: laser::Laser::default(),
             presentation: None,
             eraser_hover: None,
@@ -1739,6 +1742,7 @@ impl SchreibApp {
         let capture = (!ctx.any_popup_open()
             && self.template_dialog.is_none()
             && self.settings_dialog.is_none()
+            && self.sticker_draft.is_none()
             && self.palette.is_none()
             && self.touch.menu.is_none())
         .then_some([
@@ -2932,6 +2936,7 @@ impl eframe::App for SchreibApp {
         }
         crate::toolbar::toast(self, &ctx);
         self.template_dialog_ui(&ctx);
+        self.sticker_draft_ui(&ctx);
         self.settings_dialog_ui(&ctx);
         self.palette_ui(&ctx);
         if self.show_library || self.tab.is_placeholder() {
