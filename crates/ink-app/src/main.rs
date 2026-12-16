@@ -19,6 +19,7 @@ mod shortcuts;
 mod storage;
 mod theme;
 mod toolbar;
+mod touch_actions;
 
 use egui_wgpu::wgpu;
 

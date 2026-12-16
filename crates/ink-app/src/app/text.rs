@@ -289,6 +289,11 @@ impl SchreibApp {
             placement: e.placement,
             fill: e.existing.as_ref().and_then(|o| o.fill),
             tape: false,
+            extra: e
+                .existing
+                .as_ref()
+                .map(|o| o.extra.clone())
+                .unwrap_or_default(),
         };
         // Position des vorhandenen Feldes suchen.
         let place = e.existing.as_ref().and_then(|old| {

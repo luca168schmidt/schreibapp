@@ -7,6 +7,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod menus;
 mod palette;
 mod pipette;
 mod ruler;
@@ -357,6 +358,9 @@ pub struct SchreibApp {
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
     pub(crate) template_dialog: Option<ink_core::templates::Template>,
+    /// Einfügeort aus dem Langdruck-Menü („hier einfügen“): Seite und Punkt.
+    /// Wird vom nächsten Einfügen verbraucht; sonst Mitte der Ansicht.
+    pub(crate) insert_at: Option<(usize, Point)>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -390,10 +394,10 @@ pub struct SchreibApp {
     pub(crate) search_input: String,
     /// Suchfeld in der Werkzeugleiste sichtbar.
     pub(crate) search_open: bool,
-    /// Win32-Fensterhandle (für das Bildschirmfoto des eigenen Monitors).
-    window_id: Option<isize>,
     /// Laufender Bildschirmausschnitt.
     snip: Option<snip::Snip>,
+    /// Win32-Fensterhandle (für das Bildschirmfoto des eigenen Monitors).
+    window_id: Option<isize>,
     /// Fokus/Zwischenablage für das automatische Einfügen von Ausschnitten.
     pub(crate) clip_watch: snip::ClipWatch,
 }
@@ -468,6 +472,7 @@ impl SchreibApp {
             crop_mode: false,
             text_edit: None,
             template_dialog: None,
+            insert_at: None,
             ruler: None,
             ruler_drag: None,
             focus_mode: false,
@@ -512,8 +517,8 @@ impl SchreibApp {
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
             search_open: false,
-            window_id: ink_input::system::window_id(cc),
             snip: None,
+            window_id: ink_input::system::window_id(cc),
             clip_watch: snip::ClipWatch::default(),
         };
         crate::theme::apply(&cc.egui_ctx, &app.settings);
@@ -1728,6 +1733,14 @@ impl SchreibApp {
         }
     }
 
+    /// Alle offenen Menüs schließen (Popovers, Farbwähler, Fingermenü).
+    /// Ihre Änderungen wirken sofort und bleiben daher erhalten.
+    fn close_all_menus(&mut self, ctx: &egui::Context) {
+        egui::Popup::close_all(ctx);
+        self.close_touch_menu();
+        ctx.request_repaint();
+    }
+
     /// Soll ein Kontakt radieren? Stift-Rückseite oder gewähltes Radierer-Werkzeug.
     fn wants_erase(&self, eraser_tip: bool) -> bool {
         eraser_tip || self.settings.tool == Tool::Eraser
@@ -1738,20 +1751,27 @@ impl SchreibApp {
     fn handle_native_pen(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot]) {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
-        // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
-        let capture = (!ctx.any_popup_open()
-            && self.template_dialog.is_none()
-            && self.settings_dialog.is_none()
-            && self.sticker_draft.is_none()
-            && self.palette.is_none()
-            && self.touch.menu.is_none())
-        .then_some([
+        // Dialoge bekommen den Stift wie eine Maus. Offene Menüs/Popups über der
+        // Fläche werden aus dem Capture ausgespart (dort bedient der Stift sie),
+        // daneben schreibt er und schließt sie dabei (siehe `menus`).
+        let dialog = self.template_dialog.is_some()
+            || self.settings_dialog.is_some()
+            || self.sticker_draft.is_some()
+            || self.palette.is_some();
+        let mut menu_open = !dialog && (ctx.any_popup_open() || self.touch.menu.is_some());
+        let capture = (!dialog).then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
             canvas_rect.max.y * ppp,
         ]);
         pen.set_capture_rect(capture);
+        if menu_open {
+            let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
+            pen.set_capture_holes(&holes);
+        } else {
+            pen.set_capture_holes(&[]);
+        }
         let samples: Vec<PenSample> = pen.drain().collect();
         for s in samples {
             self.debug.record(s);
@@ -1774,6 +1794,19 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    // Aufsetzen neben einem offenen Menü schließt es.
+                    match menus::pen_down_outside(menu_open, self.settings.menu_outside_draws) {
+                        menus::PenDownOutside::Normal => {}
+                        menus::PenDownOutside::CloseAndDraw => {
+                            menu_open = false;
+                            self.close_all_menus(ctx);
+                        }
+                        menus::PenDownOutside::CloseOnly => {
+                            menu_open = false;
+                            self.close_all_menus(ctx);
+                            continue;
+                        }
+                    }
                     // Nur das Aufsetzen entscheidet über die Seitentaste.
                     let by_barrel = self.barrel.down(
                         s.pointer_id,
@@ -2408,6 +2441,7 @@ impl SchreibApp {
         }
         self.ruler_overlay(&painter, canvas_rect);
         self.lasso_overlay(&painter, canvas_rect, &slots);
+        self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);

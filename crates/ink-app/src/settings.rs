@@ -145,6 +145,15 @@ pub struct Settings {
     pub snip_from_clipboard: bool,
     /// Finger: Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen.
     pub touch_tap_gestures: bool,
+    /// Stift setzt neben einem offenen Menü auf: Menü schließen und den Strich
+    /// gleich zeichnen (`false`: nur schließen).
+    pub menu_outside_draws: bool,
+    /// Langdruck-Menü: Aktionen in der Symbolzeile oben.
+    #[serde(deserialize_with = "crate::touch_actions::de_items")]
+    pub touch_menu_quick: Vec<crate::touch_actions::MenuItem>,
+    /// Langdruck-Menü: ausgeblendete Aktionen.
+    #[serde(deserialize_with = "crate::touch_actions::de_items")]
+    pub touch_menu_hidden: Vec<crate::touch_actions::MenuItem>,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -333,6 +342,9 @@ impl Default for Settings {
             barrel_button: BarrelButton::default(),
             snip_from_clipboard: true,
             touch_tap_gestures: true,
+            menu_outside_draws: true,
+            touch_menu_quick: crate::touch_actions::default_quick(),
+            touch_menu_hidden: Vec::new(),
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -912,6 +924,45 @@ mod tests {
         }
         assert_eq!(s.recent_colors.len(), 8);
         assert_eq!(s.recent_styles.len(), 6);
+    }
+
+    #[test]
+    fn menu_outside_draws_defaults_on_and_roundtrips() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne das Feld: zeichnen.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        assert!(Settings::load(&path).menu_outside_draws);
+        let s = Settings {
+            menu_outside_draws: false,
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert!(!back.menu_outside_draws);
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn touch_menu_choice_roundtrips() {
+        use crate::touch_actions::{MenuItem, default_quick};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne die Felder: Standard-Symbolzeile, nichts ausgeblendet.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.touch_menu_quick, default_quick());
+        assert!(old.touch_menu_hidden.is_empty());
+        let s = Settings {
+            touch_menu_quick: vec![MenuItem::Link, MenuItem::PageRotate],
+            touch_menu_hidden: vec![MenuItem::Snip],
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert_eq!(back, s);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""page_rotate""#), "{json}");
     }
 
     #[test]

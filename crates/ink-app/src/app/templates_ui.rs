@@ -219,6 +219,11 @@ impl SchreibApp {
         self.template_dialog = Some(Template::Coord(CoordSystem::default()));
     }
 
+    /// Dialog direkt auf „Tabelle“ öffnen.
+    pub(crate) fn open_table_dialog(&mut self) {
+        self.template_dialog = Some(Template::Table(Table::default()));
+    }
+
     /// Dialog direkt auf „Rechnung“ öffnen.
     pub(crate) fn open_calc_dialog(&mut self) {
         self.template_dialog = Some(Template::Calc(Calculation::default()));
@@ -488,6 +493,9 @@ impl SchreibApp {
             self.insert_template(&tpl);
         } else if !close {
             self.template_dialog = Some(tpl);
+        } else {
+            // Abgebrochen: ein Einfügeort aus dem Langdruck-Menü verfällt.
+            self.insert_at = None;
         }
     }
 
@@ -502,10 +510,18 @@ impl SchreibApp {
         if b.is_empty() {
             return;
         }
-        let page_idx = self
-            .tab
-            .current_page
-            .min(self.tab.doc.pages.len().saturating_sub(1));
+        let anchor = self
+            .insert_at
+            .take()
+            .filter(|(p, _)| *p < self.tab.doc.pages.len());
+        let page_idx = anchor.map_or_else(
+            || {
+                self.tab
+                    .current_page
+                    .min(self.tab.doc.pages.len().saturating_sub(1))
+            },
+            |(p, _)| p,
+        );
         let slots = crate::canvas::layout_pages(&self.tab.doc);
         let Some(slot) = slots.get(page_idx) else {
             return;
@@ -515,7 +531,9 @@ impl SchreibApp {
             return;
         };
         let (pw, ph) = page.size.dimensions();
-        let target = if canvas.width() > 0.0 {
+        let target = if let Some((_, pt)) = anchor {
+            pt
+        } else if canvas.width() > 0.0 {
             self.tab.camera.page_point(canvas, slot, canvas.center())
         } else {
             Point::new(pw * 0.5, ph * 0.3)

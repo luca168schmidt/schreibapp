@@ -441,9 +441,18 @@ pub fn paste_items(
         return None;
     }
     let t = Affine::translate(offset);
+    // Kopien bilden eigene Gruppen (sonst würde das Original mit ausgewählt).
+    let mut groups: std::collections::HashMap<ItemId, ItemId> = std::collections::HashMap::new();
     let new: Vec<Item> = items
         .iter()
-        .map(|it| it.transformed(&t).with_new_id())
+        .map(|it| {
+            let mut n = it.transformed(&t).with_new_id();
+            if let Some(g) = n.extra().group() {
+                let fresh = *groups.entry(g).or_default();
+                n.extra_mut().set_group(Some(fresh));
+            }
+            n
+        })
         .collect();
     let ids = new.iter().map(Item::id).collect();
     let tx = Transaction::new(vec![Change::InsertItems {
@@ -453,6 +462,108 @@ pub fn paste_items(
         items: new,
     }]);
     Some((tx, ids))
+}
+
+/// Erweitert eine Auswahl um alle Elemente derselben Gruppen.
+#[must_use]
+pub fn expand_to_groups(page: &Page, ids: &HashSet<ItemId>) -> HashSet<ItemId> {
+    let groups: HashSet<ItemId> = page
+        .layers
+        .iter()
+        .flat_map(|l| &l.items)
+        .filter(|it| ids.contains(&it.id()))
+        .filter_map(|it| it.extra().group())
+        .collect();
+    if groups.is_empty() {
+        return ids.clone();
+    }
+    let mut out = ids.clone();
+    for it in page.layers.iter().flat_map(|l| &l.items) {
+        if it.extra().group().is_some_and(|g| groups.contains(&g)) {
+            out.insert(it.id());
+        }
+    }
+    out
+}
+
+/// Gehört irgendein Element der Auswahl zu einer Gruppe?
+#[must_use]
+pub fn has_group(page: &Page, ids: &HashSet<ItemId>) -> bool {
+    page.layers
+        .iter()
+        .flat_map(|l| &l.items)
+        .any(|it| ids.contains(&it.id()) && it.extra().group().is_some())
+}
+
+/// Fasst die Auswahl zu einer neuen Gruppe zusammen (ab zwei Elementen). Ein Undo-Schritt.
+#[must_use]
+pub fn group_items(page: &Page, ids: &HashSet<ItemId>) -> (Transaction, HashSet<ItemId>) {
+    if ids.len() < 2 {
+        return (Transaction::default(), ids.clone());
+    }
+    let g = ItemId::new();
+    map_items(page, ids, |it| {
+        let mut n = it.clone();
+        n.extra_mut().set_group(Some(g));
+        n
+    })
+}
+
+/// Löst alle Gruppen der Auswahl auf. Ein Undo-Schritt.
+#[must_use]
+pub fn ungroup_items(page: &Page, ids: &HashSet<ItemId>) -> (Transaction, HashSet<ItemId>) {
+    map_items(page, ids, |it| {
+        let mut n = it.clone();
+        n.extra_mut().set_group(None);
+        n
+    })
+}
+
+/// Setzt die Deckkraft (0–255) von Strichen und Text der Auswahl. Bilder bleiben.
+#[must_use]
+pub fn set_opacity(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    alpha: u8,
+) -> (Transaction, HashSet<ItemId>) {
+    map_items(page, ids, |it| match it {
+        Item::Stroke(s) => {
+            let mut s = s.clone();
+            s.style.color.a = alpha;
+            Item::Stroke(s)
+        }
+        Item::Text(t) => {
+            let mut t = t.clone();
+            t.color.a = alpha;
+            Item::Text(t)
+        }
+        Item::Image(_) => it.clone(),
+    })
+}
+
+/// Setzt (oder entfernt mit `None`) den Link aller Elemente der Auswahl.
+#[must_use]
+pub fn set_link(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    link: Option<&str>,
+) -> (Transaction, HashSet<ItemId>) {
+    let link = link.map(str::trim).filter(|l| !l.is_empty());
+    map_items(page, ids, |it| {
+        let mut n = it.clone();
+        n.extra_mut().set_link(link.map(str::to_owned));
+        n
+    })
+}
+
+/// Erster Link in der Auswahl (in Zeichenreihenfolge).
+#[must_use]
+pub fn link_of(page: &Page, ids: &HashSet<ItemId>) -> Option<String> {
+    page.layers
+        .iter()
+        .flat_map(|l| &l.items)
+        .filter(|it| ids.contains(&it.id()))
+        .find_map(|it| it.extra().link().map(str::to_owned))
 }
 
 #[cfg(test)]
@@ -858,5 +969,86 @@ mod tests {
         let lasso = octagon(bounds_of(&items), 4.0, 25.0);
         let doc = doc_with(items);
         assert_eq!(lasso_hits(&doc.pages[0], &lasso), all);
+    }
+
+    #[test]
+    fn grouping_is_undoable_and_selects_together() {
+        let a = stroke(&[(0.0, 0.0), (10.0, 0.0)]);
+        let b = stroke(&[(50.0, 50.0), (60.0, 50.0)]);
+        let c = stroke(&[(90.0, 90.0), (95.0, 90.0)]);
+        let (ida, idb, idc) = (a.id(), b.id(), c.id());
+        let mut doc = doc_with(vec![a, b, c]);
+        let mut h = History::default();
+        let ids: HashSet<ItemId> = [ida, idb].into_iter().collect();
+        assert!(!has_group(&doc.pages[0], &ids));
+        let (tx, grouped) = group_items(&doc.pages[0], &ids);
+        h.execute(&mut doc, tx).unwrap();
+        let page = &doc.pages[0];
+        assert!(has_group(page, &grouped));
+        // Ein Element anwählen wählt die ganze Gruppe, nicht mehr.
+        let one: HashSet<ItemId> = [*grouped.iter().next().unwrap()].into_iter().collect();
+        assert_eq!(expand_to_groups(page, &one), grouped);
+        let other: HashSet<ItemId> = [idc].into_iter().collect();
+        assert_eq!(expand_to_groups(page, &other), other);
+        // Gruppe bleibt beim Verschieben (neue IDs) erhalten.
+        let (tx, moved) = transform_items(page, &grouped, &Affine::translate(Point::new(5.0, 0.0)));
+        h.execute(&mut doc, tx).unwrap();
+        let first: HashSet<ItemId> = [*moved.iter().next().unwrap()].into_iter().collect();
+        assert_eq!(expand_to_groups(&doc.pages[0], &first), moved);
+        // Kopien bekommen eine eigene Gruppe.
+        let copies = collect_items(&doc.pages[0], &moved);
+        let (tx, pasted) = paste_items(&doc.pages[0], &copies, Point::new(0.0, 100.0)).unwrap();
+        h.execute(&mut doc, tx).unwrap();
+        let p1: HashSet<ItemId> = [pasted[0]].into_iter().collect();
+        assert_eq!(expand_to_groups(&doc.pages[0], &p1).len(), 2);
+        assert!(expand_to_groups(&doc.pages[0], &p1).is_disjoint(&moved));
+        h.undo(&mut doc).unwrap().unwrap();
+        h.undo(&mut doc).unwrap().unwrap();
+        // Aufheben (und rückgängig machen).
+        let (tx, plain) = ungroup_items(&doc.pages[0], &grouped);
+        h.execute(&mut doc, tx).unwrap();
+        assert!(!has_group(&doc.pages[0], &plain));
+        h.undo(&mut doc).unwrap().unwrap();
+        assert!(has_group(&doc.pages[0], &grouped));
+        h.undo(&mut doc).unwrap().unwrap();
+        assert!(!has_group(&doc.pages[0], &[ida, idb].into_iter().collect()));
+        // Einzelnes Element: keine Gruppe.
+        let (tx, _) = group_items(&doc.pages[0], &other);
+        assert!(tx.changes.is_empty());
+    }
+
+    #[test]
+    fn opacity_and_link_change_selection_only() {
+        let a = stroke(&[(0.0, 0.0), (10.0, 0.0)]);
+        let b = stroke(&[(50.0, 50.0), (60.0, 50.0)]);
+        let (ida, idb) = (a.id(), b.id());
+        let mut doc = doc_with(vec![a, b]);
+        let mut h = History::default();
+        let ids: HashSet<ItemId> = [ida].into_iter().collect();
+        let (tx, new) = set_opacity(&doc.pages[0], &ids, 128);
+        h.execute(&mut doc, tx).unwrap();
+        let alphas: Vec<u8> = doc.pages[0]
+            .visible_items()
+            .filter_map(|it| it.as_stroke().map(|s| s.style.color.a))
+            .collect();
+        assert_eq!(alphas, vec![128, 255]);
+        let (tx, linked) = set_link(&doc.pages[0], &new, Some(" https://example.org "));
+        h.execute(&mut doc, tx).unwrap();
+        assert_eq!(
+            link_of(&doc.pages[0], &linked).as_deref(),
+            Some("https://example.org")
+        );
+        assert_eq!(link_of(&doc.pages[0], &[idb].into_iter().collect()), None);
+        let (tx, cleared) = set_link(&doc.pages[0], &linked, Some("  "));
+        h.execute(&mut doc, tx).unwrap();
+        assert_eq!(link_of(&doc.pages[0], &cleared), None);
+        for _ in 0..3 {
+            h.undo(&mut doc).unwrap().unwrap();
+        }
+        assert!(
+            doc.pages[0]
+                .visible_items()
+                .all(|it| it.as_stroke().is_some_and(|s| s.style.color.a == 255))
+        );
     }
 }

@@ -355,6 +355,7 @@ fn split(stroke: &Stroke, cap: Capsule) -> Vec<Stroke> {
                 id: ItemId::new(),
                 style: stroke.style.clone(),
                 points,
+                extra: stroke.extra.clone(),
             }
         })
         .collect()

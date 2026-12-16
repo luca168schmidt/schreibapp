@@ -193,6 +193,12 @@ struct StrokeV4 {
     style: ink_core::stroke::StrokeStyle,
     #[serde(with = "serde_bytes")]
     points: Vec<u8>,
+    /// Gruppe und Link; ältere Programme ignorieren das Feld.
+    #[serde(
+        default,
+        skip_serializing_if = "ink_core::document::ItemExtra::is_empty"
+    )]
+    extra: ink_core::document::ItemExtra,
 }
 
 impl ItemV4 {
@@ -202,6 +208,7 @@ impl ItemV4 {
                 id: s.id,
                 style: s.style.clone(),
                 points: points::encode(&s.points),
+                extra: s.extra.clone(),
             }),
             Item::Image(i) => Self::Image(i.clone()),
             Item::Text(t) => Self::Text(t.clone()),
@@ -215,6 +222,7 @@ impl ItemV4 {
                 style: s.style,
                 points: points::decode(&s.points)
                     .map_err(|_| FormatError::CorruptAsset(file.to_owned()))?,
+                extra: s.extra,
             }),
             Self::Image(i) => Item::Image(i),
             Self::Text(t) => Item::Text(t),
@@ -677,6 +685,30 @@ mod tests {
         doc.pages[0].marks = vec![PageMark::Important, PageMark::Exam];
         doc.pages[0].title = "Kapitel 1: Ohm".to_owned();
         assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_keeps_group_and_link() {
+        use ink_core::document::{ItemExtra, TextItem};
+        let mut doc = sample_doc();
+        let g = ink_core::id::ItemId::new();
+        let extra = ItemExtra::new(Some(g), Some("https://example.org".into()));
+        doc.pages[0].layers[0].items[0]
+            .extra_mut()
+            .clone_from(&extra);
+        let mut t = TextItem::new(
+            "Hallo".into(),
+            vec!["Hallo".into()],
+            12.0,
+            Rgba::BLACK,
+            100.0,
+            ink_core::Point::ZERO,
+        );
+        t.extra.set_group(Some(g));
+        doc.pages[0].layers[0].items.push(Item::Text(t));
+        let back = roundtrip(&doc);
+        assert_eq!(back, doc);
+        assert_eq!(back.pages[0].layers[0].items[0].extra(), &extra);
     }
 
     #[test]

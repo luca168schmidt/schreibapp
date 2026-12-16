@@ -29,7 +29,7 @@ fn thumb_scale(w: f32, h: f32, endless: bool) -> f32 {
 /// Kleinster Linienabstand auf dem Bildschirm, der noch gezeichnet wird (egui-Punkte).
 const MIN_SCREEN_PITCH: f32 = 4.0;
 
-const PAPER_COLORS: [(&str, Rgba); 4] = [
+pub(crate) const PAPER_COLORS: [(&str, Rgba); 4] = [
     ("Weiß", Rgba::WHITE),
     ("Creme", Rgba::rgb(0xFF, 0xF8, 0xE7)),
     ("Hellgrau", Rgba::rgb(0xF0, 0xF0, 0xF0)),
@@ -77,7 +77,7 @@ pub fn paint_paper(
 }
 
 /// Aktionen aus Seitenleiste und Menü (nach dem Zeichnen ausgeführt).
-enum PageAction {
+pub(crate) enum PageAction {
     Show(usize),
     /// Auswahl ändern: `toggle` (Strg/Auswahlmodus) oder `range` (Umschalt).
     Select {
@@ -114,7 +114,7 @@ fn copy_pages(app: &mut SchreibApp, indices: &[usize]) {
     );
 }
 
-fn run(app: &mut SchreibApp, action: PageAction) {
+pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
     match action {
         PageAction::Show(i) => {
             app.tab.page_selection.clear();

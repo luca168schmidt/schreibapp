@@ -17,6 +17,11 @@ pub(crate) const PT_PER_PX: f32 = 0.75;
 impl SchreibApp {
     /// „Bild einfügen …“ im Menü.
     pub(crate) fn insert_image_dialog(&mut self) {
+        self.insert_image_dialog_at(None);
+    }
+
+    /// Bild wählen und bei `at` (Bildschirm) bzw. in der Mitte einfügen.
+    pub(crate) fn insert_image_dialog_at(&mut self, at: Option<Pos2>) {
         let Some(path) = self
             .file_dialog()
             .add_filter("Bilder", &images::EXTENSIONS)
@@ -25,7 +30,7 @@ impl SchreibApp {
             return;
         };
         self.remember_dir(&path);
-        self.insert_image_file(&path, None);
+        self.insert_image_file(&path, at);
     }
 
     /// Bilddatei einfügen, bei `at` (Bildschirm) oder in der Mitte der Ansicht.
