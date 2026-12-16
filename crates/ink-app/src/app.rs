@@ -192,6 +192,18 @@ impl DocTab {
 const AUTOSAVE_IDLE: Duration = Duration::from_secs(2);
 /// Autosave spätestens nach dieser Zeit, auch bei Dauerschreiben (zwischen Strichen).
 const AUTOSAVE_MAX: Duration = Duration::from_secs(30);
+/// PDFs schreiben ist teurer (ganze PDF mit Strichen + eingebetteter Notiz), deshalb seltener.
+/// Bis dahin schützt das Journal vor Datenverlust; Strg+S speichert sofort.
+const AUTOSAVE_IDLE_PDF: Duration = Duration::from_secs(8);
+const AUTOSAVE_MAX_PDF: Duration = Duration::from_secs(120);
+
+/// Wartezeiten fürs Autosave je nach Dateiart: (Leerlauf, Höchstabstand).
+fn autosave_timing(path: Option<&std::path::Path>) -> (Duration, Duration) {
+    match path.map(crate::docfile::kind_of) {
+        Some(crate::docfile::FileKind::Pdf) => (AUTOSAVE_IDLE_PDF, AUTOSAVE_MAX_PDF),
+        _ => (AUTOSAVE_IDLE, AUTOSAVE_MAX),
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct DebugInfo {
@@ -1088,12 +1100,13 @@ impl SchreibApp {
             || self.tab.live_bg.is_active()
             || ctx.input(|i| i.pointer.any_down());
         let idle = self.tab.last_change.elapsed();
-        let overdue = idle >= AUTOSAVE_MAX;
-        if (!busy && idle >= AUTOSAVE_IDLE) || (overdue && self.active.is_none()) {
+        let (idle_needed, max) = autosave_timing(self.tab.path.as_deref());
+        let overdue = idle >= max;
+        if (!busy && idle >= idle_needed) || (overdue && self.active.is_none()) {
             self.save_now();
         } else {
             ctx.request_repaint_after(
-                AUTOSAVE_IDLE
+                idle_needed
                     .saturating_sub(idle)
                     .max(Duration::from_millis(100)),
             );
@@ -2842,4 +2855,17 @@ fn open_with_system(path: &Path) -> std::io::Result<()> {
     #[cfg(all(unix, not(target_os = "macos")))]
     let mut cmd = std::process::Command::new("xdg-open");
     cmd.arg(path).spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod autosave_tests {
+    use super::*;
+
+    #[test]
+    fn pdfs_are_autosaved_less_often_than_notes() {
+        let pdf = autosave_timing(Some(std::path::Path::new("C:/Übung 1.PDF")));
+        let note = autosave_timing(Some(std::path::Path::new("Notiz.snote")));
+        assert!(pdf.0 > note.0 && pdf.1 > note.1);
+        assert_eq!(autosave_timing(None), note);
+    }
 }

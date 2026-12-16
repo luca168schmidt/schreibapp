@@ -78,7 +78,7 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 - Testen: siehe Zusammenfassung im Thread bzw. README.
 
 ## Offen
-- PDF-Größe: Striche werden als Kreis + Viereck je Punkt geschrieben; bei viel Handschrift werden PDFs groß. Besser: ein Umriss je Strich.
+- Bei sehr großen Dokumenten kopiert Autosave das Dokument im UI-Thread (~10 ms bei 960 000 Punkten). Später: Seiten per Arc teilen.
 - M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.
 - M15 Rest: Ebenen, interne Links, Papiervorlage aus Bild/PDF, Split-View, Handschrift ausrichten.
 - M16 PDFs, M17 Audio, M18 Erkennung (siehe docs/PLAN.md, Abschnitt 11).
@@ -95,3 +95,18 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 - Bekannte Kleinigkeiten: Beim Bearbeiten einer Haftnotiz mit dem Text-Werkzeug fehlt währenddessen der
   farbige Hintergrund (erscheint nach dem Bestätigen wieder). Die Werkzeugleiste ist bei Lasso-Auswahl unter
   ca. 1200 px Breite sehr voll.
+
+## Performance bei viel Handschrift (16.12., Lucas Frage)
+
+Messung mit `cargo run --release -p ink-pdf --example viel_schrift` (30 Seiten × 800 Striche × 40 Punkte = 960 000 Punkte):
+
+| | vorher | nachher |
+|---|---|---|
+| Seite erstmals aufbauen | 14 ms | 14 ms |
+| Neuer Strich (schlechtester Frame) | 1,2 ms | 1,2 ms |
+| Radier-Frame (schlechtester) | 0,7 ms | 0,7 ms |
+| .snote schreiben / laden | 0,8 s / 0,4 s | unverändert |
+| PDF mit Notizen schreiben | 11,3 s, 99,5 MB | 4,1 s, 33,3 MB |
+
+- PDF-Striche: ein vereinfachter Umriss je Strich (Douglas-Peucker, Toleranz 0,1 pt, Gehrung an flachen Knicken, Kreise nur an Enden und spitzen Ecken) statt Kreis + Viereck je Punkt.
+- Autosave für PDFs: 8 s Leerlauf / spätestens 120 s (Notizen weiter 2 s / 30 s). Strg+S speichert sofort, das Journal sichert vorher.

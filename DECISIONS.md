@@ -58,3 +58,8 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Dateidialoge starten im zuletzt benutzten Ordner; „Speichern unter“ startet im Ordner der Datei.
 - Die Bibliothek zeigt oben „Zuletzt geöffnet“ (bis zu 8 Dateien, auch PDFs außerhalb des Notizordners, nichts wird kopiert). Tabs merken sich den echten Pfad und öffnen nach einem Neustart dieselbe Datei.
 - Lange Pfade (> 260 Zeichen, OneDrive) und Umlaute: Die App reicht Pfade nur an Rust-`std::fs` weiter (Windows-Unicode-API, lange Pfade werden dort automatisch unterstützt); pdfium bekommt nie einen Pfad, nur Bytes.
+
+## PDF-Striche kompakt, PDF-Autosave seltener (16.12.)
+
+- PDF-Export und „PDF mit Notizen“ schreiben pro Strich einen vereinfachten Umriss (Toleranz 0,1 pt, bei 600 dpi optisch geprüft). Die App selbst zeichnet weiter mit voller Auflösung, die Notiz in der PDF bleibt verlustfrei.
+- PDFs werden beim Schreiben seltener automatisch gespeichert (8 s Leerlauf, max. 120 s), weil jedes Speichern die ganze PDF neu schreibt. Das Journal schützt bis dahin vor Datenverlust.
