@@ -21,6 +21,7 @@
 - M12.2 Prüfungs-Timer (⋯ → Prüfungs-Timer; Anzeige rechts in der Leiste, antippen für Pause/+5 min/Beenden).
 - M12.3 Klebeband + Lernmodus (Lasso-Auswahl → Klebeband-Symbol; antippen deckt auf; ⋯ → Lernen → Alle zudecken/aufdecken).
 - M12.4 Haftnotizen (⋯ → Lernen → Farbe wählen; Text mit dem Text-Werkzeug bearbeiten).
+- M13.1 Export: Seitenbereich als PDF (z. B. „1-3, 5“) und Seite als JPG (⋯ → Exportieren).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

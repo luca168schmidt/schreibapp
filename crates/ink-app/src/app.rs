@@ -275,6 +275,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    /// Laufende ZIP-Sicherung des Notizordners: (Dateien, Ziel) oder Fehler.
+    pub(crate) folder_backup: Option<std::thread::JoinHandle<Result<(usize, String), String>>>,
     /// Eingabe „Seitenbereich“ im Export-Menü.
     pub(crate) export_range: String,
     /// Aufgedeckte Klebebänder (nicht gespeichert).
@@ -397,6 +399,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            folder_backup: None,
             export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
             timer: None,
@@ -735,6 +738,61 @@ impl SchreibApp {
     // ---------------------------------------------------------------- Tabs und Speichern
 
     /// Speicherordner der Bibliothek.
+    /// Ganzen Notizordner als ZIP sichern (im Hintergrund; ohne die automatischen Backups).
+    pub(crate) fn backup_library_zip(&mut self) {
+        if self.folder_backup.is_some() {
+            self.set_status("Sicherung läuft bereits …", false);
+            return;
+        }
+        let Some(root) = self.library_root() else {
+            return;
+        };
+        let name = format!(
+            "Schreibapp-Sicherung {}.zip",
+            chrono::Local::now().format("%Y-%m-%d %H-%M")
+        );
+        let Some(mut dest) = rfd::FileDialog::new()
+            .add_filter("ZIP-Archiv", &["zip"])
+            .set_file_name(name)
+            .save_file()
+        else {
+            return;
+        };
+        if dest.extension().is_none() {
+            dest.set_extension("zip");
+        }
+        // Speichern, damit der aktuelle Stand mit drin ist.
+        self.save(false);
+        let backups = crate::library::backup_dir(&root);
+        let shown = dest.display().to_string();
+        self.folder_backup = Some(std::thread::spawn(move || {
+            ink_format::archive::zip_folder(&root, &dest, &|rel| root.join(rel) == backups)
+                .map(|n| (n, shown))
+                .map_err(|e| e.to_string())
+        }));
+        self.set_status("Sichere Notizordner …", false);
+    }
+
+    /// Fertige Ordnersicherung melden.
+    fn poll_folder_backup(&mut self, ctx: &egui::Context) {
+        if self
+            .folder_backup
+            .as_ref()
+            .is_some_and(|h| !h.is_finished())
+        {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+            return;
+        }
+        let Some(handle) = self.folder_backup.take() else {
+            return;
+        };
+        match handle.join() {
+            Ok(Ok((n, path))) => self.set_status(format!("{n} Dateien gesichert in {path}"), false),
+            Ok(Err(e)) => self.set_status(format!("Sicherung fehlgeschlagen: {e}"), true),
+            Err(_) => self.set_status("Sicherung abgebrochen", true),
+        }
+    }
+
     pub(crate) fn library_root(&self) -> Option<PathBuf> {
         self.settings
             .library_dir
@@ -2656,6 +2714,7 @@ impl eframe::App for SchreibApp {
         }
 
         crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
+        self.poll_folder_backup(&ctx);
         if self.picking_color {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

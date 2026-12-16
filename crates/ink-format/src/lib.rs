@@ -15,6 +15,7 @@
 //!
 //! Das Absturz-Journal (Autosave-Wiederherstellung) liegt in [`journal`].
 
+pub mod archive;
 pub mod journal;
 
 use ink_core::Document;

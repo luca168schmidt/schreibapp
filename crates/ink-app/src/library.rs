@@ -494,6 +494,17 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     app.settings_changed();
                 }
                 ui.weak("·");
+                if ui
+                    .link("Als ZIP sichern …")
+                    .on_hover_text(
+                        "Den ganzen Notizordner (mit Unterordnern, Stickern und Papierkorb, \
+                         ohne automatische Backups) als ZIP-Datei sichern",
+                    )
+                    .clicked()
+                {
+                    app.backup_library_zip();
+                }
+                ui.weak("·");
                 let before = app.settings.library_sort;
                 egui::ComboBox::from_id_salt("bibliothek-sortierung")
                     .selected_text(format!("Sortieren: {}", before.label()))
