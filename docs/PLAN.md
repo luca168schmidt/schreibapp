@@ -544,3 +544,74 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 
 **Ebenen (optional) – zurückgestellt**
 - Das Dateiformat hat schon Ebenen (`Page.layers`), die Oberfläche bleibt aber bei einer Ebene. Begründung: GoodNotes-artiges Schreiben braucht sie selten, die Werkzeuge (Radierer, Lasso, Bilder unter/Text über der Schrift) decken die üblichen Fälle ab, und eine Ebenen-Leiste würde die schlanke Oberfläche belasten. Kann später ohne Formatänderung nachgerüstet werden.
+
+## 11. Ausbau nach M8 (Nachtauftrag 16.12.2026)
+
+Sortiert nach Nutzen und Aufwand: einfache, nützliche Funktionen zuerst. Jede Funktion wird
+einzeln umgesetzt, getestet (build --release, test, clippy) und committet. Stand und
+Fehlschläge stehen in PROGRESS.md, Entscheidungen in DECISIONS.md.
+
+Bereits vorhanden (nur geprüft): Lineal mit Winkelanzeige (M8), eigene Sticker (M8),
+Präsentationsmodus mit Laser (M8), absturzsicheres Speichern (Temp-Datei + Umbenennen, M6),
+Papierkorb (M6), Bilder per Ziehen/Zwischenablage (M7), Export PDF/PNG (M5), Tabellen (M8),
+Mehrfachauswahl von Seiten (M4), Füller mit Federwinkel (M2), eigenes Papierformat (M4).
+
+**M9 Komfort (klein, sofort spürbar)**
+1. Zuletzt verwendete Farben automatisch merken.
+2. Stift-Vorschau beim Schweben (Punkt in Strichbreite und Farbe).
+3. Textmarker optional automatisch gerade.
+4. Fokusmodus (nur Seite und Leiste).
+5. Leistungsanzeige im Debug-Modus (FPS, Frame-Zeit, Speicher).
+6. Bibliothek sortieren (Name, Änderung, zuletzt geöffnet).
+7. Einstellungen exportieren/importieren.
+
+**M10 Technik und Mathe**
+1. Rechen-Kern (Ausdrücke mit Funktionen, Konstanten, Variablen) + Taschenrechner-Feld.
+2. Funktionsplotter (mehrere Funktionen, Farben, als Striche skalierbar).
+3. Vorlagen: Wahrheitstabelle, KV-Diagramm (2–4 Variablen), Zeitdiagramm.
+4. Koordinatensysteme: logarithmisch (Bode), Polar, komplexe Ebene, Einheiten an den Achsen.
+
+**M11 Bearbeiten**
+1. Selektiver Radierer (nur Stift, Textmarker, Formen oder Bilder).
+2. Lasso: Rechteck-Modus und Filter nach Inhaltsart.
+3. Pipette (Farbe von Strich, Text oder Bildpixel übernehmen).
+4. Befehlspalette (Strg+K).
+
+**M12 Lernen**
+1. Seiten markieren (wichtig, unklar, prüfungsrelevant) und filtern.
+2. Prüfungs-Timer mit Countdown.
+3. Klebeband (Bereich abdecken, per Tipp auf-/zudecken) + Lernmodus.
+4. Haftnotizen mit Text.
+
+**M13 Export und Bibliothek**
+JPG-Export und Seitenbereiche, Backup des Ordners als ZIP, Ordnerfarben, Tags/Filter,
+Drucken (über das System-PDF), Versionsverlauf aus den Backups.
+
+**M14 Diagramme**
+Formen mit Füllung, Rahmen, Ecken und Text; Schaltzeichen-Bibliothek (R, C, L, Diode,
+Transistor, Quellen, Gatter, Flipflop) am Raster; Blockschaltbild/Zustandsdiagramm;
+Verbinder, die an Formkanten einrasten und mitwandern; Einrasten/Hilfslinien.
+
+**M15 Seiten und Dokumente**
+Ebenen (hinzufügen, ausblenden, sperren, sortieren), Lesezeichen und Inhaltsverzeichnis,
+interne Links, Seiten zwischen Dokumenten kopieren, Papiervorlage aus Bild/PDF,
+Split-View, Handschrift ausrichten/Abstand einfügen.
+
+**M16 PDFs**
+Folien-Layout mit Notizplatz, Ränder vergrößern, drehen/zuschneiden, zusammenführen/
+aufteilen, Links anklickbar, Formulare; Prüfung mit 500+ Seiten.
+
+**M17 Audio** (Aufnahme mit Zeitstempeln, Replay, Tipp auf Strich springt) – braucht
+eine Audio-Bibliothek (cpal) und ein erweitertes Format.
+
+**M18 Erkennung (zuletzt, lokal)** – Ansatz: ONNX-Modell (z. B. TrOCR-klein bzw. ein
+Online-Handschrift-Modell) über `ort` lokal; Suche in Handschrift über erkannte Wörter
+mit Strich-Bounding-Boxen. Modell (> 50 MB) und Laufzeit sind für eine Nacht zu groß;
+wird hier nur geplant.
+
+**Weitere Komfortpunkte (nach Aufwand eingeordnet)**: Präsentation auf zweitem
+Bildschirm, Stifttasten frei belegen, Werkzeug-Schnellwechsel per gehaltener Taste,
+Handflächenerkennung (Touch beim Schreiben ignorieren – Grundlage existiert schon,
+Finger schreiben nie), anpassbare Werkzeugleiste, Passwortschutz (verschlüsselt),
+Integritätsprüfung beim Laden mit Meldung beschädigter Seiten, Füller-Spitzenform
+mit Neigung.
