@@ -4,6 +4,7 @@
 //! vollständig mit Unit-Tests abdeckbar.
 
 pub mod asset;
+pub mod calc;
 pub mod color;
 pub mod document;
 pub mod edit;

@@ -187,7 +187,10 @@ fn is_rectangle(c: &[Point]) -> bool {
 /// zum letzten Punkt mit gleichmäßigen Zwischenpunkten (Abstand `step`) und
 /// mittlerem Druck. Kürzer als `step` oder weniger als zwei Punkte: unverändert.
 #[must_use]
-pub fn straighten(points: &[crate::stroke::StrokePoint], step: f32) -> Vec<crate::stroke::StrokePoint> {
+pub fn straighten(
+    points: &[crate::stroke::StrokePoint],
+    step: f32,
+) -> Vec<crate::stroke::StrokePoint> {
     let (Some(first), Some(last)) = (points.first(), points.last()) else {
         return points.to_vec();
     };
@@ -756,7 +759,13 @@ mod tests {
     fn straighten_makes_exact_line() {
         use crate::stroke::StrokePoint;
         let pts: Vec<StrokePoint> = (0..50)
-            .map(|i| StrokePoint::new(i as f32 * 2.0, (i as f32 * 0.7).sin() * 3.0, 0.4 + (i % 3) as f32 * 0.1))
+            .map(|i| {
+                StrokePoint::new(
+                    i as f32 * 2.0,
+                    (i as f32 * 0.7).sin() * 3.0,
+                    0.4 + (i % 3) as f32 * 0.1,
+                )
+            })
             .collect();
         let out = straighten(&pts, 2.0);
         let a = out[0].pos();

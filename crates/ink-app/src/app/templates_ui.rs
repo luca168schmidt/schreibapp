@@ -7,7 +7,7 @@ use egui::{Color32, Pos2, Rect, Stroke, pos2, vec2};
 use ink_core::Point;
 use ink_core::document::Item;
 use ink_core::selection;
-use ink_core::templates::{CoordSystem, NumberLine, Table, Template};
+use ink_core::templates::{Calculation, CoordSystem, NumberLine, Table, Template};
 
 const CM: f32 = 72.0 / 2.54;
 
@@ -111,6 +111,11 @@ impl SchreibApp {
         self.template_dialog = Some(Template::Coord(CoordSystem::default()));
     }
 
+    /// Dialog direkt auf „Rechnung“ öffnen.
+    pub(crate) fn open_calc_dialog(&mut self) {
+        self.template_dialog = Some(Template::Calc(Calculation::default()));
+    }
+
     /// Dialog zeichnen (falls offen).
     pub(crate) fn template_dialog_ui(&mut self, ctx: &egui::Context) {
         let Some(mut tpl) = self.template_dialog.take() else {
@@ -140,6 +145,12 @@ impl SchreibApp {
                     .clicked()
                 {
                     tpl = Template::NumberLine(NumberLine::default());
+                }
+                if ui
+                    .selectable_label(matches!(tpl, Template::Calc(_)), "Rechnung")
+                    .clicked()
+                {
+                    tpl = Template::Calc(Calculation::default());
                 }
             });
             ui.separator();
@@ -183,7 +194,41 @@ impl SchreibApp {
                         ui.checkbox(&mut n.labels, "Beschriftung");
                         ui.end_row();
                     }
+                    Template::Calc(c) => {
+                        ui.label("Ausdruck");
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut c.expr)
+                                .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
+                                .desired_width(300.0),
+                        );
+                        if c.expr.is_empty() && !r.has_focus() {
+                            r.request_focus();
+                        }
+                        ui.end_row();
+                        ui.label("Ergebnis");
+                        if c.expr.trim().is_empty() {
+                            ui.weak("–");
+                        } else {
+                            match c.result() {
+                                Ok(v) => {
+                                    ui.strong(v);
+                                }
+                                Err(e) => {
+                                    ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
+                                }
+                            }
+                        }
+                        ui.end_row();
+                        num(ui, "Schriftgröße", &mut c.size, 0.5, 6.0..=72.0);
+                        ui.end_row();
+                    }
                 });
+            if matches!(tpl, Template::Calc(_)) {
+                ui.weak(
+                    "Funktionen: sin cos tan asin acos atan sinh cosh tanh exp ln log log2 \
+                     sqrt abs floor ceil round sign · Konstanten: pi e · Komma oder Punkt",
+                );
+            }
             ui.add_space(6.0);
             let items = tpl.build();
             let (rect, _) = ui.allocate_exact_size(vec2(520.0, 240.0), egui::Sense::hover());

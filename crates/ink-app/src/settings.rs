@@ -295,10 +295,14 @@ impl Settings {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_secs());
-        self.opened_at.insert(path.to_string_lossy().into_owned(), now);
+        self.opened_at
+            .insert(path.to_string_lossy().into_owned(), now);
         if self.opened_at.len() > 300 {
-            let mut v: Vec<(String, u64)> =
-                self.opened_at.iter().map(|(k, t)| (k.clone(), *t)).collect();
+            let mut v: Vec<(String, u64)> = self
+                .opened_at
+                .iter()
+                .map(|(k, t)| (k.clone(), *t))
+                .collect();
             v.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
             v.truncate(300);
             self.opened_at = v.into_iter().collect();

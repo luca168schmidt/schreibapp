@@ -94,12 +94,46 @@ impl Default for NumberLine {
     }
 }
 
+/// Rechnung: Ausdruck wird ausgewertet und als „Ausdruck = Ergebnis“ eingefügt.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Calculation {
+    pub expr: String,
+    /// Schriftgröße in Punkt.
+    pub size: f32,
+}
+
+impl Default for Calculation {
+    fn default() -> Self {
+        Self {
+            expr: String::new(),
+            size: 14.0,
+        }
+    }
+}
+
+impl Calculation {
+    /// Ergebnis als Text oder Fehlermeldung.
+    pub fn result(&self) -> Result<String, String> {
+        crate::calc::evaluate(&self.expr)
+            .map(crate::calc::format_result)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Einzufügender Text („Ausdruck = Ergebnis“).
+    pub fn text(&self) -> Option<String> {
+        let r = self.result().ok()?;
+        Some(format!("{} = {r}", self.expr.trim()))
+    }
+}
+
 /// Eine der Vorlagen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Template {
     Coord(CoordSystem),
     Table(Table),
     NumberLine(NumberLine),
+    Calc(Calculation),
 }
 
 impl Template {
@@ -109,6 +143,7 @@ impl Template {
             Self::Coord(_) => "Koordinatensystem",
             Self::Table(_) => "Tabelle",
             Self::NumberLine(_) => "Zahlenstrahl",
+            Self::Calc(_) => "Rechnung",
         }
     }
 
@@ -119,6 +154,7 @@ impl Template {
             Self::Coord(c) => coord(c),
             Self::Table(t) => table(t),
             Self::NumberLine(n) => number_line(n),
+            Self::Calc(c) => calculation(c),
         }
     }
 }
@@ -310,6 +346,22 @@ fn table(t: &Table) -> Vec<Item> {
     out
 }
 
+fn calculation(c: &Calculation) -> Vec<Item> {
+    let Some(text) = c.text() else {
+        return Vec::new();
+    };
+    let size = c.size.clamp(6.0, 72.0);
+    let width = text.chars().count() as f32 * size * 0.62 + 4.0;
+    vec![Item::Text(TextItem::new(
+        text.clone(),
+        vec![text],
+        size,
+        INK,
+        width,
+        Point::new(0.0, 0.0),
+    ))]
+}
+
 fn number_line(n: &NumberLine) -> Vec<Item> {
     let mut out = Vec::new();
     let (a, b) = (n.min.min(n.max), n.max.max(n.min));
@@ -391,6 +443,26 @@ mod tests {
         assert_eq!((s, t), (2 + 5, 5));
         assert_eq!(format_number(0.5), "0,5");
         assert_eq!(format_number(-2.0), "−2");
+    }
+
+    #[test]
+    fn calculation_inserts_expression_and_result() {
+        let c = Calculation {
+            expr: " 2·(3+4)^2 ".into(),
+            ..Calculation::default()
+        };
+        let items = Template::Calc(c).build();
+        assert_eq!(counts(&items), (0, 1));
+        match items.first() {
+            Some(Item::Text(t)) => assert_eq!(t.text, "2·(3+4)^2 = 98"),
+            other => panic!("Text erwartet: {other:?}"),
+        }
+        let bad = Calculation {
+            expr: "2+".into(),
+            ..Calculation::default()
+        };
+        assert!(bad.result().is_err());
+        assert!(Template::Calc(bad).build().is_empty());
     }
 
     #[test]

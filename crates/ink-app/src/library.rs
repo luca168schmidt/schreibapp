@@ -183,7 +183,9 @@ pub(crate) fn sort_entries(
                         .modified
                         .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
                         .map(|d| d.as_secs()),
-                    LibrarySort::Opened => opened.get(&e.path.to_string_lossy().into_owned()).copied(),
+                    LibrarySort::Opened => {
+                        opened.get(&e.path.to_string_lossy().into_owned()).copied()
+                    }
                 }
             };
             Reverse(key(a))
@@ -896,7 +898,12 @@ mod tests {
             is_dir: dir,
             modified: Some(UNIX_EPOCH + Duration::from_secs(secs)),
         };
-        let mut v = vec![e("b", false, 10), e("Z", true, 0), e("a", false, 5), e("c", false, 30)];
+        let mut v = vec![
+            e("b", false, 10),
+            e("Z", true, 0),
+            e("a", false, 5),
+            e("c", false, 30),
+        ];
         sort_entries(&mut v, LibrarySort::Name, &Default::default());
         let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
         assert_eq!(names, ["Z", "a", "b", "c"]);

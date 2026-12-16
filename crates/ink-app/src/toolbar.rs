@@ -559,6 +559,14 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.open_template_dialog();
     }
     if ui
+        .button("Rechnen …")
+        .on_hover_text("Ausdruck ausrechnen und als „Ausdruck = Ergebnis“ einfügen")
+        .clicked()
+    {
+        close = true;
+        app.open_calc_dialog();
+    }
+    if ui
         .add(
             egui::Button::new("Fokusmodus")
                 .shortcut_text(key_hint(app, crate::shortcuts::Action::Focus)),

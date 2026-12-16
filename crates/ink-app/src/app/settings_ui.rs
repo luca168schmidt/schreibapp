@@ -243,7 +243,10 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
         )
         .changed();
     changed |= ui
-        .checkbox(&mut app.settings.show_diagnostics, "Stift-Diagnose anzeigen")
+        .checkbox(
+            &mut app.settings.show_diagnostics,
+            "Stift-Diagnose anzeigen",
+        )
         .changed();
     if changed {
         app.settings_changed();
