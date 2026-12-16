@@ -351,6 +351,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             });
             ui.end_row();
         });
+    changed |= crate::pen_lines::line_settings(app, ui);
     ui.weak("Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.");
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui

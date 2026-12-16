@@ -10,7 +10,7 @@ use crate::{PdfError, Result};
 use ink_core::asset::AssetKind;
 use ink_core::document::{Document, ImageItem, Item, Page, TextItem};
 use ink_core::geom::{Point, Rect};
-use ink_core::outline::{Shape, circle_beziers, compact_shapes};
+use ink_core::outline::{Shape, circle_beziers, styled_compact_shapes};
 use ink_core::paper::PaperMark;
 use ink_core::{PaperKind, PenKind, Rgba, Stroke};
 use pdfium_render::prelude::*;
@@ -437,7 +437,7 @@ fn write_stroke<'a>(
     path.set_fill_and_stroke_mode(PdfPathFillMode::Winding, false)?;
     // Vereinfachter Umriss: höchstens 0,1 pt (≈ 0,035 mm) Abweichung, aber nur
     // ein Bruchteil der Pfaddaten (wichtig für PDFs mit viel Handschrift).
-    for shape in compact_shapes(s, OUTLINE_TOLERANCE) {
+    for shape in styled_compact_shapes(s, OUTLINE_TOLERANCE) {
         match shape {
             Shape::Disc { center, radius } => circle(&mut path, geom, center, radius)?,
             Shape::Quad(q) => polygon(&mut path, geom, &q)?,

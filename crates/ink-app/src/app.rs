@@ -2392,6 +2392,7 @@ impl SchreibApp {
             tessellate::tessellate_stroke(&mut mesh, &a.stroke, TessOptions::default());
             // Abstand zwischen geglättetem Punkt und Stiftspitze sichtbar überbrücken.
             if a.shape.is_none()
+                && ink_core::line_style::is_plain(&a.stroke.style)
                 && let Some(last) = a.stroke.points.last()
             {
                 tessellate::tessellate_points(

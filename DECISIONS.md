@@ -162,3 +162,8 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 ## Ruckler- und Fehlersuche (16.12., A6)
 - Seiten sind Copy-on-write (`SharedPage` = `Arc<Page>` mit `Deref`/`DerefMut` über `Arc::make_mut`). Kopien des Dokuments fürs Autosave/Export teilen unveränderte Seiten; vorher kostete der Schnappschuss bei 100 vollen Seiten ~33 ms im UI-Thread (spürbarer Hänger alle paar Sekunden). Schreibender Zugriff kopiert nur die betroffene Seite, und nur solange ein Speichervorgang sie noch hält. Dateiformat und Journal unverändert (serialisiert wie `Page`).
 - Durchstreichen-Geste: Überdeckung nach Strichlänge (wie das Lasso seit A2), Schwelle unverändert 50 %.
+
+## Stifte und Linien (B1, 16.12.)
+- Strichart (`dash`) und Linienenden (`ends`) stehen als optionale Felder in `StrokeStyle` (serde default, nur geschrieben wenn ≠ durchgezogen/keine). Damit gelten sie automatisch je Stifttyp (`Settings::pens`), bleiben bei Farbwechseln erhalten und landen im Strich. Alte Dateien laden unverändert; Format bleibt v4.
+- Gespeichert wird weiter die echte Punktfolge. Die Zerlegung in Teilstriche und Endformen (`ink_core::line_style::layout`) wird beim Tessellieren, im PDF-/PNG-Export (`styled_compact_shapes`) und in der Sticker-Vorschau gleich berechnet. Durchgezogene Striche ohne Enden nehmen den bisherigen Weg (`is_plain`), Schreiben bleibt also genauso schnell.
+- Muster skalieren mit der Strichbreite (Strich 4·b+3, Lücke 2,5·b+2 pt). Pfeil nur am Ende, Doppelpfeil/Punkt/Querstrich an beiden Enden; die Linie endet unter der Pfeilspitze.

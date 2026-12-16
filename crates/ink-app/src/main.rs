@@ -14,6 +14,7 @@ mod latency;
 mod library;
 mod pages_ui;
 mod pdf_view;
+mod pen_lines;
 mod settings;
 mod shortcuts;
 mod storage;

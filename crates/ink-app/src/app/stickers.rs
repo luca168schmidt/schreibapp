@@ -314,12 +314,37 @@ pub(crate) fn paint_preview(
         match it {
             Item::Stroke(st) => {
                 let c = color(st.style.color);
-                let pts: Vec<egui::Pos2> = st.points.iter().map(|p| to(p.pos())).collect();
                 let width = (st.style.width * k).clamp(0.6, 12.0);
-                if pts.len() == 1 {
-                    painter.circle_filled(pts[0], width * 0.5, c);
-                } else {
-                    painter.add(egui::Shape::line(pts, egui::Stroke::new(width, c)));
+                let line = |pts: &[ink_core::StrokePoint]| {
+                    let pts: Vec<egui::Pos2> = pts.iter().map(|p| to(p.pos())).collect();
+                    if pts.len() == 1 {
+                        painter.circle_filled(pts[0], width * 0.5, c);
+                    } else {
+                        painter.add(egui::Shape::line(pts, egui::Stroke::new(width, c)));
+                    }
+                };
+                if ink_core::line_style::is_plain(&st.style) {
+                    line(&st.points);
+                    continue;
+                }
+                // Strichart und Linienenden wie auf der Seite.
+                let styled = ink_core::line_style::layout(&st.points, &st.style);
+                for run in &styled.runs {
+                    line(run);
+                }
+                for d in &styled.decor {
+                    match d {
+                        ink_core::line_style::Decor::Disc { center, radius } => {
+                            painter.circle_filled(to(*center), (radius * k).max(0.5), c);
+                        }
+                        ink_core::line_style::Decor::Poly(p) => {
+                            painter.add(egui::Shape::convex_polygon(
+                                p.iter().map(|&q| to(q)).collect(),
+                                c,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
                 }
             }
             Item::Image(img) => {

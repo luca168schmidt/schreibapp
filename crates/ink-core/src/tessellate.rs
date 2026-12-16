@@ -11,6 +11,7 @@
 
 use crate::color::Rgba;
 use crate::geom::Point;
+use crate::line_style::{self, Decor};
 use crate::stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};
 
 /// Dreiecksnetz mit Positionen in Seitenkoordinaten.
@@ -243,7 +244,46 @@ pub fn tessellate_points(
 }
 
 pub fn tessellate_stroke(out: &mut LayeredMesh, stroke: &Stroke, opts: TessOptions) {
-    tessellate_points(out, &stroke.points, &stroke.style, opts);
+    if line_style::is_plain(&stroke.style) {
+        tessellate_points(out, &stroke.points, &stroke.style, opts);
+        return;
+    }
+    let styled = line_style::layout(&stroke.points, &stroke.style);
+    for run in &styled.runs {
+        tessellate_points(out, run, &stroke.style, opts);
+    }
+    let mesh = match stroke.style.pen {
+        PenKind::Highlighter => &mut out.highlight,
+        _ => &mut out.ink,
+    };
+    let color = VertexStyle {
+        color: match stroke.style.pen {
+            PenKind::Highlighter => highlighter_color(stroke.style.color),
+            PenKind::Pencil => opaque(stroke.style.color),
+            PenKind::Fountain | PenKind::Ballpoint => stroke.style.color.to_gamma_premultiplied(),
+        },
+        grain: 0.0,
+    };
+    for d in &styled.decor {
+        push_decor(mesh, d, color, opts.tolerance);
+    }
+}
+
+/// Zusatzform eines Linienendes (Tupfen oder konvexes Vieleck als Fächer).
+fn push_decor(mesh: &mut Mesh, d: &Decor, color: VertexStyle, tol: f32) {
+    match d {
+        Decor::Disc { center, radius } => push_disc(mesh, *center, *radius, color, tol),
+        Decor::Poly(pts) => {
+            let b = mesh.base();
+            for &p in pts {
+                mesh.push_vertex(p, color);
+            }
+            let n = u32::try_from(pts.len()).unwrap_or(0);
+            for i in 1..n.saturating_sub(1) {
+                mesh.indices.extend_from_slice(&[b, b + i, b + i + 1]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -379,6 +419,37 @@ mod tests {
             b.indices[a.indices.len()],
             a.indices[0] + u32::try_from(a.positions.len()).unwrap()
         );
+    }
+
+    #[test]
+    fn dashed_stroke_has_gaps_and_arrow_head() {
+        use crate::line_style::{LineDash, LineEnds};
+        let mut s = stroke(&[(0.0, 0.0, 1.0), (100.0, 0.0, 1.0)]);
+        s.style.pressure_sensitivity = 0.0;
+        let solid = ink(&s);
+        s.style.dash = LineDash::Dashed;
+        let dashed = ink(&s);
+        // In einer Lücke (11 pt Strich, dann 7 pt Lücke) liegt kein Dreieck.
+        let covers = |m: &Mesh, x: f32| {
+            m.indices.chunks(3).any(|t| {
+                let xs = t.iter().map(|&i| m.positions[i as usize][0]);
+                let (lo, hi) = xs.fold((f32::MAX, f32::MIN), |(a, b), v| (a.min(v), b.max(v)));
+                lo <= x && x <= hi
+            })
+        };
+        assert!(covers(&solid, 14.5));
+        assert!(!covers(&dashed, 14.5));
+        assert!(covers(&dashed, 5.0));
+        s.style.dash = LineDash::Solid;
+        s.style.ends = LineEnds::Arrow;
+        let arrow = ink(&s);
+        // Spitze ist breiter als die Linie (Breite 2 → Radius 1).
+        let max_y = arrow.positions.iter().map(|p| p[1].abs()).fold(0.0, f32::max);
+        assert!(max_y > 3.0, "{max_y}");
+        let b = s.bounds();
+        for p in &arrow.positions {
+            assert!(b.contains(Point::new(p[0], p[1])), "{p:?} außerhalb {b:?}");
+        }
     }
 
     #[test]

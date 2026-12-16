@@ -620,6 +620,7 @@ mod tests {
             color: Rgba::rgb(200, 10, 10),
             width: 1.5,
             pressure_sensitivity: 0.3,
+            ..StrokeStyle::default()
         });
         for i in 0..50 {
             let mut p = StrokePoint::new(i as f32, (i as f32 * 0.3).sin() * 10.0, 0.5);

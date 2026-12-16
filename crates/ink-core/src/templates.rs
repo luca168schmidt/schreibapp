@@ -361,6 +361,7 @@ fn style(color: Rgba, width: f32) -> StrokeStyle {
         color,
         width,
         pressure_sensitivity: 0.0,
+        ..StrokeStyle::default()
     }
 }
 

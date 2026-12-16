@@ -160,6 +160,7 @@ impl Pen {
             color: INK,
             width,
             pressure_sensitivity: 0.0,
+            ..StrokeStyle::default()
         });
         for &(x, y) in pts {
             let q = self.p(x, y);

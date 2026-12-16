@@ -213,6 +213,42 @@ pub fn compact_shapes(stroke: &Stroke, tol: f32) -> Vec<Shape> {
     out
 }
 
+/// Wie [`compact_shapes`], aber mit Strichart und Linienenden: jedes
+/// Teilstück einzeln, Enden als Kreisscheibe bzw. Vieleck (als Viereck; ein
+/// Dreieck bekommt einen Punkt auf der Grundseite).
+#[must_use]
+pub fn styled_compact_shapes(stroke: &Stroke, tol: f32) -> Vec<Shape> {
+    if crate::line_style::is_plain(&stroke.style) {
+        return compact_shapes(stroke, tol);
+    }
+    let styled = crate::line_style::layout(&stroke.points, &stroke.style);
+    let mut out = Vec::new();
+    let mut part = Stroke::new(stroke.style.clone());
+    for run in styled.runs {
+        part.points = run;
+        out.extend(compact_shapes(&part, tol));
+    }
+    for d in styled.decor {
+        match d {
+            crate::line_style::Decor::Disc { center, radius } => {
+                out.push(Shape::Disc { center, radius });
+            }
+            crate::line_style::Decor::Poly(p) => {
+                let mut q = match p[..] {
+                    [a, b, c] => [a, b, Point::new((b.x + c.x) * 0.5, (b.y + c.y) * 0.5), c],
+                    [a, b, c, d] => [a, b, c, d],
+                    _ => continue,
+                };
+                if signed_area(&q) < 0.0 {
+                    q.reverse();
+                }
+                out.push(Shape::Quad(q));
+            }
+        }
+    }
+    out
+}
+
 /// Kubische Bézier-Annäherung eines Kreises in derselben Orientierung wie die
 /// Trapeze (positive Fläche): Startpunkt und vier Segmente `(c1, c2, end)`.
 #[must_use]
@@ -341,6 +377,35 @@ mod tests {
             }
         }
         assert!(checked > 10_000);
+    }
+
+    #[test]
+    fn styled_outline_has_dashes_and_arrow_head() {
+        use crate::line_style::{LineDash, LineEnds};
+        let mut s = Stroke::new(StrokeStyle {
+            dash: LineDash::Dashed,
+            ends: LineEnds::Arrow,
+            ..StrokeStyle::default()
+        });
+        for i in 0..=20 {
+            s.push(StrokePoint::new(i as f32 * 5.0, 0.0, 0.5), 0.0);
+        }
+        let shapes = styled_compact_shapes(&s, 0.15);
+        let quads: Vec<_> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Quad(q) => Some(q),
+                Shape::Disc { .. } => None,
+            })
+            .collect();
+        // Mehrere Striche plus Pfeilspitze, alle positiv orientiert.
+        assert!(quads.len() > 4);
+        assert!(quads.iter().all(|q| signed_area(&q[..]) >= 0.0));
+        assert!(quads.iter().any(|q| q.contains(&Point::new(100.0, 0.0))));
+        // Gewöhnliche Striche: unverändert.
+        s.style.dash = LineDash::Solid;
+        s.style.ends = LineEnds::None;
+        assert_eq!(styled_compact_shapes(&s, 0.15), compact_shapes(&s, 0.15));
     }
 
     #[test]

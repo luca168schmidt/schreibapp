@@ -3,6 +3,7 @@
 use crate::color::Rgba;
 use crate::geom::{Point, Rect};
 use crate::id::ItemId;
+use crate::line_style::{LineDash, LineEnds};
 use serde::{Deserialize, Serialize};
 
 /// Art des Stifts. Bestimmt, wie Breite und Deckkraft aus dem Druck entstehen.
@@ -29,6 +30,12 @@ pub struct StrokeStyle {
     pub width: f32,
     /// 0 = Druck ignorieren, 1 = Breite vollständig druckabhängig.
     pub pressure_sensitivity: f32,
+    /// Strichart (fehlt in älteren Dateien = durchgezogen).
+    #[serde(default, skip_serializing_if = "LineDash::is_solid")]
+    pub dash: LineDash,
+    /// Linienenden (fehlt in älteren Dateien = keine).
+    #[serde(default, skip_serializing_if = "LineEnds::is_none")]
+    pub ends: LineEnds,
 }
 
 impl Default for StrokeStyle {
@@ -38,6 +45,8 @@ impl Default for StrokeStyle {
             color: Rgba::rgb(0x1B, 0x2A, 0x49),
             width: 2.0,
             pressure_sensitivity: 0.7,
+            dash: LineDash::Solid,
+            ends: LineEnds::None,
         }
     }
 }
@@ -72,24 +81,28 @@ impl StrokeStyle {
                 color: Rgba::rgb(0x1B, 0x2A, 0x49),
                 width: 2.2,
                 pressure_sensitivity: 0.8,
+                ..Self::default()
             },
             PenKind::Ballpoint => Self {
                 pen,
                 color: Rgba::rgb(0x12, 0x3E, 0x9C),
                 width: 1.4,
                 pressure_sensitivity: 0.2,
+                ..Self::default()
             },
             PenKind::Pencil => Self {
                 pen,
                 color: Rgba::rgb(0x3A, 0x3A, 0x3A),
                 width: 1.6,
                 pressure_sensitivity: 0.4,
+                ..Self::default()
             },
             PenKind::Highlighter => Self {
                 pen,
                 color: Rgba::with_alpha(0xFF, 0xE0, 0x1A, 0x80),
                 width: 12.0,
                 pressure_sensitivity: 0.0,
+                ..Self::default()
             },
         }
     }
@@ -187,7 +200,7 @@ impl Stroke {
             r.include_point(p.pos());
             max_half = max_half.max(self.style.width_at(p.pressure) * 0.5);
         }
-        r.expand(max_half)
+        r.expand(max_half + crate::line_style::decor_margin(&self.style))
     }
 }
 
