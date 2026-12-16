@@ -182,10 +182,12 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         popover(&shelf, |ui| sticker_shelf(app, ui));
         divider(ui);
 
-        if !matches!(app.settings.tool, Tool::Eraser | Tool::Laser) {
+        // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
+        let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
+        if selecting || !matches!(app.settings.tool, Tool::Eraser | Tool::Laser) {
             color_row(app, ui);
         }
-        if app.settings.tool == Tool::Lasso {
+        if selecting {
             selection_actions(app, ui);
         }
 
@@ -1067,11 +1069,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
     {
         let mut c = to_color32(app.settings.active_style().color);
-        if egui::color_picker::color_picker_color32(
-            ui,
-            &mut c,
-            egui::color_picker::Alpha::Opaque,
-        ) {
+        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
             set_color(app, from_color32(c));
         }
         ui.horizontal(|ui| {

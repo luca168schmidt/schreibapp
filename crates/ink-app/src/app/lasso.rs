@@ -229,6 +229,34 @@ impl SchreibApp {
             return;
         }
 
+        if self.selection_drag_down(canvas, slots, screen, source, pointer_id) {
+            return;
+        }
+
+        // Neues Lasso: alte Auswahl aufheben.
+        self.tab.selection = None;
+        if let Some((page, pt)) = self.tab.camera.hit_page(canvas, slots, screen) {
+            self.lasso = Some(LassoInput {
+                source,
+                pointer_id,
+                state: LassoState::Drawing {
+                    page,
+                    points: vec![pt],
+                },
+            });
+        }
+    }
+
+    /// Trifft `screen` die Auswahl (Rahmen oder Anfasser), beginnt das Ziehen
+    /// (Verschieben, Skalieren, Drehen). `false`: nicht getroffen.
+    fn selection_drag_down(
+        &mut self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+        source: InputSource,
+        pointer_id: u32,
+    ) -> bool {
         if let Some(srect) = self.selection_screen_rect(canvas, slots)
             && let Some((page, prect)) = self.selection_page_rect()
             && let Some(slot) = slots.get(page)
@@ -263,23 +291,35 @@ impl SchreibApp {
                             originals,
                         },
                     });
-                    return;
+                    return true;
                 }
             }
         }
+        false
+    }
 
-        // Neues Lasso: alte Auswahl aufheben.
-        self.tab.selection = None;
-        if let Some((page, pt)) = self.tab.camera.hit_page(canvas, slots, screen) {
-            self.lasso = Some(LassoInput {
-                source,
-                pointer_id,
-                state: LassoState::Drawing {
-                    page,
-                    points: vec![pt],
-                },
-            });
+    /// Stift/Maus setzt mit einem anderen Werkzeug als dem Lasso auf, während
+    /// noch eine Auswahl besteht (z. B. per Seitentaste entstanden). Trifft der
+    /// Kontakt die Auswahl und darf ziehen, wird sie wie mit dem Lasso bewegt
+    /// (`true`); sonst wird sie aufgehoben und das Werkzeug arbeitet normal.
+    pub(super) fn floating_selection_down(
+        &mut self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+        source: InputSource,
+        pointer_id: u32,
+        may_drag: bool,
+    ) -> bool {
+        if self.settings.tool == Tool::Lasso || self.tab.selection.is_none() {
+            return false;
         }
+        if may_drag && self.selection_drag_down(canvas, slots, screen, source, pointer_id) {
+            return true;
+        }
+        self.tab.selection = None;
+        self.crop_mode = false;
+        false
     }
 
     fn selected_originals(&self) -> Vec<(usize, usize, Item)> {
@@ -557,9 +597,10 @@ impl SchreibApp {
         self.execute_with_selection(tx, page_idx, [id].into_iter().collect(), "Zuschnitt");
     }
 
-    /// Färbt die Auswahl um (nur mit Lasso-Werkzeug). `false`: keine Auswahl.
+    /// Färbt die Auswahl um (Lasso-Werkzeug oder per Seitentaste entstandene
+    /// Auswahl). `false`: keine Auswahl.
     pub(crate) fn recolor_selection(&mut self, color: Rgba) -> bool {
-        if self.settings.tool != Tool::Lasso || !self.has_selection() {
+        if !self.has_selection() {
             return false;
         }
         self.lasso_up();

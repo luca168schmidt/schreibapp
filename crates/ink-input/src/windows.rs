@@ -10,15 +10,22 @@ use windows_sys::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
     DeleteObject, ScreenToClient,
 };
+use windows_sys::Win32::UI::Controls::{
+    FEEDBACK_PEN_BARRELVISUALIZATION, FEEDBACK_PEN_PRESSANDHOLD, FEEDBACK_PEN_RIGHTTAP,
+    SetWindowFeedbackSetting,
+};
 use windows_sys::Win32::UI::Input::Pointer::{
     GetPointerDeviceRects, GetPointerPenInfoHistory, GetPointerType, POINTER_PEN_INFO,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
+use windows_sys::Win32::UI::TabletPC::{
+    TABLET_DISABLE_PENBARRELFEEDBACK, TABLET_DISABLE_PENTAPFEEDBACK, TABLET_DISABLE_PRESSANDHOLD,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CURSOR_SHOWING, CURSOR_SUPPRESSED, CURSORINFO, CreateIconIndirect, DestroyCursor,
     GetCursorInfo, GetCursorPos, HCURSOR, HTCLIENT, ICONINFO, IDC_ARROW, LoadCursorW, PT_PEN,
-    SetCursor, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN, WM_POINTERENTER,
-    WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
+    RemovePropW, SetCursor, SetPropW, WM_NCDESTROY, WM_POINTERCAPTURECHANGED, WM_POINTERDOWN,
+    WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP, WM_POINTERUPDATE, WM_SETCURSOR,
 };
 
 /// Eindeutige ID unseres Subclass-Hooks.
@@ -72,6 +79,8 @@ impl Hook {
             drop(unsafe { Box::from_raw(state) });
             return Err(AttachError::Os("SetWindowSubclass fehlgeschlagen".into()));
         }
+        // SAFETY: gültiges Fenster dieses Threads.
+        unsafe { disable_pen_feedback(hwnd) };
         tracing::info!("Windows-Stifteingabe aktiv (Pointer API)");
         Ok(Self { hwnd, state })
     }
@@ -98,6 +107,8 @@ impl Drop for Hook {
         // zerstört ist – dann hat WM_NCDESTROY den Zustand schon freigegeben.
         let removed = unsafe { RemoveWindowSubclass(self.hwnd, Some(subclass_proc), SUBCLASS_ID) };
         if removed != 0 {
+            // SAFETY: Fenster lebt noch (Hook ließ sich entfernen).
+            unsafe { remove_pen_property(self.hwnd) };
             // SAFETY: Nach dem Entfernen greift die Fensterprozedur nicht mehr zu.
             let state = unsafe { Box::from_raw(self.state) };
             if let Some((_, h)) = state.circle {
@@ -106,6 +117,71 @@ impl Drop for Hook {
             }
         }
     }
+}
+
+/// Name der Fenster-Eigenschaft, mit der der Tablet-Dienst Stiftgesten pro
+/// Fenster abschaltet (nullterminiertes UTF-16).
+const TABLET_PROPERTY_NAME: &str = "MicrosoftTabletPenServiceProperty";
+const TABLET_PROPERTY: [u16; TABLET_PROPERTY_NAME.len() + 1] = utf16z(TABLET_PROPERTY_NAME);
+
+/// ASCII-Text als nullterminiertes UTF-16 (zur Übersetzungszeit).
+const fn utf16z<const N: usize>(s: &str) -> [u16; N] {
+    let bytes = s.as_bytes();
+    let mut out = [0u16; N];
+    let mut i = 0;
+    while i < bytes.len() && i + 1 < N {
+        out[i] = bytes[i] as u16;
+        i += 1;
+    }
+    out
+}
+
+/// Schaltet die Rückmeldungen von Windows für den Stift in diesem Fenster ab:
+/// Kreis beim Drücken der Seitentaste, Rechtsklick per Seitentaste und
+/// „Gedrückt halten = Rechtsklick“. So kann die App die Seitentaste selbst
+/// belegen (Lasso), ohne dass ein Kontextmenü oder Ring erscheint.
+///
+/// # Safety
+/// `hwnd` muss ein gültiges Fenster des aufrufenden Threads sein.
+unsafe fn disable_pen_feedback(hwnd: HWND) {
+    let off: windows_sys::core::BOOL = 0;
+    let size = std::mem::size_of::<windows_sys::core::BOOL>() as u32;
+    for feedback in [
+        FEEDBACK_PEN_BARRELVISUALIZATION,
+        FEEDBACK_PEN_RIGHTTAP,
+        FEEDBACK_PEN_PRESSANDHOLD,
+    ] {
+        // SAFETY: Zeiger auf einen BOOL mit passender Größe, lebt über den Aufruf.
+        let ok =
+            unsafe { SetWindowFeedbackSetting(hwnd, feedback, 0, size, (&raw const off).cast()) };
+        if ok == 0 {
+            tracing::warn!("SetWindowFeedbackSetting({feedback}) fehlgeschlagen");
+        }
+    }
+    // Älterer Weg über den Tablet-Dienst (wirkt auch auf Wisp/Ink-Gesten).
+    let flags = TABLET_DISABLE_PRESSANDHOLD
+        | TABLET_DISABLE_PENTAPFEEDBACK
+        | TABLET_DISABLE_PENBARRELFEEDBACK;
+    // SAFETY: nullterminierter Name; der Wert ist eine Bitmaske, kein Zeiger.
+    let ok = unsafe {
+        SetPropW(
+            hwnd,
+            TABLET_PROPERTY.as_ptr(),
+            std::ptr::without_provenance_mut(flags as usize),
+        )
+    };
+    if ok == 0 {
+        tracing::warn!("MicrosoftTabletPenServiceProperty konnte nicht gesetzt werden");
+    }
+}
+
+/// Entfernt die Fenster-Eigenschaft aus [`disable_pen_feedback`] wieder.
+///
+/// # Safety
+/// `hwnd` muss ein Fenster des aufrufenden Threads sein (darf schon zerstört sein).
+unsafe fn remove_pen_property(hwnd: HWND) {
+    // SAFETY: nullterminierter Name; ein fehlender Eintrag ist kein Fehler.
+    unsafe { RemovePropW(hwnd, TABLET_PROPERTY.as_ptr()) };
 }
 
 const fn loword(w: WPARAM) -> u32 {
@@ -124,6 +200,7 @@ unsafe extern "system" fn subclass_proc(
         // SAFETY: Fenster wird zerstört: Hook entfernen und Zustand freigeben.
         unsafe {
             RemoveWindowSubclass(hwnd, Some(subclass_proc), id);
+            remove_pen_property(hwnd);
             drop(Box::from_raw(data as *mut HookState));
             return DefSubclassProc(hwnd, msg, wparam, lparam);
         }

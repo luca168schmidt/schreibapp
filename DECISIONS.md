@@ -86,3 +86,10 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Sichtbare Striche im PDF: Koordinaten auf 1/100 pt gerundet (3,5 µm, unter jeder Druckauflösung); die bearbeitbaren Daten in der Notiz bleiben bitgenau.
 - Bilder: Die Notiz behält Originaldaten (JPEG/PNG unverändert, gleiche Bilder nur einmal – Assets heißen nach ihrem SHA-256). PDF-Export übernimmt JPEGs ohne Zuschnitt unverändert. Einstellung „Bilder beim PDF-Export verkleinern“ (aus): ~150 dpi, Fotos als JPEG 85 – nur Export.
 - Schreibt ein anderes Programm die PDF komplett neu, passt die Prüfsumme nicht: Notizen bleiben sichtbar, die App meldet, dass sie nicht mehr als Striche bearbeitbar sind.
+
+## Seitentaste des Stifts (16.12., Lucas Vorgabe)
+
+- Erkennung über `PEN_FLAG_BARREL` der Pointer-API, nicht über den Windows-Rechtsklick. Im App-Fenster sind die Windows-Rückmeldungen abgeschaltet (`SetWindowFeedbackSetting`: Seitentasten-Kreis, Rechtstipp, Gedrückt-halten; zusätzlich `MicrosoftTabletPenServiceProperty`), damit weder Ring noch Kontextmenü erscheinen.
+- Einstellung „Seitentaste“: Lasso (Standard) / Radierer / Textmarker / Aus. Gilt nur für den Strich, der mit gedrückter Taste **aufgesetzt** wurde; Drücken/Loslassen mitten im Strich ändert nichts. Nach dem Absetzen gilt wieder das gewählte Werkzeug – das gewählte Werkzeug in den Einstellungen wird nie verändert (reine Logik in `app/barrel.rs`).
+- Radierer-Rückseite hat Vorrang vor der Seitentaste.
+- Eine per Seitentaste entstandene Auswahl bleibt bestehen und ist mit jedem Werkzeug bedienbar (Ziehen, Skalieren, Drehen, Farbe, Aktionen in der Werkzeugleiste). Aufsetzen außerhalb hebt sie auf und das Werkzeug arbeitet normal.

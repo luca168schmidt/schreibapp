@@ -138,9 +138,39 @@ pub struct Settings {
     pub recent_colors: Vec<Rgba>,
     /// Zuletzt benutzte Stifte (Typ, Farbe, Breite; neueste zuerst).
     pub recent_styles: Vec<StrokeStyle>,
+    /// Belegung der Seitentaste des Stifts (gedrückt halten beim Aufsetzen).
+    pub barrel_button: BarrelButton,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
+}
+
+/// Was die Seitentaste (Barrel-Button) des Stifts für einen Strich bewirkt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BarrelButton {
+    /// Einkreisen wählt aus, danach gilt wieder das vorige Werkzeug.
+    #[default]
+    Lasso,
+    /// Radieren im aktuellen Radiermodus.
+    Eraser,
+    /// Strich mit den Einstellungen des Textmarkers.
+    Highlighter,
+    /// Taste wird ignoriert, der Stift schreibt normal.
+    Off,
+}
+
+impl BarrelButton {
+    pub const ALL: [Self; 4] = [Self::Lasso, Self::Eraser, Self::Highlighter, Self::Off];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Lasso => "Lasso",
+            Self::Eraser => "Radierer",
+            Self::Highlighter => "Textmarker",
+            Self::Off => "Aus",
+        }
+    }
 }
 
 /// Sortierung der Bibliothek (Ordner stehen immer vorn).
@@ -295,6 +325,7 @@ impl Default for Settings {
             pen_hover_preview: true,
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
+            barrel_button: BarrelButton::default(),
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -389,11 +420,17 @@ impl Settings {
 
     #[must_use]
     pub fn active_style(&self) -> StrokeStyle {
+        self.style_for(self.active_pen)
+    }
+
+    /// Einstellung eines beliebigen Stifttyps, ohne ihn anzulegen.
+    #[must_use]
+    pub fn style_for(&self, pen: PenKind) -> StrokeStyle {
         self.pens
             .iter()
-            .find(|s| s.pen == self.active_pen)
+            .find(|s| s.pen == pen)
             .cloned()
-            .unwrap_or_else(|| StrokeStyle::default_for(self.active_pen))
+            .unwrap_or_else(|| StrokeStyle::default_for(pen))
     }
 
     /// Merkt Farbe und Stift eines gerade geschriebenen Strichs.
@@ -834,6 +871,27 @@ mod tests {
         }
         assert_eq!(s.recent_colors.len(), 8);
         assert_eq!(s.recent_styles.len(), 6);
+    }
+
+    #[test]
+    fn barrel_button_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne das Feld: Lasso ist Standard.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        assert_eq!(Settings::load(&path).barrel_button, BarrelButton::Lasso);
+        for b in BarrelButton::ALL {
+            let s = Settings {
+                barrel_button: b,
+                ..Settings::default()
+            };
+            s.save(&path).unwrap();
+            let again = Settings::load(&path);
+            assert_eq!(again.barrel_button, b);
+            assert_eq!(again, s);
+        }
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""barrel_button": "off""#), "{json}");
     }
 
     #[test]

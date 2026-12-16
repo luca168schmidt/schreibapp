@@ -1,5 +1,6 @@
 //! Hauptfenster der Schreibapp.
 
+mod barrel;
 mod files;
 mod insert;
 mod laser;
@@ -292,6 +293,8 @@ pub struct SchreibApp {
     erasing: Option<EraseSession>,
     /// Laufende Lasso-Eingabe (Lasso zeichnen oder Auswahl ziehen).
     lasso: Option<lasso::LassoInput>,
+    /// Werkzeug für den laufenden Strich, wenn die Seitentaste es vorgibt.
+    barrel: barrel::BarrelSwitch,
     /// Kopierte Elemente (Lasso) und die Bilddaten dazu.
     clipboard: Vec<Item>,
     clipboard_assets: Vec<ink_core::asset::Asset>,
@@ -442,6 +445,7 @@ impl SchreibApp {
             active: None,
             erasing: None,
             lasso: None,
+            barrel: barrel::BarrelSwitch::default(),
             clipboard: Vec::new(),
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
@@ -1474,8 +1478,10 @@ impl SchreibApp {
             p.x = q.x;
             p.y = q.y;
         }
-        let extra = self.settings.active_extra();
-        let style = self.settings.active_style();
+        // Seitentaste „Textmarker“: dieser Strich mit dem Textmarker.
+        let pen = self.barrel.pen(self.settings.active_pen);
+        let extra = self.settings.pen_extra(pen);
+        let style = self.settings.style_for(pen);
         let mut stabilizer = Stabilizer::new(extra.smoothing, self.units_per_screen_pt());
         let mut tip = ink_core::tip::TipBaker::new(extra.tip, &style);
         let mut stroke = Stroke::new(tip.stored_style(&style));
@@ -1738,13 +1744,38 @@ impl SchreibApp {
                 }
             }
             let screen = Pos2::new(s.pos_px[0] / ppp, s.pos_px[1] / ppp);
-            let eraser_cursor = s.eraser || self.settings.tool == Tool::Eraser;
+            let barrel_eraser = s.phase == PenPhase::Hover
+                && s.barrel
+                && self.settings.barrel_button == crate::settings::BarrelButton::Eraser;
+            let eraser_cursor =
+                s.eraser || barrel_eraser || self.barrel.tool(self.settings.tool) == Tool::Eraser;
             match s.phase {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    // Nur das Aufsetzen entscheidet über die Seitentaste.
+                    let by_barrel = self.barrel.down(
+                        s.pointer_id,
+                        s.eraser,
+                        s.barrel,
+                        self.settings.barrel_button,
+                    );
                     if !s.eraser && self.picking_color {
                         self.pick_color_at(canvas_rect, slots, screen);
+                        continue;
+                    }
+                    if let Some(tool) = by_barrel {
+                        self.barrel_down(tool, canvas_rect, slots, screen, &s);
+                        continue;
+                    }
+                    if self.floating_selection_down(
+                        canvas_rect,
+                        slots,
+                        screen,
+                        InputSource::NativePen,
+                        s.pointer_id,
+                        !s.eraser,
+                    ) {
                         continue;
                     }
                     if !s.eraser
@@ -1798,6 +1829,11 @@ impl SchreibApp {
                     }
                 }
                 PenPhase::Move | PenPhase::Up | PenPhase::Cancel => {
+                    if s.phase != PenPhase::Move {
+                        // Zurück zum vorigen Werkzeug; die Eingabe selbst wird unten
+                        // anhand der Zeiger-ID wie gewohnt abgeschlossen.
+                        self.barrel.up(s.pointer_id);
+                    }
                     if self.laser_active(InputSource::NativePen, u64::from(s.pointer_id)) {
                         if s.phase == PenPhase::Move {
                             self.laser_move(canvas_rect, screen);
@@ -1860,12 +1896,66 @@ impl SchreibApp {
                     }
                 }
                 PenPhase::Hover => self.laser.hover = Some(screen),
-                PenPhase::Leave => self.laser.hover = None,
+                PenPhase::Leave => {
+                    self.barrel.up(s.pointer_id);
+                    self.laser.hover = None;
+                }
             }
             self.eraser_hover =
                 (eraser_cursor && s.phase != PenPhase::Leave && canvas_rect.contains(screen))
                     .then_some(screen);
             self.hover_recv = self.eraser_hover.map(|_| s.received);
+        }
+    }
+
+    /// Stift setzt mit gedrückter Seitentaste auf: Lasso, Radierer oder
+    /// Textmarker nur für diesen Strich (siehe [`barrel`]). Bewegung und
+    /// Absetzen laufen über die Zeiger-ID wie bei den normalen Werkzeugen.
+    fn barrel_down(
+        &mut self,
+        tool: barrel::BarrelTool,
+        canvas_rect: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+        s: &PenSample,
+    ) {
+        let source = InputSource::NativePen;
+        self.commit_text();
+        match tool {
+            barrel::BarrelTool::Lasso => {
+                self.lasso_down(canvas_rect, slots, screen, source, s.pointer_id);
+            }
+            barrel::BarrelTool::Eraser => {
+                self.floating_selection_down(
+                    canvas_rect,
+                    slots,
+                    screen,
+                    source,
+                    s.pointer_id,
+                    false,
+                );
+                if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen) {
+                    self.begin_erase(page, source, s.pointer_id, pt);
+                }
+            }
+            barrel::BarrelTool::Highlighter => {
+                // Lineal anfassen und verschieben wie mit dem normalen Stift.
+                if self.ruler_down(canvas_rect, screen, source, u64::from(s.pointer_id)) {
+                    return;
+                }
+                self.floating_selection_down(
+                    canvas_rect,
+                    slots,
+                    screen,
+                    source,
+                    s.pointer_id,
+                    false,
+                );
+                if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen) {
+                    let p = to_stroke_point(pt, s, 0);
+                    self.begin_stroke(page, source, s.pointer_id, s.time_ms, p);
+                }
+            }
         }
     }
 
@@ -1920,6 +2010,16 @@ impl SchreibApp {
                         }
                         if self.picking_color {
                             self.pick_color_at(canvas_rect, slots, pos);
+                            continue;
+                        }
+                        if self.floating_selection_down(
+                            canvas_rect,
+                            slots,
+                            pos,
+                            InputSource::Pointer,
+                            0,
+                            true,
+                        ) {
                             continue;
                         }
                         if self.settings.tool != Tool::Lasso
