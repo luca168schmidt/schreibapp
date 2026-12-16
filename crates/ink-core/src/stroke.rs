@@ -145,6 +145,9 @@ pub struct Stroke {
     pub id: ItemId,
     pub style: StrokeStyle,
     pub points: Vec<StrokePoint>,
+    /// Gruppe und Link (ältere Dateien: leer; ältere Programme ignorieren das Feld).
+    #[serde(default, skip_serializing_if = "crate::document::ItemExtra::is_empty")]
+    pub extra: crate::document::ItemExtra,
 }
 
 impl Stroke {
@@ -154,6 +157,7 @@ impl Stroke {
             id: ItemId::new(),
             style,
             points: Vec::new(),
+            extra: crate::document::ItemExtra::default(),
         }
     }
 

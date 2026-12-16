@@ -148,6 +148,12 @@ pub struct Settings {
     /// Stift setzt neben einem offenen Menü auf: Menü schließen und den Strich
     /// gleich zeichnen (`false`: nur schließen).
     pub menu_outside_draws: bool,
+    /// Langdruck-Menü: Aktionen in der Symbolzeile oben.
+    #[serde(deserialize_with = "crate::touch_actions::de_items")]
+    pub touch_menu_quick: Vec<crate::touch_actions::MenuItem>,
+    /// Langdruck-Menü: ausgeblendete Aktionen.
+    #[serde(deserialize_with = "crate::touch_actions::de_items")]
+    pub touch_menu_hidden: Vec<crate::touch_actions::MenuItem>,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -337,6 +343,8 @@ impl Default for Settings {
             snip_from_clipboard: true,
             touch_tap_gestures: true,
             menu_outside_draws: true,
+            touch_menu_quick: crate::touch_actions::default_quick(),
+            touch_menu_hidden: Vec::new(),
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -933,6 +941,28 @@ mod tests {
         let back = Settings::load(&path);
         assert!(!back.menu_outside_draws);
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn touch_menu_choice_roundtrips() {
+        use crate::touch_actions::{MenuItem, default_quick};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne die Felder: Standard-Symbolzeile, nichts ausgeblendet.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.touch_menu_quick, default_quick());
+        assert!(old.touch_menu_hidden.is_empty());
+        let s = Settings {
+            touch_menu_quick: vec![MenuItem::Link, MenuItem::PageRotate],
+            touch_menu_hidden: vec![MenuItem::Snip],
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert_eq!(back, s);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""page_rotate""#), "{json}");
     }
 
     #[test]

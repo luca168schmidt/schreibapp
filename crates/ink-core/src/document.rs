@@ -192,6 +192,68 @@ pub struct TextItem {
     /// Klebeband: deckt den Bereich ab, Antippen deckt auf (Lernmodus).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub tape: bool,
+    /// Gruppe und Link (ältere Programme ignorieren das Feld).
+    #[serde(default, skip_serializing_if = "ItemExtra::is_empty")]
+    pub extra: ItemExtra,
+}
+
+/// Zusatzangaben eines Elements: Gruppe (Elemente einer Gruppe werden immer
+/// zusammen ausgewählt) und Link (Adresse oder Seite). Bleiben beim Verschieben,
+/// Umfärben und Kopieren erhalten (sie hängen nicht an der Element-ID).
+/// Geboxt, damit Elemente ohne Zusatzangaben (fast alle) klein bleiben.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ItemExtra(Option<Box<ExtraData>>);
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct ExtraData {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<ItemId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
+}
+
+impl ItemExtra {
+    #[must_use]
+    pub fn new(group: Option<ItemId>, link: Option<String>) -> Self {
+        let mut e = Self::default();
+        e.set_group(group);
+        e.set_link(link);
+        e
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|d| d.group.is_none() && d.link.is_none())
+    }
+
+    #[must_use]
+    pub fn group(&self) -> Option<ItemId> {
+        self.0.as_ref().and_then(|d| d.group)
+    }
+
+    #[must_use]
+    pub fn link(&self) -> Option<&str> {
+        self.0.as_ref().and_then(|d| d.link.as_deref())
+    }
+
+    pub fn set_group(&mut self, group: Option<ItemId>) {
+        self.0.get_or_insert_with(Box::default).group = group;
+        self.normalize();
+    }
+
+    pub fn set_link(&mut self, link: Option<String>) {
+        self.0.get_or_insert_with(Box::default).link = link;
+        self.normalize();
+    }
+
+    fn normalize(&mut self) {
+        if self.is_empty() {
+            self.0 = None;
+        }
+    }
 }
 
 impl TextItem {
@@ -276,6 +338,7 @@ impl TextItem {
             placement: Affine::translate(at),
             fill: None,
             tape: false,
+            extra: ItemExtra::default(),
         }
     }
 
@@ -332,6 +395,9 @@ pub struct ImageItem {
     pub crop: [f32; 4],
     /// Bildet das Einheitsquadrat (den sichtbaren Ausschnitt) auf die Seite ab.
     pub placement: Affine,
+    /// Gruppe und Link (ältere Programme ignorieren das Feld).
+    #[serde(default, skip_serializing_if = "ItemExtra::is_empty")]
+    pub extra: ItemExtra,
 }
 
 impl ImageItem {
@@ -355,6 +421,7 @@ impl ImageItem {
                 tx: center.x - width * 0.5,
                 ty: center.y - height * 0.5,
             },
+            extra: ItemExtra::default(),
         }
     }
 
@@ -441,6 +508,24 @@ impl Item {
             Self::Stroke(s) => s.id,
             Self::Image(i) => i.id,
             Self::Text(t) => t.id,
+        }
+    }
+
+    /// Gruppe und Link.
+    #[must_use]
+    pub fn extra(&self) -> &ItemExtra {
+        match self {
+            Self::Stroke(s) => &s.extra,
+            Self::Image(i) => &i.extra,
+            Self::Text(t) => &t.extra,
+        }
+    }
+
+    pub fn extra_mut(&mut self) -> &mut ItemExtra {
+        match self {
+            Self::Stroke(s) => &mut s.extra,
+            Self::Image(i) => &mut i.extra,
+            Self::Text(t) => &mut t.extra,
         }
     }
 

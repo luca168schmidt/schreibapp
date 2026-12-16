@@ -164,6 +164,10 @@ impl SchreibApp {
                     );
                     ui.add_space(10.0);
 
+                    ui.label(egui::RichText::new("Langdruck-Menü").strong());
+                    touch_menu_options(self, ui);
+                    ui.add_space(10.0);
+
                     if cfg!(windows) {
                         ui.label(egui::RichText::new("Bildschirmausschnitt").strong());
                         if ui
@@ -280,6 +284,79 @@ fn import_settings(app: &mut SchreibApp, ctx: &egui::Context) {
             app.set_status("Einstellungen importiert", false);
         }
         Err(e) => app.set_status(format!("Import fehlgeschlagen: {e}"), true),
+    }
+}
+
+/// Welche Aktionen das Langdruck-Menü zeigt und welche in der Symbolzeile stehen.
+fn touch_menu_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    use crate::touch_actions::{MAX_QUICK, MenuContext, MenuItem};
+    ui.weak(format!(
+        "Langer Fingerdruck öffnet das Menü. Bis zu {MAX_QUICK} Aktionen je Menü stehen als \
+         Symbole oben, der Rest darunter bzw. unter „Mehr“."
+    ));
+    let mut changed = false;
+    for (ctx, title) in [
+        (MenuContext::Selection, "Auf Auswahl/Objekt"),
+        (MenuContext::Empty, "Auf leerer Fläche"),
+        (MenuContext::Page, "Seite"),
+    ] {
+        egui::CollapsingHeader::new(title)
+            .id_salt(("langdruck", title))
+            .show(ui, |ui| {
+                egui::Grid::new(("langdruck-grid", title))
+                    .num_columns(3)
+                    .spacing([12.0, 4.0])
+                    .show(ui, |ui| {
+                        ui.weak("Aktion");
+                        ui.weak("Anzeigen");
+                        ui.weak("Symbolzeile");
+                        ui.end_row();
+                        for item in MenuItem::ALL.into_iter().filter(|i| i.context() == ctx) {
+                            ui.label(item.label());
+                            let mut shown = !app.settings.touch_menu_hidden.contains(&item);
+                            if ui.checkbox(&mut shown, "").changed() {
+                                app.settings.touch_menu_hidden.retain(|i| *i != item);
+                                if !shown {
+                                    app.settings.touch_menu_hidden.push(item);
+                                }
+                                changed = true;
+                            }
+                            let mut quick = app.settings.touch_menu_quick.contains(&item);
+                            let full = MenuItem::ALL
+                                .into_iter()
+                                .filter(|i| {
+                                    i.context() == ctx && app.settings.touch_menu_quick.contains(i)
+                                })
+                                .count()
+                                >= MAX_QUICK;
+                            if ui
+                                .add_enabled(
+                                    shown && (quick || !full),
+                                    egui::Checkbox::new(&mut quick, ""),
+                                )
+                                .on_disabled_hover_text(format!(
+                                    "Höchstens {MAX_QUICK} Symbole je Menü"
+                                ))
+                                .changed()
+                            {
+                                app.settings.touch_menu_quick.retain(|i| *i != item);
+                                if quick {
+                                    app.settings.touch_menu_quick.push(item);
+                                }
+                                changed = true;
+                            }
+                            ui.end_row();
+                        }
+                    });
+            });
+    }
+    if ui.button("Langdruck-Menü zurücksetzen").clicked() {
+        app.settings.touch_menu_quick = crate::touch_actions::default_quick();
+        app.settings.touch_menu_hidden.clear();
+        changed = true;
+    }
+    if changed {
+        app.settings_changed();
     }
 }
 

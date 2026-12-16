@@ -356,6 +356,9 @@ pub struct SchreibApp {
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
     pub(crate) template_dialog: Option<ink_core::templates::Template>,
+    /// Einfügeort aus dem Langdruck-Menü („hier einfügen“): Seite und Punkt.
+    /// Wird vom nächsten Einfügen verbraucht; sonst Mitte der Ansicht.
+    pub(crate) insert_at: Option<(usize, Point)>,
     /// Radierer-Cursor: Bildschirmposition, falls sichtbar.
     pub(crate) eraser_hover: Option<Pos2>,
     mesh_counter: Counter,
@@ -467,6 +470,7 @@ impl SchreibApp {
             crop_mode: false,
             text_edit: None,
             template_dialog: None,
+            insert_at: None,
             ruler: None,
             ruler_drag: None,
             focus_mode: false,
@@ -2429,6 +2433,7 @@ impl SchreibApp {
         }
         self.ruler_overlay(&painter, canvas_rect);
         self.lasso_overlay(&painter, canvas_rect, &slots);
+        self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);

@@ -497,6 +497,8 @@ impl SchreibApp {
                     selection::lasso_hits_filtered(p, &points, self.settings.lasso_filter)
                         .into_iter()
                         .collect();
+                // Gruppen werden immer ganz ausgewählt.
+                let ids = selection::expand_to_groups(p, &ids);
                 self.tab.selection = (!ids.is_empty()).then_some(Selection { page, ids });
             }
             LassoState::Dragging {
@@ -674,6 +676,96 @@ impl SchreibApp {
         );
     }
 
+    /// Deckkraft (0–255) von Strichen und Text der Auswahl setzen.
+    pub(crate) fn set_selection_opacity(&mut self, alpha: u8) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let (tx, ids) = selection::set_opacity(page, &sel.ids, alpha);
+        self.execute_with_selection(tx, sel.page, ids, "Deckkraft");
+    }
+
+    /// Gehört etwas in der Auswahl zu einer Gruppe?
+    pub(crate) fn selection_grouped(&self) -> bool {
+        self.tab.selection.as_ref().is_some_and(|sel| {
+            self.tab
+                .doc
+                .pages
+                .get(sel.page)
+                .is_some_and(|p| selection::has_group(p, &sel.ids))
+        })
+    }
+
+    /// Gruppiert die Auswahl bzw. hebt ihre Gruppen auf (ein Undo-Schritt).
+    pub(crate) fn toggle_selection_group(&mut self) {
+        self.lasso_up();
+        let grouped = self.selection_grouped();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        if grouped {
+            let (tx, ids) = selection::ungroup_items(page, &sel.ids);
+            self.execute_with_selection(tx, sel.page, ids, "Gruppierung aufheben");
+            self.set_status("Gruppierung aufgehoben", false);
+        } else if sel.ids.len() < 2 {
+            self.set_status("Zum Gruppieren mindestens zwei Elemente auswählen", true);
+        } else {
+            let (tx, ids) = selection::group_items(page, &sel.ids);
+            let n = ids.len();
+            self.execute_with_selection(tx, sel.page, ids, "Gruppieren");
+            self.set_status(format!("{} gruppiert", elements(n)), false);
+        }
+    }
+
+    /// Link der Auswahl (erster gefundener).
+    pub(crate) fn selection_link(&self) -> Option<String> {
+        let sel = self.tab.selection.as_ref()?;
+        selection::link_of(self.tab.doc.pages.get(sel.page)?, &sel.ids)
+    }
+
+    /// Link der Auswahl setzen (`None`/leer entfernt ihn).
+    pub(crate) fn set_selection_link(&mut self, link: Option<&str>) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let (tx, ids) = selection::set_link(page, &sel.ids, link);
+        self.execute_with_selection(tx, sel.page, ids, "Link");
+    }
+
+    /// Alle sichtbaren Elemente der Seite auswählen.
+    pub(crate) fn select_all_on(&mut self, page_idx: usize) {
+        self.lasso_up();
+        self.crop_mode = false;
+        let ids: HashSet<ItemId> = self
+            .tab
+            .doc
+            .pages
+            .get(page_idx)
+            .map(|p| p.visible_items().map(Item::id).collect())
+            .unwrap_or_default();
+        if ids.is_empty() {
+            self.set_status("Auf dieser Seite ist nichts zum Auswählen", true);
+            return;
+        }
+        let n = ids.len();
+        self.tab.selection = Some(Selection {
+            page: page_idx,
+            ids,
+        });
+        self.set_status(format!("{} ausgewählt", elements(n)), false);
+    }
+
     /// Wählt das oberste Element unter `screen` aus (`true`, falls getroffen).
     pub(super) fn select_item_at(
         &mut self,
@@ -696,9 +788,14 @@ impl SchreibApp {
         };
         self.lasso_up();
         self.crop_mode = false;
+        let one: HashSet<ItemId> = [id].into_iter().collect();
+        let ids = match self.tab.doc.pages.get(page_idx) {
+            Some(p) => selection::expand_to_groups(p, &one),
+            None => one,
+        };
         self.tab.selection = Some(Selection {
             page: page_idx,
-            ids: [id].into_iter().collect(),
+            ids,
         });
         true
     }
@@ -831,10 +928,18 @@ impl SchreibApp {
         for a in assets {
             self.tab.doc.add_asset(a);
         }
-        let page_idx = self
-            .tab
-            .current_page
-            .min(self.tab.doc.pages.len().saturating_sub(1));
+        let anchor = self
+            .insert_at
+            .take()
+            .filter(|(p, _)| *p < self.tab.doc.pages.len());
+        let page_idx = anchor.map_or_else(
+            || {
+                self.tab
+                    .current_page
+                    .min(self.tab.doc.pages.len().saturating_sub(1))
+            },
+            |(p, _)| p,
+        );
         let slots = crate::canvas::layout_pages(&self.tab.doc);
         let Some(slot) = slots.get(page_idx) else {
             return;
@@ -849,7 +954,9 @@ impl SchreibApp {
             bounds.include_point(b.max);
         }
         let canvas = self.last_canvas;
-        let target = if canvas.width() > 0.0 {
+        let target = if let Some((_, pt)) = anchor {
+            pt
+        } else if canvas.width() > 0.0 {
             self.tab.camera.page_point(canvas, slot, canvas.center())
         } else {
             (bounds.min + bounds.max) * 0.5

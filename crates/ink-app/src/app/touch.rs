@@ -170,8 +170,14 @@ impl SchreibApp {
                 }
             }
             Action::Tap { fingers: 1, pos } => {
+                let swallowed = std::mem::take(&mut self.touch.swallow_tap);
+                // Antippen eines verlinkten Elements öffnet den Link.
+                if !swallowed && let Some(link) = self.link_at(canvas_rect, slots, pos) {
+                    self.open_link(ctx, &link);
+                    return;
+                }
                 // Antippen außerhalb hebt die Auswahl auf.
-                if !std::mem::take(&mut self.touch.swallow_tap)
+                if !swallowed
                     && self.has_selection()
                     && !touch_hits_selection(self.selection_screen_rect(canvas_rect, slots), pos)
                 {
