@@ -615,3 +615,45 @@ Handflächenerkennung (Touch beim Schreiben ignorieren – Grundlage existiert s
 Finger schreiben nie), anpassbare Werkzeugleiste, Passwortschutz (verschlüsselt),
 Integritätsprüfung beim Laden mit Meldung beschädigter Seiten, Füller-Spitzenform
 mit Neigung.
+
+## 12. Auftrag 16.12.2026 abends – Teil B (nach Teil A)
+
+Teil A (Fixes A1–A6) ist fertig, siehe PROGRESS.md. Teil B ist nach Nutzen und Aufwand
+geordnet und in Pakete geteilt, die parallel in eigenen Worktrees entstehen und einzeln
+committet werden. Jedes Paket hält seine Logik in eigenen Modulen; in app.rs/toolbar.rs
+kommen nur Einstiegspunkte. Design bleibt unverändert (Luca: „Layout und Design sind
+perfekt“) – neue Bedienelemente folgen den vorhandenen Theme-Werten.
+
+**Welle 1 (hoher Nutzen, mittlerer Aufwand)**
+- **B1 Stifte und Linien:** Strichstile (durchgezogen, gestrichelt, gepunktet, Strich-Punkt),
+  Linienenden (Pfeil, Doppelpfeil, Punkt, Querstrich), Gerade-Linie-Stift, Formen füllen
+  (Farbe, Deckkraft) und Schraffuren, Handschrift-Hilfslinie, Handschrift aufräumen,
+  Bézier-/Spline-Form mit Ziehpunkten, Zoom-Box (zuletzt, größter Aufwand).
+- **B2 Zeichenhilfen und Messen:** Einrasten in 15°-Schritten beim Drehen, Geodreieck,
+  Zirkel (Kreis/Bogen), Winkelmesser, Messwerkzeug mit Kalibrierung (Länge, Fläche, Winkel
+  als Beschriftung), Legenden mit Zeigerlinie.
+- **B3 PDF-Text und Anmerkungen:** Text im PDF auswählen/kopieren, markieren,
+  unterstreichen, durchstreichen, wellig unterstreichen; Gesten (Unterstreichen/Einkreisen
+  = markieren, Rechteck/L = Bereich als Bild kopieren) als umschaltbarer Modus;
+  Annotationsliste in der Seitenleiste; Export der Anmerkungen als TXT/CSV/Markdown.
+- **B5 Bedienung:** Stift- und Maustasten frei belegen, Farbpaletten als GPL
+  importieren/exportieren, Anheften in der Bibliothek, benannte farbige Lesezeichen mit
+  automatischem Inhaltsverzeichnis, Werkzeugleisten-Profile für Hoch-/Querformat.
+
+**Welle 2**
+- **B4 Vorlagen und Elemente:** Papier Hexagonal, isometrisch, logarithmisch,
+  Smith-Diagramm (Notenlinien und Millimeter gibt es schon); eigene Papiervorlagen;
+  Markup-Bibliothek auf mehrere Seiten; schnelles Diagramm (Pfeil-Knopf erzeugt
+  verbundene Form); Bilder zuschneiden (frei), drehen, Hintergrund entfernen; SVG-Export.
+- **B6 Lernen:** Abdeckstift mit Richtig/Falsch-Statistik je Dokument, Strich-Replay mit
+  einstellbarer Geschwindigkeit.
+- **B7 PDF-Ansicht:** 1/2/4 Seiten nebeneinander, Seitenschieber am Rand,
+  Pop-up-Fenster mit zweitem Dokument.
+- **B8 PDF-Export und Sicherheit:** Schwärzen (beim Export wirklich entfernt), Stempel und
+  gespeicherte Unterschrift, externe Links, Export eingebrannt oder als echte
+  PDF-Annotationen.
+
+Begründung der Reihenfolge: B1/B2/B3 betreffen das tägliche Schreiben und Lernen mit PDFs
+am meisten; B5 ist klein und unabhängig. B7/B8 greifen tief in PDF-Ansicht bzw.
+-Export ein (höchstes Risiko) und kommen zuletzt. Was nach mehreren Versuchen nicht
+sauber klappt, wird zurückgesetzt und in PROGRESS.md begründet.
