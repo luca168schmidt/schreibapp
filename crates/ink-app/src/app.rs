@@ -2419,11 +2419,19 @@ impl SchreibApp {
         // Text liegt über der Handschrift.
         let skip = self.editing_text_id();
         for slot in &slots {
+            let z = self.tab.camera.zoom;
+            let origin = self.tab.camera.doc_to_screen(canvas_rect, slot.rect.min);
+            // Nur sichtbare Seiten (sonst liefe jeder Frame über alle Elemente aller Seiten).
+            let screen = Rect::from_min_max(
+                origin,
+                self.tab.camera.doc_to_screen(canvas_rect, slot.rect.max),
+            );
+            if !screen.intersects(canvas_rect) {
+                continue;
+            }
             let Some(page) = self.tab.doc.pages.get(slot.index) else {
                 continue;
             };
-            let z = self.tab.camera.zoom;
-            let origin = self.tab.camera.doc_to_screen(canvas_rect, slot.rect.min);
             text::paint_page_text(
                 &painter,
                 page,
