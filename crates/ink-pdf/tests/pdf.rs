@@ -237,6 +237,46 @@ fn export_draws_dashes_and_arrow_heads() {
 }
 
 #[test]
+fn export_fills_and_hatches_shapes() {
+    use ink_core::fill::{FillPattern, ShapeFill};
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Füllung");
+    for (x, pattern) in [(100.0, FillPattern::Solid), (300.0, FillPattern::Hatch)] {
+        let Item::Stroke(mut s) = stroke(
+            &[
+                (x, 100.0),
+                (x + 120.0, 100.0),
+                (x + 120.0, 220.0),
+                (x, 220.0),
+                (x, 100.0),
+            ],
+            PenKind::Ballpoint,
+            Rgba::BLACK,
+            1.0,
+        ) else {
+            unreachable!()
+        };
+        s.style.fill = Some(ShapeFill {
+            color: Rgba::rgb(220, 0, 0),
+            pattern,
+        });
+        doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+    }
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    let red = |p: [u8; 4]| p[0] > 150 && p[1] < 80;
+    assert!(red(pixel(&mut e, &out, 0, 160.0, 160.0)));
+    // Schraffur: rote Linien, dazwischen weiß.
+    let row: Vec<bool> = (0..12)
+        .map(|i| {
+            let p = pixel(&mut e, &out, 0, 340.0 + i as f32, 160.0);
+            u32::from(p[0]) > u32::from(p[1]) + 40
+        })
+        .collect();
+    assert!(row.iter().any(|&r| r) && row.iter().any(|&r| !r), "{row:?}");
+}
+
+#[test]
 fn png_export_has_png_signature() {
     let Some(mut e) = engine() else { return };
     let mut doc = Document::new("PNG");

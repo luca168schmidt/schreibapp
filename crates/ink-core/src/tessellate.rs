@@ -244,6 +244,10 @@ pub fn tessellate_points(
 }
 
 pub fn tessellate_stroke(out: &mut LayeredMesh, stroke: &Stroke, opts: TessOptions) {
+    // Füllung zuerst, damit der Umriss darüber liegt.
+    if let Some(fill) = &stroke.style.fill {
+        push_fill(out, stroke, fill);
+    }
     if line_style::is_plain(&stroke.style) {
         tessellate_points(out, &stroke.points, &stroke.style, opts);
         return;
@@ -266,6 +270,33 @@ pub fn tessellate_stroke(out: &mut LayeredMesh, stroke: &Stroke, opts: TessOptio
     };
     for d in &styled.decor {
         push_decor(mesh, d, color, opts.tolerance);
+    }
+}
+
+/// Fläche bzw. Schraffur einer geschlossenen Form.
+fn push_fill(out: &mut LayeredMesh, stroke: &Stroke, fill: &crate::fill::ShapeFill) {
+    let g = crate::fill::geometry(&stroke.points, fill, stroke.style.width);
+    if g.is_empty() {
+        return;
+    }
+    let (mesh, color) = match stroke.style.pen {
+        PenKind::Highlighter => (&mut out.highlight, highlighter_color(fill.color)),
+        _ => (&mut out.ink, fill.color.to_gamma_premultiplied()),
+    };
+    let color = VertexStyle { color, grain: 0.0 };
+    if !g.triangles.is_empty() {
+        let b = mesh.base();
+        for &p in &g.polygon {
+            mesh.push_vertex(p, color);
+        }
+        for t in &g.triangles {
+            let idx = |i: usize| b + u32::try_from(i).unwrap_or(0);
+            mesh.indices
+                .extend_from_slice(&[idx(t[0]), idx(t[1]), idx(t[2])]);
+        }
+    }
+    for q in &g.quads {
+        push_decor(mesh, &Decor::Poly(q.to_vec()), color, 0.05);
     }
 }
 
@@ -454,6 +485,34 @@ mod tests {
         for p in &arrow.positions {
             assert!(b.contains(Point::new(p[0], p[1])), "{p:?} außerhalb {b:?}");
         }
+    }
+
+    #[test]
+    fn filled_square_lies_below_outline() {
+        use crate::fill::{FillPattern, ShapeFill};
+        let mut s = stroke(&[
+            (0.0, 0.0, 1.0),
+            (50.0, 0.0, 1.0),
+            (50.0, 50.0, 1.0),
+            (0.0, 50.0, 1.0),
+            (0.0, 0.0, 1.0),
+        ]);
+        let plain = ink(&s);
+        s.style.fill = Some(ShapeFill {
+            color: Rgba::with_alpha(255, 0, 0, 80),
+            pattern: FillPattern::Solid,
+        });
+        let filled = ink(&s);
+        // Zwei Flächendreiecke vorne, danach der unveränderte Umriss.
+        assert_eq!(filled.indices.len(), plain.indices.len() + 6);
+        assert_eq!(filled.positions.len(), plain.positions.len() + 4);
+        let red = Rgba::with_alpha(255, 0, 0, 80).to_gamma_premultiplied();
+        assert_eq!(filled.colors[0], red);
+        // Offene Striche bleiben ungefüllt.
+        s.points.pop();
+        s.points.pop();
+        let open = ink(&s);
+        assert!(open.colors.iter().all(|c| *c != red));
     }
 
     #[test]

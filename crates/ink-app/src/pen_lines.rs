@@ -4,9 +4,12 @@
 //! auf der Seite (`ink_core::line_style::layout`).
 
 use crate::app::SchreibApp;
+use crate::settings::PenExtra;
 use crate::theme;
 use egui::{Sense, Vec2};
+use ink_core::fill::{FillPattern, ShapeFill};
 use ink_core::line_style::{self, Decor, LineDash, LineEnds};
+use ink_core::shapes::Shape;
 use ink_core::{StrokePoint, StrokeStyle};
 
 /// Breite und Höhe eines Probe-Knopfs.
@@ -60,6 +63,7 @@ pub(crate) fn line_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
             });
             ui.end_row();
         });
+    changed |= fill_settings(app, ui);
     let extra = app.settings.active_extra_mut();
     changed |= ui
         .checkbox(&mut extra.straight, "Gerade Linie")
@@ -118,4 +122,164 @@ fn sample_button(ui: &mut egui::Ui, style: &StrokeStyle, selected: bool) -> egui
         }
     }
     resp
+}
+
+/// Füllung für eine erkannte Form gemäß Stifteinstellung (nur geschlossene
+/// Formen; Farbe = Stiftfarbe mit der Deckkraft der Füllung).
+pub(crate) fn shape_fill(
+    extra: &PenExtra,
+    shape: &Shape,
+    style: &StrokeStyle,
+) -> Option<ShapeFill> {
+    let closed = matches!(shape, Shape::Ellipse { .. } | Shape::Polygon { .. });
+    if !closed || extra.fill == FillPattern::None {
+        return None;
+    }
+    let alpha = f32::from(style.color.a) * extra.fill_opacity.clamp(0.05, 1.0);
+    Some(ShapeFill {
+        color: ink_core::Rgba {
+            a: alpha.round().clamp(1.0, 255.0) as u8,
+            ..style.color
+        },
+        pattern: extra.fill,
+    })
+}
+
+/// Zeile „Füllung“ (für erkannte Formen) mit Deckkraft.
+fn fill_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
+    let mut changed = false;
+    let ink = app.settings.active_style().color;
+    let extra = app.settings.active_extra_mut();
+    egui::Grid::new("stift-fuellung")
+        .num_columns(2)
+        .spacing([12.0, 8.0])
+        .show(ui, |ui| {
+            ui.label("Füllung");
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for pattern in FillPattern::ALL {
+                    if fill_button(ui, pattern, ink, extra.fill == pattern)
+                        .on_hover_text(pattern.label())
+                        .clicked()
+                    {
+                        extra.fill = pattern;
+                        changed = true;
+                    }
+                }
+            });
+            ui.end_row();
+            if extra.fill != FillPattern::None {
+                ui.label("Deckkraft");
+                let mut pct = extra.fill_opacity * 100.0;
+                if ui
+                    .add(
+                        egui::Slider::new(&mut pct, 5.0..=100.0)
+                            .suffix(" %")
+                            .max_decimals(0),
+                    )
+                    .on_hover_text("Gilt für Formen, die beim Halten des Stifts erkannt werden")
+                    .changed()
+                {
+                    extra.fill_opacity = pct / 100.0;
+                    changed = true;
+                }
+                ui.end_row();
+            }
+        });
+    changed
+}
+
+/// Knopf mit Füllprobe (kleines Quadrat).
+fn fill_button(
+    ui: &mut egui::Ui,
+    pattern: FillPattern,
+    ink: ink_core::Rgba,
+    selected: bool,
+) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(SAMPLE, Sense::click());
+    let p = theme::pal(ui);
+    let painter = ui.painter();
+    let radius = f32::from(theme::RADIUS_M).min(SAMPLE.y * 0.35);
+    if selected {
+        painter.rect_filled(rect, radius, theme::accent_soft(p.dark));
+    } else if resp.hovered() {
+        painter.rect_filled(rect, radius, p.hover_tint);
+    }
+    let line = if selected { theme::accent() } else { p.ink };
+    let sq = egui::Rect::from_center_size(rect.center(), Vec2::splat(SAMPLE.y - 10.0));
+    let fill = egui::Color32::from_rgba_unmultiplied(ink.r, ink.g, ink.b, 110);
+    let probe: Vec<StrokePoint> = [
+        sq.left_top(),
+        sq.right_top(),
+        sq.right_bottom(),
+        sq.left_bottom(),
+        sq.left_top(),
+    ]
+    .iter()
+    .map(|q| StrokePoint::new(q.x, q.y, 1.0))
+    .collect();
+    let shape_fill = ShapeFill {
+        color: ink,
+        pattern,
+    };
+    let g = ink_core::fill::geometry(&probe, &shape_fill, 0.8);
+    let mut mesh = egui::Mesh::default();
+    for &q in &g.polygon {
+        mesh.colored_vertex(egui::pos2(q.x, q.y), fill);
+    }
+    for t in &g.triangles {
+        let idx = |i: usize| u32::try_from(i).unwrap_or(0);
+        mesh.add_triangle(idx(t[0]), idx(t[1]), idx(t[2]));
+    }
+    for q in &g.quads {
+        let b = u32::try_from(mesh.vertices.len()).unwrap_or(0);
+        for &v in q {
+            mesh.colored_vertex(egui::pos2(v.x, v.y), line);
+        }
+        mesh.add_triangle(b, b + 1, b + 2);
+        mesh.add_triangle(b, b + 2, b + 3);
+    }
+    if !mesh.is_empty() {
+        painter.add(egui::Shape::mesh(mesh));
+    }
+    painter.rect_stroke(
+        sq,
+        2.0,
+        egui::Stroke::new(1.2, line),
+        egui::StrokeKind::Middle,
+    );
+    resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ink_core::Point;
+
+    #[test]
+    fn only_closed_shapes_get_a_fill() {
+        let extra = PenExtra {
+            fill: FillPattern::Hatch,
+            fill_opacity: 0.5,
+            ..PenExtra::default()
+        };
+        let style = StrokeStyle::default();
+        let rect = Shape::Polygon {
+            corners: vec![
+                Point::new(0.0, 0.0),
+                Point::new(10.0, 0.0),
+                Point::new(10.0, 10.0),
+            ],
+        };
+        let f = shape_fill(&extra, &rect, &style).unwrap();
+        assert_eq!(f.pattern, FillPattern::Hatch);
+        assert_eq!(f.color.a, 128);
+        let line = Shape::Line {
+            a: Point::new(0.0, 0.0),
+            b: Point::new(10.0, 0.0),
+        };
+        assert!(shape_fill(&extra, &line, &style).is_none());
+        let none = PenExtra::default();
+        assert!(shape_fill(&none, &rect, &style).is_none());
+    }
 }

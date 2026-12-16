@@ -1658,6 +1658,11 @@ impl SchreibApp {
             return;
         }
 
+        if let Some(shape) = &active.shape {
+            let extra = self.settings.pen_extra(active.stroke.style.pen);
+            active.stroke.style.fill =
+                crate::pen_lines::shape_fill(&extra, shape, &active.stroke.style);
+        }
         let Some(page) = self.tab.doc.pages.get_mut(active.page) else {
             return;
         };

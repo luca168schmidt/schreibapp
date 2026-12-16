@@ -29,6 +29,10 @@ pub struct PenExtra {
     pub tip: TipShape,
     /// Gerade-Linie-Stift: jeder Strich wird eine gerade Linie.
     pub straight: bool,
+    /// Füllung erkannter geschlossener Formen.
+    pub fill: ink_core::fill::FillPattern,
+    /// Deckkraft der Füllung `0..=1`.
+    pub fill_opacity: f32,
 }
 
 impl Default for PenExtra {
@@ -38,6 +42,8 @@ impl Default for PenExtra {
             smoothing: 0.4,
             tip: TipShape::Round,
             straight: false,
+            fill: ink_core::fill::FillPattern::None,
+            fill_opacity: 0.35,
         }
     }
 }
@@ -473,7 +479,12 @@ impl Settings {
         };
         if !self.recent_styles.first().is_some_and(|f| same(f, style)) {
             self.recent_styles.retain(|x| !same(x, style));
-            self.recent_styles.insert(0, style.clone());
+            // Füllung gehört zur Form, nicht zum Stift.
+            let style = StrokeStyle {
+                fill: None,
+                ..style.clone()
+            };
+            self.recent_styles.insert(0, style);
             self.recent_styles.truncate(MAX_STYLES);
             changed = true;
         }

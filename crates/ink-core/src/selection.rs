@@ -53,6 +53,13 @@ impl Item {
                     a: s.style.color.a,
                     ..color
                 };
+                // Füllung einer Form wechselt mit, Deckkraft bleibt.
+                if let Some(f) = &mut s.style.fill {
+                    f.color = Rgba {
+                        a: f.color.a,
+                        ..color
+                    };
+                }
                 Self::Stroke(s)
             }
             Self::Image(_) => self.clone(),

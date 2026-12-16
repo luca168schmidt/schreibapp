@@ -11,6 +11,7 @@ pub mod document;
 pub mod edit;
 pub mod erase_session;
 pub mod eraser;
+pub mod fill;
 pub mod geom;
 pub mod history;
 pub mod id;

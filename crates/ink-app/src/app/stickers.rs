@@ -313,6 +313,9 @@ pub(crate) fn paint_preview(
     for it in &s.items {
         match it {
             Item::Stroke(st) => {
+                if let Some(f) = &st.style.fill {
+                    paint_fill(painter, st, f, color(f.color), &to);
+                }
                 let c = color(st.style.color);
                 let width = (st.style.width * k).clamp(0.6, 12.0);
                 let line = |pts: &[ink_core::StrokePoint]| {
@@ -387,6 +390,36 @@ pub(crate) fn paint_preview(
                 }
             }
         }
+    }
+}
+
+/// Füllung einer Form in der Vorschau (gleiche Geometrie wie auf der Seite).
+fn paint_fill(
+    painter: &egui::Painter,
+    st: &ink_core::Stroke,
+    f: &ink_core::fill::ShapeFill,
+    c: egui::Color32,
+    to: &dyn Fn(Point) -> egui::Pos2,
+) {
+    let g = ink_core::fill::geometry(&st.points, f, st.style.width);
+    let mut mesh = egui::Mesh::default();
+    for &p in &g.polygon {
+        mesh.colored_vertex(to(p), c);
+    }
+    for t in &g.triangles {
+        let idx = |i: usize| u32::try_from(i).unwrap_or(0);
+        mesh.add_triangle(idx(t[0]), idx(t[1]), idx(t[2]));
+    }
+    for q in &g.quads {
+        let b = u32::try_from(mesh.vertices.len()).unwrap_or(0);
+        for &p in q {
+            mesh.colored_vertex(to(p), c);
+        }
+        mesh.add_triangle(b, b + 1, b + 2);
+        mesh.add_triangle(b, b + 2, b + 3);
+    }
+    if !mesh.is_empty() {
+        painter.add(egui::Shape::mesh(mesh));
     }
 }
 

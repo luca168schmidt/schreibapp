@@ -36,6 +36,9 @@ pub struct StrokeStyle {
     /// Linienenden (fehlt in älteren Dateien = keine).
     #[serde(default, skip_serializing_if = "LineEnds::is_none")]
     pub ends: LineEnds,
+    /// Füllung geschlossener Formen (fehlt in älteren Dateien = keine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<crate::fill::ShapeFill>,
 }
 
 impl Default for StrokeStyle {
@@ -47,6 +50,7 @@ impl Default for StrokeStyle {
             pressure_sensitivity: 0.7,
             dash: LineDash::Solid,
             ends: LineEnds::None,
+            fill: None,
         }
     }
 }

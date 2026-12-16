@@ -80,6 +80,7 @@ fn line_style_survives_save_and_old_strokes_stay_solid() {
         if let Item::Stroke(s) = item {
             assert_eq!(s.style.dash, LineDash::Solid);
             assert_eq!(s.style.ends, LineEnds::None);
+            assert!(s.style.fill.is_none());
         }
     }
     let mut doc = sample::handwriting(1, 4, 20);
@@ -89,6 +90,10 @@ fn line_style_survives_save_and_old_strokes_stay_solid() {
             if let Item::Stroke(s) = item {
                 s.style.dash = LineDash::DashDot;
                 s.style.ends = LineEnds::DoubleArrow;
+                s.style.fill = Some(ink_core::fill::ShapeFill {
+                    color: ink_core::Rgba::with_alpha(10, 20, 30, 90),
+                    pattern: ink_core::fill::FillPattern::CrossHatch,
+                });
                 n += 1;
             }
         }
