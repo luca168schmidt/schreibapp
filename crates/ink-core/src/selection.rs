@@ -62,6 +62,12 @@ impl Item {
                     a: x.color.a,
                     ..color
                 };
+                // Klebeband zeigt nur seine Fläche: die muss mit umgefärbt werden.
+                if x.tape
+                    && let Some(f) = x.fill
+                {
+                    x.fill = Some(Rgba { a: f.a, ..color });
+                }
                 Self::Text(x)
             }
         }
@@ -1083,5 +1089,18 @@ mod tests {
         assert_eq!(item_at(page, Point::new(30.0, 80.0), 3.0), Some(iid));
         // Text liegt über allem.
         assert_eq!(item_at(page, Point::new(90.0, 50.0), 3.0), Some(tid));
+    }
+
+    #[test]
+    fn recoloring_tape_changes_its_visible_fill() {
+        let tape = crate::document::TextItem::tape_over(
+            Rect::new(Point::ZERO, Point::new(50.0, 10.0)),
+            Rgba::rgb(0x40, 0x80, 0xC0),
+        );
+        let red = Rgba::rgb(200, 0, 0);
+        let Item::Text(t) = Item::Text(tape).recolored(red) else {
+            unreachable!()
+        };
+        assert_eq!(t.fill.map(|f| (f.r, f.g, f.b)), Some((200, 0, 0)));
     }
 }
