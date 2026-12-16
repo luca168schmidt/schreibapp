@@ -22,6 +22,7 @@
 - M12.3 Klebeband + Lernmodus (Lasso-Auswahl → Klebeband-Symbol; antippen deckt auf; ⋯ → Lernen → Alle zudecken/aufdecken).
 - M12.4 Haftnotizen (⋯ → Lernen → Farbe wählen; Text mit dem Text-Werkzeug bearbeiten).
 - M13.1 Export: Seitenbereich als PDF (z. B. „1-3, 5“) und Seite als JPG (⋯ → Exportieren).
+- M13.2 Notizordner als ZIP sichern (Bibliothek → „Als ZIP sichern …“, ohne automatische Backups).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.
