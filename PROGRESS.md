@@ -7,6 +7,7 @@
 - M9.3 Textmarker automatisch gerade (Stift-Popover des Textmarkers, Standard aus).
 - M9.4 Fokusmodus (⋯-Menü oder F11; Esc oder Symbol rechts beendet).
 - M9.5 Leistungsanzeige (Einstellungen → Stift): FPS, Rechenzeit je Frame, Eingabe→Frame-Latenz, Arbeitsspeicher. Dabei die vorher fehlende Checkbox für die Stift-Vorschau nachgetragen.
+- M9.6 Bibliothek sortieren (Name, zuletzt geändert, zuletzt geöffnet; Auswahl neben „Backups“).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

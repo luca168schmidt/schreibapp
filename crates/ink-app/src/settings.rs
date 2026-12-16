@@ -74,6 +74,10 @@ pub struct Settings {
     pub floating_toolbar: bool,
     /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
     pub animations: bool,
+    /// Sortierung der Bibliothek.
+    pub library_sort: LibrarySort,
+    /// Zuletzt geöffnet: Pfad → Unix-Sekunden (für die Sortierung).
+    pub opened_at: std::collections::BTreeMap<String, u64>,
     /// Leistungsanzeige (FPS, Frame-Zeit, Latenz, Speicher) über der Seite.
     pub perf_overlay: bool,
     /// Textmarker-Striche automatisch gerade ziehen.
@@ -87,6 +91,28 @@ pub struct Settings {
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
+}
+
+/// Sortierung der Bibliothek (Ordner stehen immer vorn).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySort {
+    #[default]
+    Name,
+    Modified,
+    Opened,
+}
+
+impl LibrarySort {
+    pub const ALL: [Self; 3] = [Self::Name, Self::Modified, Self::Opened];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Name => "Name",
+            Self::Modified => "Zuletzt geändert",
+            Self::Opened => "Zuletzt geöffnet",
+        }
+    }
 }
 
 /// Erscheinungsbild der Oberfläche.
@@ -200,6 +226,8 @@ impl Default for Settings {
             accent: Rgba::rgb(0x2F, 0x6F, 0xED),
             floating_toolbar: true,
             animations: true,
+            library_sort: LibrarySort::default(),
+            opened_at: std::collections::BTreeMap::new(),
             perf_overlay: false,
             highlighter_straight: false,
             pen_hover_preview: true,
@@ -260,6 +288,21 @@ impl Settings {
             changed = true;
         }
         changed
+    }
+
+    /// Merkt, dass eine Notiz gerade geöffnet wurde (höchstens 300 Einträge).
+    pub fn mark_opened(&mut self, path: &Path) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        self.opened_at.insert(path.to_string_lossy().into_owned(), now);
+        if self.opened_at.len() > 300 {
+            let mut v: Vec<(String, u64)> =
+                self.opened_at.iter().map(|(k, t)| (k.clone(), *t)).collect();
+            v.sort_by_key(|(_, t)| std::cmp::Reverse(*t));
+            v.truncate(300);
+            self.opened_at = v.into_iter().collect();
+        }
     }
 
     /// Fügt eine Favoriten-Farbe hinzu (ohne Duplikate). Gibt `true` zurück, wenn sie neu war.

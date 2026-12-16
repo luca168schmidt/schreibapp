@@ -640,6 +640,8 @@ impl SchreibApp {
         match ink_format::load_marked(path) {
             Ok((doc, marker)) => {
                 self.add_tab(doc, path.to_path_buf(), marker);
+                self.settings.mark_opened(path);
+                self.settings_changed();
             }
             Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
         }

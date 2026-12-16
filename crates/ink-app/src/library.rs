@@ -161,6 +161,38 @@ pub(crate) fn list(dir: &Path) -> std::io::Result<Vec<Entry>> {
     Ok(out)
 }
 
+/// Sortiert die Einträge: Ordner zuerst (nach Name), dann Notizen nach `sort`
+/// (Datum: neueste zuerst; ohne Datum ans Ende, dann nach Name).
+pub(crate) fn sort_entries(
+    entries: &mut [Entry],
+    sort: crate::settings::LibrarySort,
+    opened: &std::collections::BTreeMap<String, u64>,
+) {
+    use crate::settings::LibrarySort;
+    use std::cmp::Reverse;
+    let name = |e: &Entry| e.name.to_lowercase();
+    entries.sort_by(|a, b| {
+        b.is_dir.cmp(&a.is_dir).then_with(|| {
+            if a.is_dir {
+                return name(a).cmp(&name(b));
+            }
+            let key = |e: &Entry| -> Option<u64> {
+                match sort {
+                    LibrarySort::Name => None,
+                    LibrarySort::Modified => e
+                        .modified
+                        .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs()),
+                    LibrarySort::Opened => opened.get(&e.path.to_string_lossy().into_owned()).copied(),
+                }
+            };
+            Reverse(key(a))
+                .cmp(&Reverse(key(b)))
+                .then_with(|| name(a).cmp(&name(b)))
+        })
+    });
+}
+
 /// Benennt eine Notiz oder einen Ordner um (gleicher Ordner).
 pub(crate) fn rename(path: &Path, new_name: &str) -> std::io::Result<PathBuf> {
     let name = sanitize_name(new_name).ok_or_else(|| std::io::Error::other("Ungültiger Name"))?;
@@ -459,13 +491,26 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 {
                     app.settings_changed();
                 }
+                ui.weak("·");
+                let before = app.settings.library_sort;
+                egui::ComboBox::from_id_salt("bibliothek-sortierung")
+                    .selected_text(format!("Sortieren: {}", before.label()))
+                    .show_ui(ui, |ui| {
+                        for s in crate::settings::LibrarySort::ALL {
+                            ui.selectable_value(&mut app.settings.library_sort, s, s.label());
+                        }
+                    });
+                if app.settings.library_sort != before {
+                    app.settings_changed();
+                }
             });
             ui.add_space(10.0);
             if let Some(e) = &app.library.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
 
-            let entries = app.library.entries.clone();
+            let mut entries = app.library.entries.clone();
+            sort_entries(&mut entries, app.settings.library_sort, &app.settings.opened_at);
             if entries.is_empty() {
                 ui.add_space(20.0);
                 ui.label("Hier ist noch nichts. „+ Neue Notiz“ legt eine an, oder zieh eine PDF ins Fenster.");
@@ -839,5 +884,29 @@ mod tests {
             assert_ne!(a, b);
             assert_eq!(thumb_cache_file(p, Some(t0)), Some(a));
         }
+    }
+
+    #[test]
+    fn sorting_keeps_folders_first() {
+        use crate::settings::LibrarySort;
+        use std::time::{Duration, UNIX_EPOCH};
+        let e = |name: &str, dir: bool, secs: u64| Entry {
+            path: PathBuf::from(format!("/x/{name}")),
+            name: name.to_owned(),
+            is_dir: dir,
+            modified: Some(UNIX_EPOCH + Duration::from_secs(secs)),
+        };
+        let mut v = vec![e("b", false, 10), e("Z", true, 0), e("a", false, 5), e("c", false, 30)];
+        sort_entries(&mut v, LibrarySort::Name, &Default::default());
+        let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Z", "a", "b", "c"]);
+        sort_entries(&mut v, LibrarySort::Modified, &Default::default());
+        let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Z", "c", "b", "a"]);
+        let mut opened = std::collections::BTreeMap::new();
+        opened.insert("/x/a".to_owned(), 99);
+        sort_entries(&mut v, LibrarySort::Opened, &opened);
+        let names: Vec<&str> = v.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["Z", "a", "b", "c"]);
     }
 }
