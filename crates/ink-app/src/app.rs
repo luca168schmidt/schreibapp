@@ -1455,6 +1455,11 @@ impl SchreibApp {
                 self.settings.smoothing,
                 self.units_per_screen_pt(),
             );
+            if self.settings.highlighter_straight
+                && active.stroke.style.pen == ink_core::PenKind::Highlighter
+            {
+                active.stroke.points = ink_core::shapes::straighten(&active.stroke.points, 2.0);
+            }
         }
 
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.

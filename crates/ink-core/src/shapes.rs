@@ -183,6 +183,36 @@ fn is_rectangle(c: &[Point]) -> bool {
         && (0..4).all(|i| (angle_at(c[(i + 3) % 4], c[i], c[(i + 1) % 4]) - 90.0).abs() < 1.0)
 }
 
+/// Gerade Variante eines Strichs (z. B. für den Textmarker): Linie vom ersten
+/// zum letzten Punkt mit gleichmäßigen Zwischenpunkten (Abstand `step`) und
+/// mittlerem Druck. Kürzer als `step` oder weniger als zwei Punkte: unverändert.
+#[must_use]
+pub fn straighten(points: &[crate::stroke::StrokePoint], step: f32) -> Vec<crate::stroke::StrokePoint> {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return points.to_vec();
+    };
+    let a = first.pos();
+    let b = last.pos();
+    let len = (b - a).length();
+    if points.len() < 2 || len < step.max(0.01) {
+        return points.to_vec();
+    }
+    let pressure = points.iter().map(|p| p.pressure).sum::<f32>() / points.len() as f32;
+    let n = ((len / step.max(0.01)).ceil() as usize).max(1);
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let p = a + (b - a) * t;
+            let mut q = *first;
+            q.x = p.x;
+            q.y = p.y;
+            q.pressure = pressure;
+            q.t_ms = first.t_ms + ((last.t_ms.saturating_sub(first.t_ms)) as f32 * t) as u32;
+            q
+        })
+        .collect()
+}
+
 /// Erkennt eine Form; `None`, wenn nichts gut genug passt.
 #[must_use]
 pub fn recognize(raw: &[Point], tolerance: f32) -> Option<Shape> {
@@ -720,5 +750,26 @@ mod tests {
             head: 20.0,
         };
         assert!(a.to_points(2.0).iter().all(|p| p.x <= 100.0 + 1e-3));
+    }
+
+    #[test]
+    fn straighten_makes_exact_line() {
+        use crate::stroke::StrokePoint;
+        let pts: Vec<StrokePoint> = (0..50)
+            .map(|i| StrokePoint::new(i as f32 * 2.0, (i as f32 * 0.7).sin() * 3.0, 0.4 + (i % 3) as f32 * 0.1))
+            .collect();
+        let out = straighten(&pts, 2.0);
+        let a = out[0].pos();
+        let b = out[out.len() - 1].pos();
+        assert_eq!(a, pts[0].pos());
+        assert_eq!(b, pts[49].pos());
+        let dir = (b - a) * (1.0 / (b - a).length());
+        for p in &out {
+            let v = p.pos() - a;
+            let cross = v.x * dir.y - v.y * dir.x;
+            assert!(cross.abs() < 1e-3);
+        }
+        let short = straighten(&pts[..1], 2.0);
+        assert_eq!(short.len(), 1);
     }
 }

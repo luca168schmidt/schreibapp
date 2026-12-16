@@ -300,6 +300,15 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
             ui.end_row();
         });
+    if app.settings.active_pen == PenKind::Highlighter {
+        changed |= ui
+            .checkbox(
+                &mut app.settings.highlighter_straight,
+                "Automatisch gerade",
+            )
+            .on_hover_text("Textmarker-Striche werden beim Absetzen zu einer geraden Linie")
+            .changed();
+    }
     if changed {
         app.settings_changed();
     }
@@ -341,7 +350,8 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let count = app.stickers.list.as_ref().map_or(0, Vec::len);
     if count == 0 {
         ui.weak(
-            "Noch keine Sticker. Mit dem Lasso etwas auswählen und              auf den Stern tippen, um es hier abzulegen.",
+            "Noch keine Sticker. Mit dem Lasso etwas auswählen und \
+             auf den Stern mit Plus tippen, um es hier abzulegen.",
         );
         return;
     }

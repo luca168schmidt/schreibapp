@@ -4,6 +4,7 @@
 - Teil 1: Design modernisiert (siehe DECISIONS.md).
 - M9.1 Zuletzt verwendete Farben und Stifte (Farb-Popover „Zuletzt verwendet“, Stift-Popover „Zuletzt benutzt“).
 - M9.2 Stift-Vorschau beim Schweben (abschaltbar unter Einstellungen → Stift).
+- M9.3 Textmarker automatisch gerade (Stift-Popover des Textmarkers, Standard aus).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.
