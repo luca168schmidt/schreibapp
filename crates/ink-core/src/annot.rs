@@ -251,6 +251,118 @@ pub fn collect(doc: &Document) -> Vec<Annotation> {
     out
 }
 
+/// Ausgabeformat des Anmerkungs-Exports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExportFormat {
+    Txt,
+    Csv,
+    Markdown,
+}
+
+impl ExportFormat {
+    pub const ALL: [Self; 3] = [Self::Txt, Self::Csv, Self::Markdown];
+
+    #[must_use]
+    pub const fn extension(self) -> &'static str {
+        match self {
+            Self::Txt => "txt",
+            Self::Csv => "csv",
+            Self::Markdown => "md",
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Txt => "Text (TXT)",
+            Self::Csv => "Tabelle (CSV)",
+            Self::Markdown => "Markdown",
+        }
+    }
+}
+
+/// Text eines Eintrags in einer Zeile (Zeilenumbrüche → Leerzeichen).
+fn one_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Exportiert die Anmerkungen. CSV: Semikolon getrennt (deutsches Excel),
+/// Felder in Anführungszeichen, UTF-8 mit BOM.
+#[must_use]
+pub fn export(title: &str, list: &[Annotation], format: ExportFormat) -> String {
+    let mut out = String::new();
+    match format {
+        ExportFormat::Txt => {
+            out.push_str(&format!("Anmerkungen – {title}\n"));
+            let mut last = None;
+            for a in list {
+                if last != Some(a.page) {
+                    out.push_str(&format!("\nSeite {}\n", a.page + 1));
+                    last = Some(a.page);
+                }
+                let text = one_line(&a.text);
+                if text.is_empty() {
+                    out.push_str(&format!("  [{}]\n", a.kind.label()));
+                } else {
+                    out.push_str(&format!("  [{}] {text}\n", a.kind.label()));
+                }
+            }
+        }
+        ExportFormat::Csv => {
+            out.push('\u{FEFF}');
+            out.push_str("Seite;Art;Text\r\n");
+            let field = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+            for a in list {
+                out.push_str(&format!(
+                    "{};{};{}\r\n",
+                    a.page + 1,
+                    field(a.kind.label()),
+                    field(&one_line(&a.text))
+                ));
+            }
+        }
+        ExportFormat::Markdown => {
+            out.push_str(&format!("# Anmerkungen – {}\n", md_escape(title)));
+            let mut last = None;
+            for a in list {
+                if last != Some(a.page) {
+                    out.push_str(&format!("\n## Seite {}\n\n", a.page + 1));
+                    last = Some(a.page);
+                }
+                let text = md_escape(&one_line(&a.text));
+                let line = match a.kind {
+                    AnnotationKind::Bookmark => format!("- **Lesezeichen:** {text}"),
+                    AnnotationKind::PageMark(m) => format!("- **Seite: {}**", m.label()),
+                    AnnotationKind::Markup(MarkupKind::Highlight) => format!("- =={text}=="),
+                    AnnotationKind::Markup(MarkupKind::Strikeout) => format!("- ~~{text}~~"),
+                    AnnotationKind::Markup(MarkupKind::Underline | MarkupKind::Squiggly) => {
+                        format!("- <u>{text}</u>")
+                    }
+                    AnnotationKind::Note => format!("- > {text}"),
+                };
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+    }
+    out
+}
+
+/// Markdown-Sonderzeichen entschärfen, damit PDF-Text nicht als Formatierung gilt.
+fn md_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '`' | '[' | ']' | '#' | '<' | '>' | '=' | '~' | '|'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -369,6 +481,33 @@ mod tests {
         // Zwei Zeilen einer Markierung = ein Eintrag mit dem ganzen Text.
         assert_eq!(list[3].text, "Hallo\nWelt");
         assert_eq!(list[4].text, "Merken!");
+    }
+
+    #[test]
+    fn export_formats() {
+        let doc = doc_with_markup();
+        let list = collect(&doc);
+        let txt = export("Skript", &list, ExportFormat::Txt);
+        assert!(txt.starts_with("Anmerkungen – Skript\n"));
+        assert!(txt.contains("\nSeite 1\n  [Lesezeichen] Einleitung\n"));
+        assert!(txt.contains("\nSeite 2\n  [Prüfungsrelevant]\n"));
+        assert!(txt.contains("  [Markiert] Hallo Welt\n"));
+        assert!(txt.contains("  [Notiz] Merken!\n"));
+
+        let csv = export("Skript", &list, ExportFormat::Csv);
+        assert!(csv.starts_with("\u{FEFF}Seite;Art;Text\r\n"));
+        assert!(csv.contains("2;\"Unterstrichen\";\"oben \"\"zitiert\"\"; ja\"\r\n"));
+        assert!(csv.contains("2;\"Markiert\";\"Hallo Welt\"\r\n"));
+        assert_eq!(csv.matches("\r\n").count(), list.len() + 1);
+
+        let md = export("Skript", &list, ExportFormat::Markdown);
+        assert!(md.starts_with("# Anmerkungen – Skript\n"));
+        assert!(md.contains("\n## Seite 2\n\n"));
+        assert!(md.contains("- ==Hallo Welt==\n"));
+        assert!(md.contains("- <u>oben \"zitiert\"; ja</u>\n"));
+        assert!(md.contains("- > Merken!\n"));
+        assert!(md.contains("- **Lesezeichen:** Einleitung\n"));
+        assert_eq!(md_escape("a*b_[c]"), "a\\*b\\_\\[c\\]");
     }
 
     #[test]

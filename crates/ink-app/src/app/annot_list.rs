@@ -3,7 +3,7 @@
 //! anklickbar. Die Liste selbst sammelt `ink_core::annot::collect`.
 
 use super::SchreibApp;
-use ink_core::annot::{self, Annotation, AnnotationKind};
+use ink_core::annot::{self, Annotation, AnnotationKind, ExportFormat};
 use std::time::{Duration, Instant};
 
 /// Wie oft die Liste bei offener Leiste höchstens neu gesammelt wird.
@@ -39,6 +39,24 @@ impl SchreibApp {
         // Solange die Leiste offen ist, Änderungen am Dokument nachziehen.
         ui.ctx().request_repaint_after(REFRESH);
         let mut jump: Option<usize> = None;
+        let mut export: Option<ExportFormat> = None;
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{} Einträge", self.annot_list.cache.len())).small(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(egui::RichText::new("Exportieren").small(), |ui| {
+                    for f in ExportFormat::ALL {
+                        if ui.button(f.label()).clicked() {
+                            export = Some(f);
+                            ui.close();
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Anmerkungen und markierte Texte als Datei speichern");
+            });
+        });
         egui::ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
@@ -64,6 +82,39 @@ impl SchreibApp {
             });
         if let Some(page) = jump {
             self.scroll_to_page(page);
+        }
+        if let Some(f) = export {
+            self.export_annotations(f);
+        }
+    }
+
+    /// Anmerkungen als TXT/CSV/Markdown speichern (Dateidialog).
+    pub(crate) fn export_annotations(&mut self, format: ExportFormat) {
+        let list = annot::collect(&self.tab.doc);
+        if list.is_empty() {
+            self.set_status("Dieses Dokument hat noch keine Anmerkungen", false);
+            return;
+        }
+        let ext = format.extension();
+        let Some(mut path) = self
+            .file_dialog()
+            .add_filter(format.label(), &[ext])
+            .set_file_name(format!("{} – Anmerkungen.{ext}", self.tab.doc.title))
+            .save_file()
+        else {
+            return;
+        };
+        self.remember_dir(&path);
+        if path.extension().is_none() {
+            path.set_extension(ext);
+        }
+        let text = annot::export(&self.tab.doc.title, &list, format);
+        match std::fs::write(&path, text) {
+            Ok(()) => self.set_status(
+                format!("{} Anmerkungen exportiert: {}", list.len(), path.display()),
+                false,
+            ),
+            Err(e) => self.set_status(format!("Export fehlgeschlagen: {e}"), true),
         }
     }
 }
