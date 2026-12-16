@@ -11,6 +11,7 @@ mod stickers;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
+mod timer;
 
 use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::{PreviewMode, Settings, Tool};
@@ -273,6 +274,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    pub(crate) timer: Option<timer::ExamTimer>,
+    pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
     pub(crate) page_filter: Option<ink_core::document::PageMark>,
     pub(crate) palette: Option<palette::Palette>,
@@ -389,6 +392,8 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            timer: None,
+            timer_custom_min: 20,
             page_filter: None,
             palette: None,
             title_theme: None,

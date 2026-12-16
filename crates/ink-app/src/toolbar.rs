@@ -219,6 +219,11 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 }
             }
             crate::pages_ui::page_menu(app, ui);
+            if app.timer.is_some() {
+                ui.add_space(6.0);
+                app.timer_widget(ui);
+                ui.add_space(6.0);
+            }
             let zoom = ui
                 .add(
                     egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false),
@@ -588,6 +593,9 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         close = true;
         app.toggle_presentation(&ctx);
+    }
+    if app.timer_menu(ui) {
+        close = true;
     }
     pdf_menu(app, ui, &mut close);
     ui.separator();
