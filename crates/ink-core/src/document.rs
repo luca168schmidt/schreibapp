@@ -406,12 +406,46 @@ impl Default for Layer {
     }
 }
 
+/// Lern-Markierung einer Seite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PageMark {
+    Important,
+    Unclear,
+    Exam,
+}
+
+impl PageMark {
+    pub const ALL: [Self; 3] = [Self::Important, Self::Unclear, Self::Exam];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Important => "Wichtig",
+            Self::Unclear => "Unklar",
+            Self::Exam => "Prüfungsrelevant",
+        }
+    }
+
+    #[must_use]
+    pub const fn color(self) -> crate::color::Rgba {
+        match self {
+            Self::Important => crate::color::Rgba::rgb(0xE5, 0x39, 0x35),
+            Self::Unclear => crate::color::Rgba::rgb(0xF5, 0x9E, 0x0B),
+            Self::Exam => crate::color::Rgba::rgb(0x7C, 0x4D, 0xFF),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Page {
     pub id: PageId,
     pub size: PageSize,
     pub background: Background,
     pub layers: Vec<Layer>,
+    /// Lern-Markierungen (sortiert, ohne Doppelte).
+    #[serde(default)]
+    pub marks: Vec<PageMark>,
 }
 
 impl Default for Page {
@@ -428,6 +462,7 @@ impl Page {
             size,
             background,
             layers: vec![Layer::default()],
+            marks: Vec::new(),
         }
     }
 

@@ -273,6 +273,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
+    pub(crate) page_filter: Option<ink_core::document::PageMark>,
     pub(crate) palette: Option<palette::Palette>,
     /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
     title_theme: Option<egui::Theme>,
@@ -387,6 +389,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            page_filter: None,
             palette: None,
             title_theme: None,
             settings_dialog: None,

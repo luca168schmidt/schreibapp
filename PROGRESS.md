@@ -16,6 +16,7 @@
 - M11.1 Selektiver Radierer (Radierer-Popover → Erfasst: Alles / Nur Schrift / Nur Textmarker).
 - M11.2 Lasso als Rechteck und mit Filter (Lasso-Symbol erneut antippen: Freihand/Rechteck, Erfasst: Alles/Schrift/Textmarker/Text/Bilder).
 - M11.3 Pipette (Farb-Popover „+“ → Pipette, dann auf Strich/Text/Bild tippen; Esc bricht ab).
+- M11.4 Befehlspalette (Strg+K oder ⋯ → Befehl suchen …).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

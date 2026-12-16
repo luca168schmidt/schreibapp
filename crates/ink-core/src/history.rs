@@ -53,6 +53,12 @@ pub enum Change {
         old: PageSize,
         new: PageSize,
     },
+    /// Ändert die Lern-Markierungen einer Seite.
+    SetPageMarks {
+        page: PageId,
+        old: Vec<crate::document::PageMark>,
+        new: Vec<crate::document::PageMark>,
+    },
 }
 
 impl Change {
@@ -106,6 +112,11 @@ impl Change {
                 old: new,
                 new: old,
             },
+            Self::SetPageMarks { page, old, new } => Self::SetPageMarks {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
@@ -118,7 +129,7 @@ impl Change {
             | Self::SetBackground { page, .. }
             | Self::SetPageSize { page, .. } => Some(*page),
             Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
-            Self::MovePage { .. } => None,
+            Self::MovePage { .. } | Self::SetPageMarks { .. } => None,
         }
     }
 
@@ -162,6 +173,10 @@ impl Change {
             }
             Self::SetPageSize { page, new, .. } => {
                 Self::page_mut(doc, *page)?.size = *new;
+                return Ok(());
+            }
+            Self::SetPageMarks { page, new, .. } => {
+                Self::page_mut(doc, *page)?.marks.clone_from(new);
                 return Ok(());
             }
         };

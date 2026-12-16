@@ -125,6 +125,9 @@ struct PageMeta {
     #[serde(default)]
     background: Background,
     layers: Vec<LayerMeta>,
+    /// Lern-Markierungen (ältere Dateien: keine; ältere Programme ignorieren das Feld).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<ink_core::document::PageMark>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -199,6 +202,7 @@ pub fn write_marked<W: Write + Seek>(
                 id: p.id,
                 size: p.size,
                 background: p.background.clone(),
+                marks: p.marks.clone(),
                 layers: p
                     .layers
                     .iter()
@@ -339,6 +343,7 @@ fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)
             size: pm.size,
             background: pm.background,
             layers,
+            marks: pm.marks,
         });
     }
 
@@ -478,6 +483,14 @@ mod tests {
     #[test]
     fn roundtrip_in_memory() {
         let doc = sample_doc();
+        assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_keeps_page_marks() {
+        use ink_core::document::PageMark;
+        let mut doc = sample_doc();
+        doc.pages[0].marks = vec![PageMark::Important, PageMark::Exam];
         assert_eq!(roundtrip(&doc), doc);
     }
 

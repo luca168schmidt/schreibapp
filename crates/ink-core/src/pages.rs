@@ -253,6 +253,36 @@ pub fn set_size(doc: &Document, pages: &[usize], size: PageSize) -> Transaction 
     )
 }
 
+/// Markierung auf den Seiten `pages` umschalten: Haben alle sie schon, wird sie entfernt,
+/// sonst bei allen gesetzt. `None`, wenn sich nichts ändert.
+#[must_use]
+pub fn toggle_mark(
+    doc: &Document,
+    pages: &[usize],
+    mark: crate::document::PageMark,
+) -> Option<Transaction> {
+    let targets: Vec<&Page> = pages.iter().filter_map(|&i| doc.pages.get(i)).collect();
+    let all = !targets.is_empty() && targets.iter().all(|p| p.marks.contains(&mark));
+    let changes: Vec<Change> = targets
+        .into_iter()
+        .filter_map(|p| {
+            let mut new = p.marks.clone();
+            if all {
+                new.retain(|m| *m != mark);
+            } else if !new.contains(&mark) {
+                new.push(mark);
+                new.sort();
+            }
+            (new != p.marks).then(|| Change::SetPageMarks {
+                page: p.id,
+                old: p.marks.clone(),
+                new,
+            })
+        })
+        .collect();
+    (!changes.is_empty()).then(|| Transaction::new(changes))
+}
+
 /// Unterster Inhalt der Seite (Punkt), 0 bei leerer Seite.
 #[must_use]
 pub fn content_bottom(page: &Page) -> f32 {
@@ -555,5 +585,26 @@ mod tests {
         let fresh = blank_like(Some(&d.pages[1]));
         assert!(fresh.background.pdf().is_none());
         assert_eq!(fresh.size, d.pages[1].size);
+    }
+
+    #[test]
+    fn marks_toggle_and_undo() {
+        use crate::document::PageMark;
+        let mut doc = doc3();
+        let mut h = History::default();
+        let tx = toggle_mark(&doc, &[0, 2], PageMark::Exam).unwrap_or_else(|| panic!("Änderung"));
+        h.execute(&mut doc, tx).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.pages[0].marks, [PageMark::Exam]);
+        assert!(doc.pages[1].marks.is_empty());
+        // Teilweise markiert → alle markieren; dann alle markiert → entfernen.
+        let tx = toggle_mark(&doc, &[0, 1], PageMark::Exam).unwrap_or_else(|| panic!("Änderung"));
+        h.execute(&mut doc, tx).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(doc.pages[1].marks, [PageMark::Exam]);
+        let tx =
+            toggle_mark(&doc, &[0, 1, 2], PageMark::Exam).unwrap_or_else(|| panic!("Änderung"));
+        h.execute(&mut doc, tx).unwrap_or_else(|e| panic!("{e}"));
+        assert!(doc.pages.iter().all(|p| p.marks.is_empty()));
+        assert!(matches!(h.undo(&mut doc), Some(Ok(_))));
+        assert!(doc.pages.iter().all(|p| p.marks == [PageMark::Exam]));
     }
 }

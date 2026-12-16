@@ -3,6 +3,7 @@
 use crate::app::SchreibApp;
 use crate::toolbar::{swatch, to_color32};
 use egui::{Painter, PopupCloseBehavior, Pos2, Rect, Sense, Vec2};
+use ink_core::document::PageMark;
 use ink_core::pages;
 use ink_core::paper::{PaperKind, PaperMark, PaperTemplate};
 use ink_core::{PageSize, Rgba};
@@ -94,6 +95,10 @@ enum PageAction {
         from: usize,
         to: usize,
     },
+    ToggleMark {
+        pages: Vec<usize>,
+        mark: PageMark,
+    },
 }
 
 fn run(app: &mut SchreibApp, action: PageAction) {
@@ -153,6 +158,11 @@ fn run(app: &mut SchreibApp, action: PageAction) {
             }
             None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
         },
+        PageAction::ToggleMark { pages, mark } => {
+            if let Some(tx) = pages::toggle_mark(&app.tab.doc, &pages, mark) {
+                app.apply(tx, "Seite markieren");
+            }
+        }
         PageAction::Move { from, to } => {
             if let Some(tx) = pages::move_to(&app.tab.doc, from, to) {
                 app.apply(tx, "Seite verschieben");
@@ -207,6 +217,20 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
         }
     });
+    ui.horizontal(|ui| {
+        let current = app.page_filter.map_or("Alle Seiten", PageMark::label);
+        egui::ComboBox::from_id_salt("seitenfilter")
+            .selected_text(egui::RichText::new(current).small())
+            .width(ui.available_width() - 8.0)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut app.page_filter, None, "Alle Seiten");
+                for m in PageMark::ALL {
+                    ui.selectable_value(&mut app.page_filter, Some(m), m.label());
+                }
+            })
+            .response
+            .on_hover_text("Nur markierte Seiten zeigen");
+    });
     let selected = app.tab.page_selection.len();
     if selected > 0 {
         ui.label(format!("{selected} ausgewählt"));
@@ -233,6 +257,11 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 let Some(page) = app.tab.doc.pages.get(i) else {
                     break;
                 };
+                if let Some(f) = app.page_filter
+                    && !page.marks.contains(&f)
+                {
+                    continue;
+                }
                 let (w, h) = page.size.dimensions();
                 let endless = matches!(page.size, PageSize::Endless { .. });
                 let in_selection = app.tab.page_selection.contains(&page.id);
@@ -323,6 +352,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
                     };
                     painter.rect_stroke(rect, 1.0, stroke, egui::StrokeKind::Outside);
+                    // Lern-Markierungen als farbige Fähnchen am linken Rand.
+                    if let Some(page) = app.tab.doc.pages.get(i) {
+                        for (k, m) in page.marks.iter().enumerate() {
+                            let y = rect.min.y + 6.0 + k as f32 * 12.0;
+                            let flag = Rect::from_min_size(
+                                Pos2::new(rect.min.x - 4.0, y),
+                                Vec2::new(10.0, 8.0),
+                            );
+                            painter.rect_filled(flag, 2.0, to_color32(m.color()));
+                        }
+                    }
                     if in_selection {
                         let c = Pos2::new(rect.max.x - 10.0, rect.min.y + 10.0);
                         painter.circle_filled(c, 8.0, ui.visuals().selection.bg_fill);
@@ -390,6 +430,23 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                     if ui.button("Duplizieren").clicked() {
                         action = Some(PageAction::Duplicate(i));
+                    }
+                    ui.separator();
+                    let marks = app
+                        .tab
+                        .doc
+                        .pages
+                        .get(i)
+                        .map(|p| p.marks.clone())
+                        .unwrap_or_default();
+                    for m in PageMark::ALL {
+                        let mut on = marks.contains(&m);
+                        if ui.checkbox(&mut on, m.label()).clicked() {
+                            action = Some(PageAction::ToggleMark {
+                                pages: vec![i],
+                                mark: m,
+                            });
+                        }
                     }
                     ui.separator();
                     if ui
@@ -491,6 +548,30 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 ui.label(format!("Seite {} von {n}", cur + 1));
             }
             ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
+            ui.separator();
+            ui.strong("Markieren");
+            ui.horizontal_wrapped(|ui| {
+                let sel = app.selected_indices();
+                let pages = if sel.is_empty() { vec![cur] } else { sel };
+                let marks = app
+                    .tab
+                    .doc
+                    .pages
+                    .get(cur)
+                    .map(|p| p.marks.clone())
+                    .unwrap_or_default();
+                for m in PageMark::ALL {
+                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                    ui.painter()
+                        .circle_filled(dot.center(), 5.0, to_color32(m.color()));
+                    if ui.selectable_label(marks.contains(&m), m.label()).clicked() {
+                        action = Some(PageAction::ToggleMark {
+                            pages: pages.clone(),
+                            mark: m,
+                        });
+                    }
+                }
+            });
             ui.separator();
             ui.strong("Vorlage");
             ui.horizontal_wrapped(|ui| {
