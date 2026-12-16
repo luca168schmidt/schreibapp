@@ -9,6 +9,7 @@ mod lasso;
 mod learn;
 mod menus;
 mod palette;
+mod palette_file;
 mod pipette;
 mod ruler;
 mod settings_ui;

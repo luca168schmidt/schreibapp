@@ -148,6 +148,10 @@ impl SchreibApp {
                     pen_options(self, ui);
                     ui.add_space(10.0);
 
+                    ui.label(egui::RichText::new("Farbpalette").strong());
+                    super::palette_file::palette_row(self, ui);
+                    ui.add_space(10.0);
+
                     ui.label(egui::RichText::new("Finger").strong());
                     if ui
                         .checkbox(

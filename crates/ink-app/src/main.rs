@@ -8,6 +8,7 @@ mod assoc;
 mod canvas;
 mod docfile;
 mod filelock;
+mod gpl;
 mod images;
 mod instance;
 mod latency;
