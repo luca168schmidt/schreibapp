@@ -129,6 +129,9 @@ struct PageMeta {
     /// Lern-Markierungen (ältere Dateien: keine; ältere Programme ignorieren das Feld).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     marks: Vec<ink_core::document::PageMark>,
+    /// Seitentitel (Inhaltsverzeichnis); ältere Programme ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -204,6 +207,7 @@ pub fn write_marked<W: Write + Seek>(
                 size: p.size,
                 background: p.background.clone(),
                 marks: p.marks.clone(),
+                title: p.title.clone(),
                 layers: p
                     .layers
                     .iter()
@@ -345,6 +349,7 @@ fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)
             background: pm.background,
             layers,
             marks: pm.marks,
+            title: pm.title,
         });
     }
 
@@ -492,6 +497,7 @@ mod tests {
         use ink_core::document::PageMark;
         let mut doc = sample_doc();
         doc.pages[0].marks = vec![PageMark::Important, PageMark::Exam];
+        doc.pages[0].title = "Kapitel 1: Ohm".to_owned();
         assert_eq!(roundtrip(&doc), doc);
     }
 

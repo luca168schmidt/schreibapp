@@ -513,6 +513,9 @@ pub struct Page {
     /// Lern-Markierungen (sortiert, ohne Doppelte).
     #[serde(default)]
     pub marks: Vec<PageMark>,
+    /// Seitentitel fürs Inhaltsverzeichnis (leer = kein Eintrag).
+    #[serde(default)]
+    pub title: String,
 }
 
 impl Default for Page {
@@ -530,6 +533,7 @@ impl Page {
             background,
             layers: vec![Layer::default()],
             marks: Vec::new(),
+            title: String::new(),
         }
     }
 

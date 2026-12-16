@@ -289,6 +289,9 @@ pub struct SchreibApp {
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
     pub(crate) page_filter: Option<ink_core::document::PageMark>,
+    /// Eingabepuffer für den Seitentitel im Seitenmenü (und ob er gerade bearbeitet wird).
+    pub(crate) title_buf: String,
+    pub(crate) title_editing: bool,
     pub(crate) palette: Option<palette::Palette>,
     /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
     title_theme: Option<egui::Theme>,
@@ -411,6 +414,8 @@ impl SchreibApp {
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
+            title_buf: String::new(),
+            title_editing: false,
             palette: None,
             title_theme: None,
             settings_dialog: None,

@@ -89,6 +89,7 @@ enum PageAction {
     CopySelection,
     Copy(usize),
     Paste(usize),
+    SetTitle(usize, String),
     DeleteSelection,
     ClearSelection,
     InsertAt(usize),
@@ -135,6 +136,11 @@ fn run(app: &mut SchreibApp, action: PageAction) {
                 let n = sel.len();
                 app.apply(tx, "Seiten duplizieren");
                 app.set_status(format!("{n} Seite(n) dupliziert"), false);
+            }
+        }
+        PageAction::SetTitle(i, title) => {
+            if let Some(tx) = pages::set_title(&app.tab.doc, i, &title) {
+                app.apply(tx, "Seitentitel");
             }
         }
         PageAction::CopySelection => {
@@ -244,6 +250,23 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     });
     ui.horizontal(|ui| {
+        let toc: Vec<(usize, String)> = pages::table_of_contents(&app.tab.doc)
+            .into_iter()
+            .map(|(i, t)| (i, t.to_owned()))
+            .collect();
+        ui.menu_button(egui::RichText::new("Inhalt").small(), |ui| {
+            if toc.is_empty() {
+                ui.weak("Noch keine Seitentitel.\nTitel im Seitenmenü vergeben.");
+            }
+            for (i, t) in &toc {
+                if ui.button(format!("{}  {t}", i + 1)).clicked() {
+                    action = Some(PageAction::Show(*i));
+                    ui.close();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Inhaltsverzeichnis (Seiten mit Titel)");
         let current = app.page_filter.map_or("Alle Seiten", PageMark::label);
         egui::ComboBox::from_id_salt("seitenfilter")
             .selected_text(egui::RichText::new(current).small())
@@ -417,10 +440,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             egui::Stroke::new(3.0, ui.visuals().selection.bg_fill),
                         );
                     }
-                    let label = if endless {
-                        format!("{} · endlos", i + 1)
-                    } else {
-                        format!("{}", i + 1)
+                    let title = app
+                        .tab
+                        .doc
+                        .pages
+                        .get(i)
+                        .map(|p| short_title(&p.title))
+                        .unwrap_or_default();
+                    let label = match (endless, title.is_empty()) {
+                        (true, true) => format!("{} · endlos", i + 1),
+                        (_, false) => format!("{} · {title}", i + 1),
+                        (false, true) => format!("{}", i + 1),
                     };
                     painter.text(
                         Pos2::new(outer.center().x, rect.max.y + 11.0),
@@ -566,6 +596,17 @@ fn spacing_choices(kind: PaperKind) -> &'static [f32] {
     }
 }
 
+/// Seitentitel für die Seitenleiste kürzen.
+fn short_title(t: &str) -> String {
+    const MAX: usize = 14;
+    if t.chars().count() > MAX {
+        let s: String = t.chars().take(MAX - 1).collect();
+        format!("{s}…")
+    } else {
+        t.to_owned()
+    }
+}
+
 /// Menü „Seite“: Vorlage, Abstand, Farben, Format (für die aktuelle oder alle
 /// Seiten, jederzeit änderbar) und Seitenaktionen.
 pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
@@ -578,19 +619,36 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     };
     let tpl = page.background.template().clone();
     let size = page.size;
+    let page_title = page.title.clone();
     let n = app.tab.doc.pages.len();
     let mut action: Option<PageAction> = None;
     let button = crate::theme::icon_button(ui, crate::theme::Icon::Page, false)
         .on_hover_text("Seite: Vorlage, Format, Farben");
-    egui::Popup::menu(&button)
+    let shown = egui::Popup::menu(&button)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
             ui.set_min_width(300.0);
+
             let selected = app.tab.page_selection.len();
             if selected > 0 {
                 ui.label(format!("Auswahl: {selected} Seite(n)"));
             } else {
-                ui.label(format!("Seite {} von {n}", cur + 1));
+                if !app.title_editing {
+                    app.title_buf.clone_from(&page_title);
+                }
+                ui.horizontal(|ui| {
+                    ui.label(format!("Seite {} von {n}", cur + 1));
+                    let r = ui.add(
+                        egui::TextEdit::singleline(&mut app.title_buf)
+                            .id_salt("seitentitel")
+                            .hint_text("Titel (Inhaltsverzeichnis)")
+                            .desired_width(180.0),
+                    );
+                    app.title_editing = r.has_focus();
+                    if r.lost_focus() && app.title_buf.trim() != page_title {
+                        action = Some(PageAction::SetTitle(cur, app.title_buf.clone()));
+                    }
+                });
             }
             ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
             ui.separator();
@@ -811,6 +869,13 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 action = Some(PageAction::Delete(cur));
             }
         });
+    // Menü während der Titeleingabe geschlossen: Titel trotzdem übernehmen.
+    if shown.is_none() && app.title_editing {
+        app.title_editing = false;
+        if action.is_none() && app.title_buf.trim() != page_title {
+            action = Some(PageAction::SetTitle(cur, app.title_buf.clone()));
+        }
+    }
     if let Some(a) = action {
         run(app, a);
     }

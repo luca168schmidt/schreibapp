@@ -59,6 +59,12 @@ pub enum Change {
         old: Vec<crate::document::PageMark>,
         new: Vec<crate::document::PageMark>,
     },
+    /// Ändert den Titel einer Seite (Inhaltsverzeichnis).
+    SetPageTitle {
+        page: PageId,
+        old: String,
+        new: String,
+    },
 }
 
 impl Change {
@@ -117,6 +123,11 @@ impl Change {
                 old: new,
                 new: old,
             },
+            Self::SetPageTitle { page, old, new } => Self::SetPageTitle {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
@@ -129,7 +140,7 @@ impl Change {
             | Self::SetBackground { page, .. }
             | Self::SetPageSize { page, .. } => Some(*page),
             Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
-            Self::MovePage { .. } | Self::SetPageMarks { .. } => None,
+            Self::MovePage { .. } | Self::SetPageMarks { .. } | Self::SetPageTitle { .. } => None,
         }
     }
 
@@ -177,6 +188,10 @@ impl Change {
             }
             Self::SetPageMarks { page, new, .. } => {
                 Self::page_mut(doc, *page)?.marks.clone_from(new);
+                return Ok(());
+            }
+            Self::SetPageTitle { page, new, .. } => {
+                Self::page_mut(doc, *page)?.title.clone_from(new);
                 return Ok(());
             }
         };

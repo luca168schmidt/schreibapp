@@ -69,6 +69,7 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 - M14.1 Schaltzeichen (Element einfügen → Schaltzeichen: 22 Bauteile, Bezeichnung, senkrecht, Raster).
 - M15.1 Platz einfügen (Lasso antippen → „Platz einfügen“; auf die Seite tippen und nach unten ziehen: alles darunter rückt mit, Rückgängig möglich).
 - M15.2 Seiten zwischen Dokumenten kopieren (Seitenmenü „Seite kopieren“ → anderen Tab öffnen → „Kopierte Seite einfügen“; auch im Rechtsklick der Seitenleiste und für mehrere ausgewählte Seiten; Bilder und PDF-Hintergründe werden mitkopiert).
+- M15.3 Seitentitel und Inhaltsverzeichnis (Seitenmenü: Titel-Feld neben „Seite x von n“; Seitenleiste zeigt den Titel unter der Miniatur; Knopf „Inhalt“ in der Seitenleiste springt zu Seiten mit Titel; rückgängig machbar, im Format v3 als optionales Feld).
 
 ## Offen
 - M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.

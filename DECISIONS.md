@@ -41,3 +41,4 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - ZIP-Sicherung lässt den Ordner der automatischen Backups weg.
 - „Platz einfügen“ ist ein dritter Lasso-Modus (statt eigenem Werkzeug): Tippen setzt die Linie, Ziehen verschiebt alle Elemente, die ganz darunter beginnen, nur senkrecht. Der Lasso-Filter gilt auch hier.
 - Seiten-Zwischenablage ist app-intern (nicht die System-Zwischenablage) und gilt für alle Tabs; eingefügte Seiten bekommen neue IDs, benötigte Bilder/PDFs werden ins Zieldokument übernommen.
+- Inhaltsverzeichnis basiert auf frei vergebenen Seitentiteln (nicht auf Handschrift-Erkennung, die es noch nicht gibt). Der Titel wird beim Verlassen des Feldes oder Schließen des Menüs übernommen, damit nicht jeder Tastendruck ein eigener Rückgängig-Schritt ist.

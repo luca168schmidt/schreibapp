@@ -127,6 +127,31 @@ pub fn duplicate_many(doc: &Document, indices: &[usize]) -> Option<Transaction> 
     Some(Transaction::new(changes))
 }
 
+/// Setzt den Titel der Seite `index` (getrimmt). `None`, wenn unverändert.
+#[must_use]
+pub fn set_title(doc: &Document, index: usize, title: &str) -> Option<Transaction> {
+    let p = doc.pages.get(index)?;
+    let new = title.trim().to_owned();
+    (new != p.title).then(|| {
+        Transaction::new(vec![Change::SetPageTitle {
+            page: p.id,
+            old: p.title.clone(),
+            new,
+        }])
+    })
+}
+
+/// Inhaltsverzeichnis: (Seitenindex, Titel) aller Seiten mit Titel.
+#[must_use]
+pub fn table_of_contents(doc: &Document) -> Vec<(usize, &str)> {
+    doc.pages
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| !p.title.is_empty())
+        .map(|(i, p)| (i, p.title.as_str()))
+        .collect()
+}
+
 /// Seiten (mit ihren Bildern und PDF-Hintergründen) zum Einfügen in ein
 /// anderes Dokument kopieren.
 #[derive(Debug, Clone, Default)]
@@ -709,5 +734,18 @@ mod tests {
         assert_ne!(b.pages[1].id, a.pages[1].id);
         assert!(b.assets.contains_key(&id));
         assert_eq!(b.used_assets().len(), 1);
+    }
+
+    #[test]
+    fn titles_build_toc_and_undo() {
+        let mut d = doc3();
+        let mut h = History::default();
+        assert!(set_title(&d, 1, "  ").is_none());
+        if let Some(tx) = set_title(&d, 1, "  Kapitel 2 ") {
+            assert!(h.execute(&mut d, tx).is_ok());
+        }
+        assert_eq!(table_of_contents(&d), vec![(1, "Kapitel 2")]);
+        assert!(matches!(h.undo(&mut d), Some(Ok(_))));
+        assert!(table_of_contents(&d).is_empty());
     }
 }
