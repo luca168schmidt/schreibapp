@@ -8,7 +8,7 @@
 //! wie jeder andere Strich, und ältere Programme zeigen sie einfach als Striche.
 
 use crate::color::Rgba;
-use crate::document::ItemExtra;
+use crate::document::{Document, Item, ItemExtra, PageMark};
 use crate::id::ItemId;
 use crate::stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};
 use serde::{Deserialize, Serialize};
@@ -150,10 +150,146 @@ fn line_stroke(kind: MarkupKind, r: [f32; 4], color: Rgba) -> Stroke {
     s
 }
 
+/// Art eines Eintrags der Annotationsliste.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnnotationKind {
+    /// Seitentitel (Lesezeichen fürs Inhaltsverzeichnis).
+    Bookmark,
+    /// Lern-Markierung einer Seite.
+    PageMark(PageMark),
+    /// Markierter PDF-Text.
+    Markup(MarkupKind),
+    /// Haftnotiz.
+    Note,
+}
+
+impl AnnotationKind {
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bookmark => "Lesezeichen",
+            Self::PageMark(m) => m.label(),
+            Self::Markup(k) => k.label(),
+            Self::Note => "Notiz",
+        }
+    }
+}
+
+/// Eintrag der Annotationsliste.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Annotation {
+    /// Seite (0-basiert).
+    pub page: usize,
+    pub kind: AnnotationKind,
+    pub text: String,
+    pub color: Rgba,
+    /// Oberkante auf der Seite (Punkt), zum Hinspringen.
+    pub y: f32,
+}
+
+/// Alle Lesezeichen, Seitenmarkierungen, Text-Markierungen und Haftnotizen
+/// in Dokumentreihenfolge (je Seite: Lesezeichen, Seitenmarkierungen, dann
+/// Markierungen und Notizen von oben nach unten). Striche einer Markierung
+/// (eine Gruppe) ergeben einen Eintrag.
+#[must_use]
+pub fn collect(doc: &Document) -> Vec<Annotation> {
+    let mut out = Vec::new();
+    for (i, page) in doc.pages.iter().enumerate() {
+        if !page.title.is_empty() {
+            out.push(Annotation {
+                page: i,
+                kind: AnnotationKind::Bookmark,
+                text: page.title.clone(),
+                color: Rgba::rgb(0x3B, 0x82, 0xF6),
+                y: 0.0,
+            });
+        }
+        for m in &page.marks {
+            out.push(Annotation {
+                page: i,
+                kind: AnnotationKind::PageMark(*m),
+                text: String::new(),
+                color: m.color(),
+                y: 0.0,
+            });
+        }
+        let mut items: Vec<Annotation> = Vec::new();
+        let mut groups: Vec<ItemId> = Vec::new();
+        for it in page.visible_items() {
+            match it {
+                Item::Stroke(s) => {
+                    let Some(m) = s.extra.markup() else { continue };
+                    if let Some(g) = s.extra.group() {
+                        if groups.contains(&g) {
+                            continue;
+                        }
+                        groups.push(g);
+                    }
+                    items.push(Annotation {
+                        page: i,
+                        kind: AnnotationKind::Markup(m.kind),
+                        text: m.text.clone(),
+                        color: s.style.color,
+                        y: s.bounds().min.y,
+                    });
+                }
+                Item::Text(t) if t.fill.is_some() && !t.tape => {
+                    items.push(Annotation {
+                        page: i,
+                        kind: AnnotationKind::Note,
+                        text: t.text.clone(),
+                        color: t.fill.unwrap_or(Rgba::WHITE),
+                        y: t.bounds().min.y,
+                    });
+                }
+                _ => {}
+            }
+        }
+        items.sort_by(|a, b| a.y.total_cmp(&b.y));
+        out.extend(items);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::Item;
+    use crate::document::{Page, TextItem};
+    use crate::geom::Point;
+
+    fn doc_with_markup() -> Document {
+        let mut doc = Document::default();
+        doc.pages.push(Page::default().into());
+        let strokes = markup_strokes(
+            MarkupKind::Highlight,
+            &[[10.0, 100.0, 200.0, 112.0], [10.0, 114.0, 80.0, 126.0]],
+            Rgba::rgb(255, 220, 0),
+            "Hallo\nWelt",
+        );
+        let layer = doc.pages[1].active_layer_mut();
+        for s in strokes {
+            layer.items.push(Item::Stroke(s));
+        }
+        let under = markup_strokes(
+            MarkupKind::Underline,
+            &[[10.0, 40.0, 50.0, 52.0]],
+            Rgba::rgb(200, 0, 0),
+            "oben \"zitiert\"; ja",
+        );
+        for s in under {
+            layer.items.push(Item::Stroke(s));
+        }
+        layer.items.push(Item::Text(TextItem::sticky_note(
+            "Merken!".into(),
+            12.0,
+            100.0,
+            Rgba::rgb(255, 240, 150),
+            Point::new(300.0, 300.0),
+        )));
+        doc.pages[0].title = "Einleitung".into();
+        doc.pages[1].marks = vec![PageMark::Exam];
+        doc
+    }
 
     #[test]
     fn markup_strokes_follow_lines() {
@@ -213,6 +349,26 @@ mod tests {
             v[1].extra.markup().map(|m| m.kind),
             Some(MarkupKind::Strikeout)
         );
+    }
+
+    #[test]
+    fn collect_lists_bookmarks_marks_markups_and_notes() {
+        let doc = doc_with_markup();
+        let list = collect(&doc);
+        let kinds: Vec<(usize, AnnotationKind)> = list.iter().map(|a| (a.page, a.kind)).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                (0, AnnotationKind::Bookmark),
+                (1, AnnotationKind::PageMark(PageMark::Exam)),
+                (1, AnnotationKind::Markup(MarkupKind::Underline)),
+                (1, AnnotationKind::Markup(MarkupKind::Highlight)),
+                (1, AnnotationKind::Note),
+            ]
+        );
+        // Zwei Zeilen einer Markierung = ein Eintrag mit dem ganzen Text.
+        assert_eq!(list[3].text, "Hallo\nWelt");
+        assert_eq!(list[4].text, "Merken!");
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Hauptfenster der Schreibapp.
 
+mod annot_list;
 mod barrel;
 mod files;
 mod gestures;
@@ -357,6 +358,8 @@ pub struct SchreibApp {
     laser: laser::Laser,
     /// Textauswahl im PDF (Werkzeug „PDF-Text“).
     pub(crate) pdf_text: pdf_text::PdfTextState,
+    /// Annotationsliste in der Seitenleiste.
+    pub(crate) annot_list: annot_list::AnnotList,
     /// Präsentationsmodus aktiv.
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
@@ -496,6 +499,7 @@ impl SchreibApp {
             sticker_draft: None,
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),
+            annot_list: annot_list::AnnotList::default(),
             presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),

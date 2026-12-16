@@ -248,7 +248,26 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.tab.page_selection.clear();
             }
         }
+        if ui
+            .selectable_label(
+                app.annot_list.open,
+                egui::RichText::new("Anmerkungen").small(),
+            )
+            .on_hover_text("Markierungen, Notizen und Lesezeichen dieses Dokuments")
+            .clicked()
+        {
+            app.annot_list.open = !app.annot_list.open;
+            app.annot_list.invalidate();
+        }
     });
+    if app.annot_list.open {
+        ui.separator();
+        app.annotation_list_ui(ui);
+        if let Some(a) = action {
+            run(app, a);
+        }
+        return;
+    }
     ui.horizontal(|ui| {
         let toc: Vec<(usize, String)> = pages::table_of_contents(&app.tab.doc)
             .into_iter()
