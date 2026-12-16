@@ -69,6 +69,10 @@ pub(crate) fn line_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
         .checkbox(&mut extra.straight, "Gerade Linie")
         .on_hover_text("Jeder Strich wird automatisch eine gerade Linie")
         .changed();
+    changed |= ui
+        .checkbox(&mut app.settings.writing_guide, "Hilfslinie beim Schreiben")
+        .on_hover_text("Zeigt beim Schreiben die Grundlinie der aktuellen Zeile")
+        .changed();
     changed
 }
 

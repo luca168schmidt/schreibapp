@@ -3,6 +3,7 @@
 mod barrel;
 mod files;
 mod gestures;
+mod guide;
 mod insert;
 mod laser;
 mod lasso;
@@ -356,6 +357,8 @@ pub struct SchreibApp {
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
+    /// Handschrift-Hilfslinie.
+    guide: guide::WritingGuide,
     /// Präsentationsmodus aktiv.
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
@@ -494,6 +497,7 @@ impl SchreibApp {
             stickers: stickers::StickerShelf::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
+            guide: guide::WritingGuide::default(),
             presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
@@ -1688,6 +1692,13 @@ impl SchreibApp {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
                 self.mark_dirty(page_id);
                 self.tab.dirty = true;
+                if !snapped {
+                    self.guide_note_stroke(
+                        active.page,
+                        active.stroke.style.pen,
+                        &active.stroke.points,
+                    );
+                }
                 if self.settings.remember_style(&active.stroke.style) {
                     self.settings_changed();
                 }
@@ -2479,6 +2490,7 @@ impl SchreibApp {
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
+        self.writing_guide_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {

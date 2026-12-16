@@ -141,6 +141,8 @@ pub struct Settings {
     pub perf_overlay: bool,
     /// Textmarker-Striche automatisch gerade ziehen.
     pub highlighter_straight: bool,
+    /// Handschrift-Hilfslinie beim Schreiben anzeigen.
+    pub writing_guide: bool,
     /// Beim Schweben einen Punkt in Strichbreite und Farbe zeigen.
     pub pen_hover_preview: bool,
     /// Zuletzt benutzte Farben (neueste zuerst, deckend).
@@ -345,6 +347,7 @@ impl Default for Settings {
             tags: std::collections::BTreeMap::new(),
             perf_overlay: false,
             highlighter_straight: false,
+            writing_guide: true,
             pen_hover_preview: true,
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
