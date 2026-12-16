@@ -563,6 +563,11 @@ impl SchreibApp {
         if !force && since.elapsed() < Duration::from_millis(800) {
             return;
         }
+        // Nicht mitten im Strich/Radieren auf die Platte schreiben (Dateisystem,
+        // Virenscanner, OneDrive können den Frame aufhalten); danach geht es weiter.
+        if !force && (self.active.is_some() || self.erasing.is_some()) {
+            return;
+        }
         self.settings_dirty = None;
         if let Some(path) = &self.settings_path
             && let Err(e) = self.settings.save(path)
