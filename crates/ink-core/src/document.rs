@@ -605,6 +605,9 @@ pub struct Page {
     /// Ältere Dateien: keine; ältere Programme ignorieren das Feld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bookmark_color: Option<crate::color::Rgba>,
+    /// Maßstab fürs Messwerkzeug (keiner = cm auf dem Papier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<crate::measure::MeasureScale>,
 }
 
 impl Default for Page {
@@ -624,6 +627,7 @@ impl Page {
             marks: Vec::new(),
             title: String::new(),
             bookmark_color: None,
+            scale: None,
         }
     }
 

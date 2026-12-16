@@ -366,6 +366,7 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
         MenuItem::Copy => Some(Icon::Copy),
         MenuItem::Cut => Some(Icon::Cut),
         MenuItem::Sticker => Some(Icon::StickerAdd),
+        MenuItem::Measure => Some(Icon::Ruler),
         _ => None,
     };
     if let Some(i) = theme_icon {
@@ -414,6 +415,12 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
                 egui::StrokeKind::Middle,
             );
             painter.circle_stroke(c + vec2(w * 0.12, w * 0.1), w * 0.24, s);
+        }
+        MenuItem::Callout => {
+            let rr = Rect::from_min_size(c + vec2(-w * 0.12, -w * 0.4), vec2(w * 0.5, w * 0.34));
+            painter.rect_stroke(rr, w * 0.04, s, egui::StrokeKind::Middle);
+            line(&[rr.left_bottom(), c + vec2(-w * 0.36, w * 0.32)]);
+            painter.circle_filled(c + vec2(-w * 0.36, w * 0.32), w * 0.05, color);
         }
         MenuItem::Table => {
             let rr = Rect::from_center_size(c, vec2(w * 0.8, w * 0.64));
@@ -1290,6 +1297,12 @@ impl SchreibApp {
                 }
             }
             MenuItem::Snip => self.open_snipping_tool(),
+            MenuItem::Callout => self.insert_callout(page),
+            MenuItem::Measure => {
+                if !self.measure_active() {
+                    self.toggle_measure();
+                }
+            }
             MenuItem::PageBefore | MenuItem::PageAfter => {
                 if let Some(i) = page_idx {
                     let at = if item == MenuItem::PageAfter {

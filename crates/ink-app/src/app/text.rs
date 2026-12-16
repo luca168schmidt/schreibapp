@@ -192,6 +192,24 @@ impl SchreibApp {
             .and_then(|e| e.existing.as_ref().map(|t| t.id))
     }
 
+    /// Vorhandenes Textfeld `t` der Seite `page` mit leerem Text bearbeiten
+    /// (Legende: der Platzhalter wird durch die Eingabe ersetzt, bleibt die
+    /// Eingabe leer, verschwindet das Feld).
+    pub(crate) fn edit_text_cleared(&mut self, page: usize, t: TextItem) {
+        self.commit_text();
+        self.text_edit = Some(TextEditing {
+            page,
+            buffer: String::new(),
+            font_size: t.font_size,
+            color: t.color,
+            width: t.width,
+            placement: t.placement,
+            lines: Vec::new(),
+            existing: Some(t),
+            focus: true,
+        });
+    }
+
     /// Tippen mit dem Text-Werkzeug: vorhandenes Feld bearbeiten oder neues anlegen.
     pub(crate) fn text_down(&mut self, canvas: Rect, slots: &[PageSlot], screen: Pos2) {
         self.commit_stroke();

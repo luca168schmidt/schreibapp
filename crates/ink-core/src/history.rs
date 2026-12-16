@@ -71,6 +71,12 @@ pub enum Change {
         old: Option<crate::color::Rgba>,
         new: Option<crate::color::Rgba>,
     },
+    /// Ändert den Maßstab einer Seite (Messwerkzeug).
+    SetPageScale {
+        page: PageId,
+        old: Option<crate::measure::MeasureScale>,
+        new: Option<crate::measure::MeasureScale>,
+    },
 }
 
 impl Change {
@@ -139,6 +145,11 @@ impl Change {
                 old: new,
                 new: old,
             },
+            Self::SetPageScale { page, old, new } => Self::SetPageScale {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
@@ -155,6 +166,7 @@ impl Change {
             | Self::SetPageMarks { .. }
             | Self::SetPageTitle { .. }
             | Self::SetPageBookmarkColor { .. } => None,
+            | Self::SetPageScale { .. } => None,
         }
     }
 
@@ -211,6 +223,10 @@ impl Change {
             }
             Self::SetPageBookmarkColor { page, new, .. } => {
                 Self::page_mut(doc, *page)?.bookmark_color = *new;
+                return Ok(());
+            }
+            Self::SetPageScale { page, new, .. } => {
+                Self::page_mut(doc, *page)?.scale.clone_from(new);
                 return Ok(());
             }
         };

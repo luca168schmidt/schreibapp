@@ -441,13 +441,8 @@ impl SchreibApp {
                         center,
                         start_angle,
                     } => {
-                        let mut a = angle_of(pt - center) - start_angle;
-                        // In der Nähe von Vielfachen von 90° einrasten.
-                        let quarter = std::f32::consts::FRAC_PI_2;
-                        let snapped = (a / quarter).round() * quarter;
-                        if (a - snapped).abs() < 4f32.to_radians() {
-                            a = snapped;
-                        }
+                        // In festen Winkelschritten (15°) einrasten.
+                        let a = super::snap::snap_angle(angle_of(pt - center) - start_angle);
                         Affine::rotate_about(center, a)
                     }
                     DragKind::Crop { .. } => Affine::IDENTITY,

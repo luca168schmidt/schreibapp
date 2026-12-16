@@ -151,15 +151,19 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         } else if lasso {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
-        if (app.toolbar_shows(ToolbarItem::Ruler) || app.ruler_visible())
-            && icon_button(ui, Icon::Ruler, app.ruler_visible())
-                .on_hover_text(
-                    "Lineal – in der Mitte ziehen zum Verschieben, Knopf zum Drehen; \
-                     an der Kante zeichnen ergibt gerade Linien",
-                )
-                .clicked()
-        {
-            app.toggle_ruler();
+        let ruler_on = app.ruler_visible();
+        if app.toolbar_shows(ToolbarItem::Ruler) || ruler_on {
+        let resp = icon_button(ui, Icon::Ruler, ruler_on).on_hover_text(
+            "Lineal, Geodreieck, Winkelmesser, Zirkel – in der Mitte ziehen zum Verschieben, \
+             Knopf zum Drehen; an der Kante zeichnen ergibt gerade Linien",
+        );
+        if !ruler_on {
+            if resp.clicked() {
+                app.toggle_ruler();
+            }
+        } else {
+            popover(&resp, |ui| app.aid_menu(ui));
+        }
         }
         if app.toolbar_shows(ToolbarItem::Laser) || app.settings.tool == Tool::Laser {
             laser_button(app, ui);
@@ -638,6 +642,26 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         close = true;
         app.open_calc_dialog();
+    }
+    if ui
+        .button("Legende einfügen")
+        .on_hover_text(
+            "Textfeld mit Zeigerlinie – mit dem Finger lange drücken setzt sie an die Stelle",
+        )
+        .clicked()
+    {
+        close = true;
+        app.insert_callout(None);
+    }
+    if ui
+        .button("Messen …")
+        .on_hover_text("Länge, Fläche und Winkel messen, Maßstab der Seite kalibrieren")
+        .clicked()
+    {
+        close = true;
+        if !app.measure_active() {
+            app.toggle_measure();
+        }
     }
     if ui
         .add(

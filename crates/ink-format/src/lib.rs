@@ -148,6 +148,9 @@ struct PageMeta {
     /// Lesezeichenfarbe; ältere Dateien: keine, ältere Programme ignorieren das Feld.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bookmark_color: Option<ink_core::Rgba>,
+    /// Maßstab fürs Messwerkzeug; ältere Programme ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<ink_core::measure::MeasureScale>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -305,6 +308,7 @@ fn write_full<W: Write + Seek>(
                 marks: p.marks.clone(),
                 title: p.title.clone(),
                 bookmark_color: p.bookmark_color,
+                scale: p.scale.clone(),
                 layers: p
                     .layers
                     .iter()
@@ -480,6 +484,7 @@ fn read_full<R: Read + Seek>(
             marks: pm.marks,
             title: pm.title,
             bookmark_color: pm.bookmark_color,
+            scale: pm.scale,
         });
     }
 
@@ -698,6 +703,17 @@ mod tests {
         doc.pages[0].title = "Kapitel 1".to_owned();
         doc.pages[0].bookmark_color = Some(Rgba::rgb(0xE5, 0x39, 0x35));
         assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_keeps_measure_scale() {
+        use ink_core::measure::MeasureScale;
+        let mut doc = sample_doc();
+        doc.pages[0].scale = MeasureScale::from_ratio(100.0, "m");
+        let back = roundtrip(&doc);
+        assert_eq!(back, doc);
+        assert!(back.pages[0].scale.is_some());
+        assert!(back.pages.iter().skip(1).all(|p| p.scale.is_none()));
     }
 
     #[test]
