@@ -13,6 +13,7 @@ pub mod eraser;
 pub mod geom;
 pub mod history;
 pub mod id;
+pub mod logic;
 pub mod mesh_cache;
 pub mod outline;
 pub mod pages;

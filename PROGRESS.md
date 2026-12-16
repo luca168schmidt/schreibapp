@@ -10,6 +10,7 @@
 - M9.6 Bibliothek sortieren (Name, zuletzt geändert, zuletzt geöffnet; Auswahl neben „Backups“).
 - M9.7 Einstellungen exportieren/importieren (Einstellungen-Dialog unten links; Ordner, offene Tabs und Verlauf bleiben gerätespezifisch).
 - M10.1 Rechen-Kern + Taschenrechner (⋯ → Rechnen … oder Element einfügen → Rechnung): Ausdruck mit Funktionen/Konstanten, Ergebnis live, Einfügen als Textfeld „Ausdruck = Ergebnis“.
+- M10.2 Funktionsplotter (Element einfügen → Funktion): bis zu 6 Funktionen mit Farben, Polstellen/Lücken werden unterbrochen, Ergebnis sind normale Striche.
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

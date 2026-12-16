@@ -8,7 +8,8 @@ use ink_core::Point;
 use ink_core::document::Item;
 use ink_core::selection;
 use ink_core::templates::{
-    Calculation, CoordSystem, NumberLine, PLOT_COLORS, Plot, PlotFunction, Table, Template,
+    Calculation, CoordSystem, Logic, LogicKind, NumberLine, PLOT_COLORS, Plot, PlotFunction, Table,
+    Template,
 };
 
 const CM: f32 = 72.0 / 2.54;
@@ -194,7 +195,7 @@ impl SchreibApp {
         let mut insert = false;
         let mut close = false;
         egui::Modal::new(egui::Id::unique("vorlage-dialog")).show(ctx, |ui| {
-            ui.set_width(520.0);
+            ui.set_width(600.0);
             ui.heading("Element einfügen");
             ui.add_space(6.0);
             ui.horizontal(|ui| {
@@ -221,6 +222,12 @@ impl SchreibApp {
                     .clicked()
                 {
                     tpl = Template::Plot(Plot::default());
+                }
+                if ui
+                    .selectable_label(matches!(tpl, Template::Logic(_)), "Logik")
+                    .clicked()
+                {
+                    tpl = Template::Logic(Logic::default());
                 }
                 if ui
                     .selectable_label(matches!(tpl, Template::Calc(_)), "Rechnung")
@@ -258,6 +265,37 @@ impl SchreibApp {
                         ui.checkbox(&mut n.labels, "Beschriftung");
                         ui.end_row();
                     }
+                    Template::Logic(l) => {
+                        ui.label("Darstellung");
+                        ui.horizontal(|ui| {
+                            for k in LogicKind::ALL {
+                                ui.selectable_value(&mut l.kind, k, k.label());
+                            }
+                        });
+                        ui.end_row();
+                        ui.label("Ausdruck");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut l.expr)
+                                .hint_text("z. B. Y = A·B + !C")
+                                .desired_width(300.0),
+                        );
+                        ui.end_row();
+                        if let Err(e) = ink_core::logic::parse(&l.expr) {
+                            ui.label("");
+                            ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e.to_string());
+                            ui.end_row();
+                        } else if l.kind == LogicKind::KMap
+                            && ink_core::logic::parse(&l.expr)
+                                .is_ok_and(|f| !(1..=4).contains(&f.vars.len()))
+                        {
+                            ui.label("");
+                            ui.colored_label(
+                                Color32::from_rgb(0xC6, 0x28, 0x28),
+                                "KV-Diagramm: 1 bis 4 Variablen",
+                            );
+                            ui.end_row();
+                        }
+                    }
                     Template::Calc(c) => {
                         ui.label("Ausdruck");
                         let r = ui.add(
@@ -291,6 +329,12 @@ impl SchreibApp {
                 ui.add_space(4.0);
                 function_list(ui, p);
             }
+            if matches!(tpl, Template::Logic(_)) {
+                ui.weak(
+                    "NICHT: ! ~ ¬ A' · UND: & * · oder nebeneinander · ODER: | + · XOR: ^ oder xor · \
+                     Konstanten 0 und 1 · bis 6 Variablen",
+                );
+            }
             if matches!(tpl, Template::Calc(_)) {
                 ui.weak(
                     "Funktionen: sin cos tan asin acos atan sinh cosh tanh exp ln log log2 \
@@ -299,7 +343,7 @@ impl SchreibApp {
             }
             ui.add_space(6.0);
             let items = tpl.build();
-            let (rect, _) = ui.allocate_exact_size(vec2(520.0, 240.0), egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(600.0, 260.0), egui::Sense::hover());
             preview(ui.painter(), rect, &items);
             ui.add_space(8.0);
             ui.horizontal(|ui| {

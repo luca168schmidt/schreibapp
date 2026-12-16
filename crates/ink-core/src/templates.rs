@@ -208,6 +208,45 @@ pub fn parse_function(src: &str) -> Result<crate::calc::Expr, String> {
     Ok(e)
 }
 
+/// Darstellung eines booleschen Ausdrucks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum LogicKind {
+    #[default]
+    TruthTable,
+    KMap,
+    Timing,
+}
+
+impl LogicKind {
+    pub const ALL: [Self; 3] = [Self::TruthTable, Self::KMap, Self::Timing];
+
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TruthTable => "Wahrheitstabelle",
+            Self::KMap => "KV-Diagramm",
+            Self::Timing => "Zeitdiagramm",
+        }
+    }
+}
+
+/// Wahrheitstabelle, KV-Diagramm oder Zeitdiagramm zu einem booleschen Ausdruck.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Logic {
+    pub expr: String,
+    pub kind: LogicKind,
+}
+
+impl Default for Logic {
+    fn default() -> Self {
+        Self {
+            expr: "Y = A & B | !C".into(),
+            kind: LogicKind::TruthTable,
+        }
+    }
+}
+
 /// Eine der Vorlagen.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Template {
@@ -216,6 +255,7 @@ pub enum Template {
     NumberLine(NumberLine),
     Calc(Calculation),
     Plot(Plot),
+    Logic(Logic),
 }
 
 impl Template {
@@ -227,6 +267,7 @@ impl Template {
             Self::NumberLine(_) => "Zahlenstrahl",
             Self::Calc(_) => "Rechnung",
             Self::Plot(_) => "Funktionsgraph",
+            Self::Logic(l) => l.kind.label(),
         }
     }
 
@@ -239,6 +280,7 @@ impl Template {
             Self::NumberLine(n) => number_line(n),
             Self::Calc(c) => calculation(c),
             Self::Plot(p) => plot(p),
+            Self::Logic(l) => logic(l),
         }
     }
 }
@@ -281,15 +323,30 @@ pub fn format_number(v: f32) -> String {
 
 /// Einzeiliges Textfeld, `anchor` = Mitte (x) bzw. oben (y) des Textes.
 fn label(text: String, center_x: f32, top: f32) -> Item {
-    let width = text.chars().count() as f32 * LABEL_SIZE * 0.6 + 2.0;
+    label_sized(text, center_x, top, LABEL_SIZE, INK)
+}
+
+fn label_sized(text: String, center_x: f32, top: f32, size: f32, color: Rgba) -> Item {
+    let width = text.chars().count() as f32 * size * 0.6 + 2.0;
     Item::Text(TextItem::new(
         text.clone(),
         vec![text],
-        LABEL_SIZE,
-        INK,
+        size,
+        color,
         width,
         Point::new(center_x - width * 0.5, top),
     ))
+}
+
+/// Text mittig in eine Zelle (Mitte `cx`, `cy`).
+fn cell_text(text: String, cx: f32, cy: f32, size: f32, color: Rgba) -> Item {
+    label_sized(
+        text,
+        cx,
+        cy - size * TextItem::LINE_HEIGHT * 0.5,
+        size,
+        color,
+    )
 }
 
 /// Endliche Zahl größer null (NaN zählt nicht).
@@ -565,6 +622,197 @@ fn plot(p: &Plot) -> Vec<Item> {
     out
 }
 
+const LOGIC_SIZE: f32 = 10.0;
+/// Farbe der Einsen in Tabelle und KV-Diagramm.
+const ONE: Rgba = Rgba::rgb(0x2F, 0x6F, 0xED);
+
+fn bit(b: bool) -> String {
+    if b { "1" } else { "0" }.into()
+}
+
+fn logic(l: &Logic) -> Vec<Item> {
+    let Ok(f) = crate::logic::parse(&l.expr) else {
+        return Vec::new();
+    };
+    let name = crate::logic::output_name(&l.expr);
+    match l.kind {
+        LogicKind::TruthTable => truth_table(&f, &name),
+        LogicKind::KMap => kmap(&f, &name),
+        LogicKind::Timing => timing(&f, &name),
+    }
+}
+
+fn truth_table(f: &crate::logic::Formula, name: &str) -> Vec<Item> {
+    let mut out = Vec::new();
+    let n = f.vars.len();
+    let rows = (1usize << n) + 1;
+    let (cw, ch) = (26.0_f32, 17.0_f32);
+    let out_w = (name.chars().count() as f32 * LOGIC_SIZE * 0.6 + 14.0).max(cw);
+    let w = n as f32 * cw + out_w;
+    let h = rows as f32 * ch;
+    out.push(line(Point::new(0.0, 0.0), Point::new(w, 0.0), INK, 1.0));
+    out.push(line(Point::new(0.0, ch), Point::new(w, ch), INK, 1.6));
+    out.push(line(Point::new(0.0, h), Point::new(w, h), INK, 1.0));
+    for c in 0..=n {
+        let x = c as f32 * cw;
+        let width = if c == n && n > 0 { 1.6 } else { 1.0 };
+        out.push(line(Point::new(x, 0.0), Point::new(x, h), INK, width));
+    }
+    out.push(line(Point::new(w, 0.0), Point::new(w, h), INK, 1.0));
+    for (i, v) in f.vars.iter().enumerate() {
+        out.push(cell_text(
+            v.clone(),
+            (i as f32 + 0.5) * cw,
+            ch * 0.5,
+            LOGIC_SIZE,
+            INK,
+        ));
+    }
+    let ox = n as f32 * cw + out_w * 0.5;
+    out.push(cell_text(name.to_owned(), ox, ch * 0.5, LOGIC_SIZE, INK));
+    for (r, y) in f.outputs().into_iter().enumerate() {
+        let cy = (r as f32 + 1.5) * ch;
+        for (i, b) in f.row_values(r).into_iter().enumerate() {
+            out.push(cell_text(
+                bit(b),
+                (i as f32 + 0.5) * cw,
+                cy,
+                LOGIC_SIZE,
+                INK,
+            ));
+        }
+        out.push(cell_text(
+            bit(y),
+            ox,
+            cy,
+            LOGIC_SIZE,
+            if y { ONE } else { INK },
+        ));
+    }
+    out
+}
+
+fn kmap(f: &crate::logic::Formula, name: &str) -> Vec<Item> {
+    let mut out = Vec::new();
+    let n = f.vars.len();
+    if !(1..=4).contains(&n) {
+        return out;
+    }
+    let row_bits = n / 2;
+    let col_bits = n - row_bits;
+    let rows = crate::logic::gray(row_bits);
+    let cols = crate::logic::gray(col_bits);
+    let values = f.outputs();
+    let c = 30.0_f32;
+    let (x0, y0) = (c * 1.4, c);
+    let w = cols.len() as f32 * c;
+    let h = rows.len() as f32 * c;
+    for i in 0..=rows.len() {
+        let y = y0 + i as f32 * c;
+        out.push(line(Point::new(x0, y), Point::new(x0 + w, y), INK, 1.0));
+    }
+    for j in 0..=cols.len() {
+        let x = x0 + j as f32 * c;
+        out.push(line(Point::new(x, y0), Point::new(x, y0 + h), INK, 1.0));
+    }
+    // Ecke: Zeilenvariablen \ Spaltenvariablen.
+    out.push(line(Point::new(0.0, 0.0), Point::new(x0, y0), INK, 0.8));
+    let row_names: String = f.vars[..row_bits].concat();
+    let col_names: String = f.vars[row_bits..].concat();
+    out.push(cell_text(col_names, x0 * 0.68, y0 * 0.3, LOGIC_SIZE, INK));
+    out.push(cell_text(row_names, x0 * 0.3, y0 * 0.72, LOGIC_SIZE, INK));
+    let code = |v: usize, bits: usize| -> String {
+        (0..bits)
+            .rev()
+            .map(|k| if (v >> k) & 1 == 1 { '1' } else { '0' })
+            .collect()
+    };
+    for (j, &g) in cols.iter().enumerate() {
+        out.push(cell_text(
+            code(g, col_bits),
+            x0 + (j as f32 + 0.5) * c,
+            y0 * 0.5 + 4.0,
+            LOGIC_SIZE,
+            INK,
+        ));
+    }
+    for (i, &g) in rows.iter().enumerate() {
+        out.push(cell_text(
+            code(g, row_bits),
+            x0 * 0.55,
+            y0 + (i as f32 + 0.5) * c,
+            LOGIC_SIZE,
+            INK,
+        ));
+    }
+    for (i, &gr) in rows.iter().enumerate() {
+        for (j, &gc) in cols.iter().enumerate() {
+            let idx = (gr << col_bits) | gc;
+            let v = values.get(idx).copied().unwrap_or(false);
+            out.push(cell_text(
+                bit(v),
+                x0 + (j as f32 + 0.5) * c,
+                y0 + (i as f32 + 0.5) * c,
+                LOGIC_SIZE + 2.0,
+                if v { ONE } else { INK },
+            ));
+        }
+    }
+    out.push(label_sized(
+        name.to_owned(),
+        x0 + w * 0.5,
+        y0 + h + 6.0,
+        LOGIC_SIZE,
+        INK,
+    ));
+    out
+}
+
+fn timing(f: &crate::logic::Formula, name: &str) -> Vec<Item> {
+    let mut out = Vec::new();
+    let n = f.vars.len();
+    let steps = 1usize << n;
+    let step_w = if n >= 5 { 10.0 } else { 18.0_f32 };
+    let row_h = 24.0_f32;
+    let x0 = 34.0_f32;
+    let values = f.outputs();
+    let mut signals: Vec<(String, Vec<bool>, Rgba)> = f
+        .vars
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let bits = (0..steps).map(|r| f.row_values(r)[i]).collect();
+            (v.clone(), bits, INK)
+        })
+        .collect();
+    signals.push((name.to_owned(), values, ONE));
+    let total_h = signals.len() as f32 * row_h;
+    for t in 0..=steps {
+        let x = x0 + t as f32 * step_w;
+        out.push(line(Point::new(x, 0.0), Point::new(x, total_h), GRID, 0.4));
+    }
+    for (k, (label_text, bits, color)) in signals.into_iter().enumerate() {
+        let top = k as f32 * row_h;
+        let hi = top + 5.0;
+        let lo = top + row_h - 5.0;
+        out.push(cell_text(
+            label_text,
+            x0 * 0.45,
+            top + row_h * 0.5,
+            LOGIC_SIZE,
+            INK,
+        ));
+        let mut pts = Vec::with_capacity(steps * 2);
+        for (t, b) in bits.into_iter().enumerate() {
+            let y = if b { hi } else { lo };
+            pts.push(Point::new(x0 + t as f32 * step_w, y));
+            pts.push(Point::new(x0 + (t + 1) as f32 * step_w, y));
+        }
+        out.push(polyline(&pts, color, 1.4));
+    }
+    out
+}
+
 fn number_line(n: &NumberLine) -> Vec<Item> {
     let mut out = Vec::new();
     let (a, b) = (n.min.min(n.max), n.max.max(n.min));
@@ -694,6 +942,46 @@ mod tests {
         let items = Template::Plot(Plot::default()).build();
         let base = Template::Coord(CoordSystem::default()).build().len();
         assert!(items.len() > base);
+    }
+
+    #[test]
+    fn logic_views() {
+        let tt = Template::Logic(Logic {
+            expr: "Y = A & B".into(),
+            kind: LogicKind::TruthTable,
+        })
+        .build();
+        // 3 Spalten x 5 Zeilen Texte (Kopf + 4 Zeilen).
+        assert_eq!(counts(&tt).1, 3 * 5);
+        let km = Template::Logic(Logic {
+            expr: "A B C D".into(),
+            kind: LogicKind::KMap,
+        })
+        .build();
+        // 16 Zellen + 4 + 4 Kopfzeilen + 2 Ecknamen + Name.
+        assert_eq!(counts(&km).1, 16 + 8 + 2 + 1);
+        let ones = km
+            .iter()
+            .filter(|i| matches!(i, Item::Text(t) if t.text == "1"))
+            .count();
+        assert_eq!(ones, 1);
+        let td = Template::Logic(Logic {
+            expr: "A ^ B".into(),
+            kind: LogicKind::Timing,
+        })
+        .build();
+        // 5 Rasterlinien + 3 Signale.
+        assert_eq!(counts(&td), (5 + 3, 3));
+        let bad = Logic {
+            expr: "A &".into(),
+            ..Logic::default()
+        };
+        assert!(Template::Logic(bad).build().is_empty());
+        let too_many = Logic {
+            expr: "A B C D E".into(),
+            kind: LogicKind::KMap,
+        };
+        assert!(Template::Logic(too_many).build().is_empty());
     }
 
     #[test]
