@@ -59,6 +59,10 @@ struct ActiveStroke {
     /// Ungeglättete Positionen für die Durchstreichen-Erkennung.
     raw: Vec<Point>,
     stabilizer: Stabilizer,
+    /// Spitzenform, wird beim Schreiben in den Druck eingerechnet.
+    tip: ink_core::tip::TipBaker,
+    /// Glättung dieses Stifttyps.
+    smoothing: f32,
     last_raw: StrokePoint,
     source: InputSource,
     pointer_id: u32,
@@ -1470,9 +1474,13 @@ impl SchreibApp {
             p.x = q.x;
             p.y = q.y;
         }
-        let mut stabilizer = Stabilizer::new(self.settings.smoothing, self.units_per_screen_pt());
-        let mut stroke = Stroke::new(self.settings.active_style());
+        let extra = self.settings.active_extra();
+        let style = self.settings.active_style();
+        let mut stabilizer = Stabilizer::new(extra.smoothing, self.units_per_screen_pt());
+        let mut tip = ink_core::tip::TipBaker::new(extra.tip, &style);
+        let mut stroke = Stroke::new(tip.stored_style(&style));
         if let Some(first) = stabilizer.push(p) {
+            let first = tip.bake(&mut stroke.points, first);
             stroke.push(first, 0.0);
         }
         self.active = Some(ActiveStroke {
@@ -1480,6 +1488,8 @@ impl SchreibApp {
             stroke,
             raw: vec![p.pos()],
             stabilizer,
+            tip,
+            smoothing: extra.smoothing,
             last_raw: p,
             source,
             pointer_id,
@@ -1511,6 +1521,7 @@ impl SchreibApp {
             a.last_raw = p;
             a.raw.push(p.pos());
             if let Some(q) = a.stabilizer.push(p) {
+                let q = a.tip.bake(&mut a.stroke.points, q);
                 a.stroke.push(q, min);
             }
         }
@@ -1562,6 +1573,7 @@ impl SchreibApp {
         let snapped = active.shape.is_some() || active.ruler_edge.is_some();
         if !snapped {
             if let Some(end) = active.stabilizer.finish(active.last_raw) {
+                let end = active.tip.bake(&mut active.stroke.points, end);
                 active.stroke.push(end, 0.0);
             }
             if active.stroke.points.is_empty() {
@@ -1569,7 +1581,7 @@ impl SchreibApp {
             }
             active.stroke.points = smoothing::smooth_points(
                 &active.stroke.points,
-                self.settings.smoothing,
+                active.smoothing,
                 self.units_per_screen_pt(),
             );
             if self.settings.highlighter_straight

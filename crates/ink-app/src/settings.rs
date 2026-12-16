@@ -4,15 +4,39 @@
 //! (Windows: `%APPDATA%\Schreibapp\config\settings.json`).
 
 use ink_core::eraser::{EraserFilter, EraserMode};
+use ink_core::tip::TipShape;
 use ink_core::{PenKind, Rgba, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Ein gespeicherter Stift (Typ, Farbe, Breite, Drucksensitivität).
+/// Ein gespeicherter Stift (Typ, Farbe, Breite, Drucksensitivität, Glättung, Spitze).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
     pub name: String,
     pub style: StrokeStyle,
+    /// Fehlt bei Presets aus älteren Versionen.
+    #[serde(default)]
+    pub extra: Option<PenExtra>,
+}
+
+/// Einstellungen je Stifttyp, die nicht im Strich gespeichert werden.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PenExtra {
+    pub pen: PenKind,
+    /// Glättung `0..=1`.
+    pub smoothing: f32,
+    pub tip: TipShape,
+}
+
+impl Default for PenExtra {
+    fn default() -> Self {
+        Self {
+            pen: PenKind::Fountain,
+            smoothing: 0.4,
+            tip: TipShape::Round,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -21,8 +45,11 @@ pub struct Settings {
     /// Zuletzt benutzte Einstellung je Stifttyp.
     pub pens: Vec<StrokeStyle>,
     pub active_pen: PenKind,
-    /// Glättung `0..=1` (Anzeige 0–100 %).
+    /// Glättung `0..=1` aus Versionen vor der Glättung je Stift; Vorgabe für
+    /// Stifttypen ohne eigenen Eintrag in `pen_extras`.
     pub smoothing: f32,
+    /// Glättung und Spitzenform je Stifttyp.
+    pub pen_extras: Vec<PenExtra>,
     pub favorites: Vec<Rgba>,
     pub presets: Vec<Preset>,
     pub show_diagnostics: bool,
@@ -217,6 +244,7 @@ impl Default for Settings {
                 .collect(),
             active_pen: PenKind::Fountain,
             smoothing: 0.4,
+            pen_extras: Vec::new(),
             favorites: vec![
                 Rgba::rgb(0x1B, 0x2A, 0x49),
                 Rgba::rgb(0x12, 0x3E, 0x9C),
@@ -283,6 +311,75 @@ impl Settings {
             }
         };
         &mut self.pens[idx]
+    }
+
+    /// Glättung und Spitze eines Stifttyps (ältere Dateien: globale Glättung).
+    #[must_use]
+    pub fn pen_extra(&self, pen: PenKind) -> PenExtra {
+        self.pen_extras
+            .iter()
+            .find(|e| e.pen == pen)
+            .copied()
+            .unwrap_or(PenExtra {
+                pen,
+                smoothing: self.smoothing,
+                tip: TipShape::Round,
+            })
+    }
+
+    pub fn pen_extra_mut(&mut self, pen: PenKind) -> &mut PenExtra {
+        let idx = match self.pen_extras.iter().position(|e| e.pen == pen) {
+            Some(i) => i,
+            None => {
+                let e = self.pen_extra(pen);
+                self.pen_extras.push(e);
+                self.pen_extras.len() - 1
+            }
+        };
+        &mut self.pen_extras[idx]
+    }
+
+    #[must_use]
+    pub fn active_extra(&self) -> PenExtra {
+        self.pen_extra(self.active_pen)
+    }
+
+    pub fn active_extra_mut(&mut self) -> &mut PenExtra {
+        let pen = self.active_pen;
+        self.pen_extra_mut(pen)
+    }
+
+    /// Neue Farbe für den aktiven Stift. Ändert nur den Farbton: Breite,
+    /// Druck, Glättung, Spitze und Deckkraft bleiben, wie sie sind.
+    pub fn set_pen_color(&mut self, c: Rgba) {
+        let style = self.active_style_mut();
+        style.color = Rgba::with_alpha(c.r, c.g, c.b, style.color.a);
+    }
+
+    /// Aktuellen Stift als neues Preset speichern.
+    pub fn save_preset(&mut self, name: String) {
+        let preset = self.current_as_preset(name);
+        self.presets.push(preset);
+    }
+
+    /// Preset bewusst mit dem aktuellen Stift überschreiben (Name bleibt).
+    pub fn overwrite_preset(&mut self, index: usize) -> bool {
+        let Some(name) = self.presets.get(index).map(|p| p.name.clone()) else {
+            return false;
+        };
+        let preset = self.current_as_preset(name);
+        if let Some(p) = self.presets.get_mut(index) {
+            *p = preset;
+        }
+        true
+    }
+
+    fn current_as_preset(&self, name: String) -> Preset {
+        Preset {
+            name,
+            style: self.active_style(),
+            extra: Some(self.active_extra()),
+        }
     }
 
     pub fn active_style_mut(&mut self) -> &mut StrokeStyle {
@@ -443,6 +540,10 @@ impl Settings {
     pub fn apply_preset(&mut self, preset: &Preset) {
         self.active_pen = preset.style.pen;
         *self.pen_mut(preset.style.pen) = preset.style.clone();
+        if let Some(mut e) = preset.extra {
+            e.pen = preset.style.pen;
+            *self.pen_extra_mut(preset.style.pen) = e;
+        }
     }
 
     /// Wertet Bereiche aus, die eine manipulierte Datei verletzen könnte.
@@ -486,6 +587,13 @@ impl Settings {
         } else {
             0.5
         };
+        for e in &mut self.pen_extras {
+            e.smoothing = if e.smoothing.is_finite() {
+                e.smoothing.clamp(0.0, 1.0)
+            } else {
+                0.4
+            };
+        }
         for s in &mut self.pens {
             if !s.width.is_finite() || s.width <= 0.0 {
                 s.width = StrokeStyle::default_for(s.pen).width;
@@ -575,6 +683,7 @@ mod tests {
         s.presets.push(Preset {
             name: "Rot fein".into(),
             style: StrokeStyle::default_for(PenKind::Ballpoint),
+            extra: None,
         });
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
@@ -596,6 +705,97 @@ mod tests {
     }
 
     #[test]
+    fn color_change_keeps_width_and_everything_else() {
+        let mut s = Settings {
+            active_pen: PenKind::Pencil,
+            ..Default::default()
+        };
+        {
+            let st = s.active_style_mut();
+            st.width = 5.5;
+            st.pressure_sensitivity = 0.15;
+            st.color.a = 140;
+        }
+        s.active_extra_mut().smoothing = 0.9;
+        s.active_extra_mut().tip = TipShape::Chisel;
+        s.set_pen_color(Rgba::rgb(200, 10, 20));
+        let st = s.active_style();
+        assert_eq!((st.color.r, st.color.g, st.color.b), (200, 10, 20));
+        assert_eq!(st.color.a, 140, "Deckkraft bleibt");
+        assert!((st.width - 5.5).abs() < 1e-6, "Dicke bleibt");
+        assert!((st.pressure_sensitivity - 0.15).abs() < 1e-6);
+        assert!((s.active_extra().smoothing - 0.9).abs() < 1e-6);
+        assert_eq!(s.active_extra().tip, TipShape::Chisel);
+        // Andere Stifte bleiben unberührt.
+        assert_eq!(
+            s.pen_mut(PenKind::Fountain).clone(),
+            StrokeStyle::default_for(PenKind::Fountain)
+        );
+    }
+
+    #[test]
+    fn pen_settings_survive_switching_and_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = Settings::default();
+        s.active_style_mut().width = 3.3;
+        s.active_extra_mut().tip = TipShape::Chisel;
+        s.active_pen = PenKind::Highlighter;
+        s.active_style_mut().width = 20.0;
+        s.active_style_mut().color.a = 60;
+        s.active_extra_mut().smoothing = 0.1;
+        s.set_pen_color(Rgba::rgb(0, 200, 0));
+        // Hin- und zurückwechseln stellt die Werte wieder her.
+        s.active_pen = PenKind::Fountain;
+        assert!((s.active_style().width - 3.3).abs() < 1e-6);
+        assert_eq!(s.active_extra().tip, TipShape::Chisel);
+        s.save(&path).unwrap();
+        let mut again = Settings::load(&path);
+        assert_eq!(again, s);
+        assert!((again.active_style().width - 3.3).abs() < 1e-6);
+        again.active_pen = PenKind::Highlighter;
+        let hl = again.active_style();
+        assert!((hl.width - 20.0).abs() < 1e-6);
+        assert_eq!(hl.color, Rgba::with_alpha(0, 200, 0, 60));
+        assert!((again.active_extra().smoothing - 0.1).abs() < 1e-6);
+        assert_eq!(again.active_extra().tip, TipShape::Round);
+    }
+
+    #[test]
+    fn old_global_smoothing_becomes_the_default_per_pen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        std::fs::write(&path, br#"{"smoothing": 0.7}"#).unwrap();
+        let s = Settings::load(&path);
+        for pen in PenKind::ALL {
+            assert!((s.pen_extra(pen).smoothing - 0.7).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn presets_change_only_when_overwritten() {
+        let mut s = Settings::default();
+        s.active_style_mut().width = 2.0;
+        s.save_preset("Fein".into());
+        let saved = s.presets[0].clone();
+        // Normales Arbeiten am Stift lässt das Preset in Ruhe.
+        s.active_style_mut().width = 7.0;
+        s.set_pen_color(Rgba::rgb(1, 2, 3));
+        s.active_extra_mut().smoothing = 0.0;
+        assert_eq!(s.presets[0], saved);
+        // Anwenden stellt alles wieder her, auch Glättung.
+        s.apply_preset(&saved);
+        assert!((s.active_style().width - 2.0).abs() < 1e-6);
+        assert!((s.active_extra().smoothing - saved.extra.unwrap().smoothing).abs() < 1e-6);
+        // Erst bewusstes Überschreiben ändert es.
+        s.active_style_mut().width = 9.0;
+        assert!(s.overwrite_preset(0));
+        assert_eq!(s.presets[0].name, "Fein");
+        assert!((s.presets[0].style.width - 9.0).abs() < 1e-6);
+        assert!(!s.overwrite_preset(5));
+    }
+
+    #[test]
     fn preset_switches_pen() {
         let mut s = Settings::default();
         let style = StrokeStyle {
@@ -605,6 +805,7 @@ mod tests {
         s.apply_preset(&Preset {
             name: "x".into(),
             style: style.clone(),
+            extra: None,
         });
         assert_eq!(s.active_pen, PenKind::Highlighter);
         assert_eq!(s.active_style(), style);

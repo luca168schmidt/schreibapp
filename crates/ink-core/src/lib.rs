@@ -23,6 +23,7 @@ pub mod scribble;
 pub mod selection;
 pub mod shapes;
 pub mod smoothing;
+pub mod tip;
 pub mod stroke;
 pub mod templates;
 pub mod tessellate;

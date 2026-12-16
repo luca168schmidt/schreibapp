@@ -299,8 +299,24 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 .on_hover_text("0 = gleichmäßige Breite, 1 = Breite folgt vollständig dem Druck")
                 .changed();
             ui.end_row();
+            ui.label("Deckkraft");
+            let style = app.settings.active_style_mut();
+            let mut opacity = f32::from(style.color.a) / 255.0 * 100.0;
+            if ui
+                .add(
+                    egui::Slider::new(&mut opacity, 10.0..=100.0)
+                        .suffix(" %")
+                        .max_decimals(0),
+                )
+                .changed()
+            {
+                style.color.a = (opacity / 100.0 * 255.0).round().clamp(26.0, 255.0) as u8;
+                changed = true;
+            }
+            ui.end_row();
+            let extra = app.settings.active_extra_mut();
             ui.label("Glättung");
-            let mut pct = app.settings.smoothing * 100.0;
+            let mut pct = extra.smoothing * 100.0;
             if ui
                 .add(
                     egui::Slider::new(&mut pct, 0.0..=100.0)
@@ -309,11 +325,21 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 )
                 .changed()
             {
-                app.settings.smoothing = pct / 100.0;
+                extra.smoothing = pct / 100.0;
                 changed = true;
             }
             ui.end_row();
+            ui.label("Spitze");
+            ui.horizontal(|ui| {
+                for tip in ink_core::tip::TipShape::ALL {
+                    changed |= ui
+                        .selectable_value(&mut extra.tip, tip, tip.label())
+                        .changed();
+                }
+            });
+            ui.end_row();
         });
+    ui.weak("Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.");
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui
             .checkbox(&mut app.settings.highlighter_straight, "Automatisch gerade")
@@ -1009,14 +1035,7 @@ pub(crate) fn set_color(app: &mut SchreibApp, c: Rgba) {
         app.set_text_color(c);
         return;
     }
-    let style = app.settings.active_style_mut();
-    // Der Textmarker behält seine Transparenz, wenn eine deckende Favoritenfarbe gewählt wird.
-    let a = if style.pen == PenKind::Highlighter && c.a == 255 {
-        style.color.a
-    } else {
-        c.a
-    };
-    style.color = Rgba::with_alpha(c.r, c.g, c.b, a);
+    app.settings.set_pen_color(c);
     app.settings_changed();
 }
 
@@ -1051,7 +1070,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if egui::color_picker::color_picker_color32(
             ui,
             &mut c,
-            egui::color_picker::Alpha::OnlyBlend,
+            egui::color_picker::Alpha::Opaque,
         ) {
             set_color(app, from_color32(c));
         }
@@ -1100,6 +1119,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     app.settings.apply_preset(&Preset {
                         name: String::new(),
                         style: st.clone(),
+                        extra: None,
                     });
                     app.set_tool(Tool::Pen);
                     app.settings_changed();
@@ -1115,6 +1135,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
         let mut apply = None;
         let mut remove = None;
+        let mut overwrite = None;
         for (i, p) in app.settings.presets.iter().enumerate() {
             ui.horizontal(|ui| {
                 swatch(ui, p.style.color, false, 14.0);
@@ -1126,6 +1147,13 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 );
                 if ui.button(label).clicked() {
                     apply = Some(i);
+                }
+                if ui
+                    .small_button("↻")
+                    .on_hover_text("Mit dem aktuellen Stift überschreiben")
+                    .clicked()
+                {
+                    overwrite = Some(i);
                 }
                 if ui
                     .small_button("×")
@@ -1140,6 +1168,12 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             && let Some(p) = app.settings.presets.get(i).cloned()
         {
             app.settings.apply_preset(&p);
+            app.settings_changed();
+        }
+        if let Some(i) = overwrite
+            && app.settings.overwrite_preset(i)
+        {
+            app.set_status("Preset überschrieben", false);
             app.settings_changed();
         }
         if let Some(i) = remove {
@@ -1159,10 +1193,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 } else {
                     app.preset_name.trim().to_owned()
                 };
-                app.settings.presets.push(Preset {
-                    name,
-                    style: app.settings.active_style(),
-                });
+                app.settings.save_preset(name);
                 app.preset_name.clear();
                 app.settings_changed();
             }
