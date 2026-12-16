@@ -874,7 +874,7 @@ fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-fn set_color(app: &mut SchreibApp, c: Rgba) {
+pub(crate) fn set_color(app: &mut SchreibApp, c: Rgba) {
     // Mit Lasso-Auswahl färbt die Farbe die Auswahl um, nicht den Stift.
     if app.recolor_selection(c) {
         return;
@@ -895,6 +895,14 @@ fn set_color(app: &mut SchreibApp, c: Rgba) {
 }
 
 fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if ui
+        .button("Pipette")
+        .on_hover_text("Farbe von einem Strich, Text oder Bild auf der Seite übernehmen")
+        .clicked()
+    {
+        app.start_color_pick();
+        egui::Popup::close_all(ui.ctx());
+    }
     let recent = app.settings.recent_colors.clone();
     if !recent.is_empty() {
         ui.label(egui::RichText::new("Zuletzt verwendet").small().weak());

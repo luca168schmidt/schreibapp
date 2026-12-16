@@ -14,6 +14,7 @@
 - M10.3 Logik (Element einfügen → Logik): Wahrheitstabelle, KV-Diagramm (1–4 Variablen), Zeitdiagramm aus einem booleschen Ausdruck wie „Y = A·B + !C“.
 - M10.4 Koordinatensysteme: Polar, Logarithmenpapier (einfach/doppelt), Achsennamen mit Einheiten, Komplexe Ebene (Re/Im).
 - M11.1 Selektiver Radierer (Radierer-Popover → Erfasst: Alles / Nur Schrift / Nur Textmarker).
+- M11.2 Lasso als Rechteck und mit Filter (Lasso-Symbol erneut antippen: Freihand/Rechteck, Erfasst: Alles/Schrift/Textmarker/Text/Bilder).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

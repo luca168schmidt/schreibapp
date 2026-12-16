@@ -3,6 +3,7 @@
 mod insert;
 mod laser;
 mod lasso;
+mod pipette;
 mod ruler;
 mod settings_ui;
 mod stickers;
@@ -269,6 +270,8 @@ pub struct SchreibApp {
     ruler_drag: Option<ruler::RulerDrag>,
     /// Fokusmodus: nur Werkzeugleiste und Seite.
     pub(crate) focus_mode: bool,
+    /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
+    pub(crate) picking_color: bool,
     /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
     title_theme: Option<egui::Theme>,
     /// Dialog „Einstellungen“ (falls offen).
@@ -381,6 +384,7 @@ impl SchreibApp {
             ruler: None,
             ruler_drag: None,
             focus_mode: false,
+            picking_color: false,
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
@@ -1640,6 +1644,10 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    if !s.eraser && self.picking_color {
+                        self.pick_color_at(canvas_rect, slots, screen);
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Laser {
                         self.laser_down(
                             canvas_rect,
@@ -1803,6 +1811,10 @@ impl SchreibApp {
                             || self.lasso.is_some()
                             || !response.hovered()
                         {
+                            continue;
+                        }
+                        if self.picking_color {
+                            self.pick_color_at(canvas_rect, slots, pos);
                             continue;
                         }
                         if self.settings.tool == Tool::Laser {
@@ -2605,6 +2617,13 @@ impl eframe::App for SchreibApp {
         }
 
         crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
+        if self.picking_color {
+            ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.picking_color = false;
+                self.set_status("Pipette abgebrochen", false);
+            }
+        }
         self.presentation_keys(&ctx);
         if self.presenting() && (self.show_library || self.tab.is_placeholder()) {
             self.toggle_presentation(&ctx);
