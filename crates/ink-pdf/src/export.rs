@@ -10,7 +10,7 @@ use crate::{PdfError, Result};
 use ink_core::asset::AssetKind;
 use ink_core::document::{Document, ImageItem, Item, Page, TextItem};
 use ink_core::geom::{Point, Rect};
-use ink_core::outline::{Shape, circle_beziers, compact_shapes};
+use ink_core::outline::{Shape, circle_beziers, styled_compact_shapes};
 use ink_core::paper::PaperMark;
 use ink_core::{PaperKind, PenKind, Rgba, Stroke};
 use pdfium_render::prelude::*;
@@ -457,6 +457,9 @@ fn write_stroke<'a>(
     if s.points.is_empty() {
         return Ok(());
     }
+    if let Some(f) = &s.style.fill {
+        write_fill(out, target, s, f, geom)?;
+    }
     let c = s.style.color;
     let fill = match s.style.pen {
         // Bleistift: Körnung als leichte Transparenz angenähert.
@@ -467,7 +470,7 @@ fn write_stroke<'a>(
     path.set_fill_and_stroke_mode(PdfPathFillMode::Winding, false)?;
     // Vereinfachter Umriss: höchstens 0,1 pt (≈ 0,035 mm) Abweichung, aber nur
     // ein Bruchteil der Pfaddaten (wichtig für PDFs mit viel Handschrift).
-    for shape in compact_shapes(s, OUTLINE_TOLERANCE) {
+    for shape in styled_compact_shapes(s, OUTLINE_TOLERANCE) {
         match shape {
             Shape::Disc { center, radius } => circle(&mut path, geom, center, radius)?,
             Shape::Quad(q) => polygon(&mut path, geom, &q)?,
@@ -478,6 +481,47 @@ fn write_stroke<'a>(
     }
     target.objects_mut().add_path_object(path)?;
     Ok(())
+}
+
+/// Füllung einer geschlossenen Form als eigenes Pfadobjekt unter dem Umriss.
+/// Schraffurlinien liegen in einem Pfad (nichtnull-Regel), damit sich Kreuzungen
+/// nicht doppelt abdunkeln.
+fn write_fill<'a>(
+    out: &PdfDocument<'a>,
+    target: &mut PdfPage<'a>,
+    s: &Stroke,
+    f: &ink_core::fill::ShapeFill,
+    geom: &PageGeom,
+) -> Result<()> {
+    let g = ink_core::fill::geometry(&s.points, f, s.style.width);
+    if g.is_empty() {
+        return Ok(());
+    }
+    let mut path =
+        PdfPagePathObject::new(out, pts(0.0), pts(0.0), None, None, Some(color(f.color)))?;
+    path.set_fill_and_stroke_mode(PdfPathFillMode::Winding, false)?;
+    if !g.polygon.is_empty() {
+        polygon(&mut path, geom, &g.polygon)?;
+    }
+    for q in &g.quads {
+        let mut q = *q;
+        if signed_area(&q) < 0.0 {
+            q.reverse();
+        }
+        polygon(&mut path, geom, &q)?;
+    }
+    if s.style.pen == PenKind::Highlighter {
+        path.set_blend_mode(PdfPageObjectBlendMode::Multiply)?;
+    }
+    target.objects_mut().add_path_object(path)?;
+    Ok(())
+}
+
+fn signed_area(q: &[Point]) -> f32 {
+    let n = q.len();
+    (0..n)
+        .map(|i| q[i].x * q[(i + 1) % n].y - q[(i + 1) % n].x * q[i].y)
+        .sum()
 }
 
 /// Linien gleicher Farbe/Stärke und Punkte gleicher Farbe in je einem Pfadobjekt.

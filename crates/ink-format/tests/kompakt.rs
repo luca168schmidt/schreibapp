@@ -77,6 +77,44 @@ fn files_of_format_3_still_load() {
 }
 
 #[test]
+fn line_style_survives_save_and_old_strokes_stay_solid() {
+    use ink_core::line_style::{LineDash, LineEnds};
+    let old = ink_format::load(&fixture("format-v3.snote")).unwrap();
+    for item in old.pages[0].visible_items() {
+        if let Item::Stroke(s) = item {
+            assert_eq!(s.style.dash, LineDash::Solid);
+            assert_eq!(s.style.ends, LineEnds::None);
+            assert!(s.style.fill.is_none());
+            assert!(s.curve.is_none());
+        }
+    }
+    let mut doc = sample::handwriting(1, 4, 20);
+    let mut n = 0;
+    for layer in &mut doc.pages[0].layers {
+        for item in &mut layer.items {
+            if let Item::Stroke(s) = item {
+                s.style.dash = LineDash::DashDot;
+                s.style.ends = LineEnds::DoubleArrow;
+                s.style.fill = Some(ink_core::fill::ShapeFill {
+                    color: ink_core::Rgba::with_alpha(10, 20, 30, 90),
+                    pattern: ink_core::fill::FillPattern::CrossHatch,
+                });
+                s.curve = Some(vec![
+                    ink_core::Point::new(1.0, 2.0),
+                    ink_core::Point::new(30.0, 5.0),
+                    ink_core::Point::new(60.0, -4.0),
+                ]);
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 0);
+    let bytes = ink_format::to_bytes(&doc, None).unwrap();
+    let (back, _) = ink_format::read_marked_from(Cursor::new(&bytes)).unwrap();
+    assert_eq!(back.pages, doc.pages);
+}
+
+#[test]
 fn note_embedded_in_host_file_does_not_contain_it_twice() {
     let host = b"%PDF-1.7 Originalinhalt ......................".repeat(500);
     let mut doc = sample::handwriting(1, 10, 30);

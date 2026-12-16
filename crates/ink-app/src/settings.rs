@@ -27,6 +27,14 @@ pub struct PenExtra {
     /// Glättung `0..=1`.
     pub smoothing: f32,
     pub tip: TipShape,
+    /// Gerade-Linie-Stift: jeder Strich wird eine gerade Linie.
+    pub straight: bool,
+    /// Kurven-Stift: jeder Strich wird eine anpassbare Kurve (Spline).
+    pub curve: bool,
+    /// Füllung erkannter geschlossener Formen.
+    pub fill: ink_core::fill::FillPattern,
+    /// Deckkraft der Füllung `0..=1`.
+    pub fill_opacity: f32,
 }
 
 impl Default for PenExtra {
@@ -35,6 +43,10 @@ impl Default for PenExtra {
             pen: PenKind::Fountain,
             smoothing: 0.4,
             tip: TipShape::Round,
+            straight: false,
+            curve: false,
+            fill: ink_core::fill::FillPattern::None,
+            fill_opacity: 0.35,
         }
     }
 }
@@ -141,6 +153,8 @@ pub struct Settings {
     pub perf_overlay: bool,
     /// Textmarker-Striche automatisch gerade ziehen.
     pub highlighter_straight: bool,
+    /// Handschrift-Hilfslinie beim Schreiben anzeigen.
+    pub writing_guide: bool,
     /// Beim Schweben einen Punkt in Strichbreite und Farbe zeigen.
     pub pen_hover_preview: bool,
     /// Zuletzt benutzte Farben (neueste zuerst, deckend).
@@ -361,6 +375,7 @@ impl Default for Settings {
             tags: std::collections::BTreeMap::new(),
             perf_overlay: false,
             highlighter_straight: false,
+            writing_guide: true,
             pen_hover_preview: true,
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
@@ -401,7 +416,7 @@ impl Settings {
             .unwrap_or(PenExtra {
                 pen,
                 smoothing: self.smoothing,
-                tip: TipShape::Round,
+                ..PenExtra::default()
             })
     }
 
@@ -498,7 +513,12 @@ impl Settings {
         };
         if !self.recent_styles.first().is_some_and(|f| same(f, style)) {
             self.recent_styles.retain(|x| !same(x, style));
-            self.recent_styles.insert(0, style.clone());
+            // Füllung gehört zur Form, nicht zum Stift.
+            let style = StrokeStyle {
+                fill: None,
+                ..style.clone()
+            };
+            self.recent_styles.insert(0, style);
             self.recent_styles.truncate(MAX_STYLES);
             changed = true;
         }
@@ -916,6 +936,34 @@ mod tests {
         for pen in PenKind::ALL {
             assert!((s.pen_extra(pen).smoothing - 0.7).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn line_style_and_straight_pen_per_pen_and_old_files() {
+        use ink_core::line_style::{LineDash, LineEnds};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Einstellungen ohne die neuen Felder.
+        std::fs::write(
+            &path,
+            br#"{"pen_extras":[{"pen":"fountain","smoothing":0.2,"tip":"round"}]}"#,
+        )
+        .unwrap();
+        let mut s = Settings::load(&path);
+        assert!(!s.pen_extra(PenKind::Fountain).straight);
+        assert_eq!(s.active_style().dash, LineDash::Solid);
+        s.active_pen = PenKind::Ballpoint;
+        s.active_extra_mut().straight = true;
+        s.active_style_mut().dash = LineDash::Dotted;
+        s.active_style_mut().ends = LineEnds::Arrow;
+        s.set_pen_color(Rgba::rgb(0, 200, 0));
+        s.save(&path).unwrap();
+        let again = Settings::load(&path);
+        assert!(again.pen_extra(PenKind::Ballpoint).straight);
+        assert!(!again.pen_extra(PenKind::Fountain).straight);
+        let b = again.style_for(PenKind::Ballpoint);
+        assert_eq!((b.dash, b.ends), (LineDash::Dotted, LineEnds::Arrow));
+        assert_eq!(again.style_for(PenKind::Fountain).dash, LineDash::Solid);
     }
 
     #[test]

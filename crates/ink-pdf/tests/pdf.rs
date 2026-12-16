@@ -30,6 +30,7 @@ fn stroke(points: &[(f32, f32)], pen: PenKind, color: Rgba, width: f32) -> Item 
         color,
         width,
         pressure_sensitivity: 0.0,
+        ..StrokeStyle::default()
     });
     for (i, &(x, y)) in points.iter().enumerate() {
         s.push(StrokePoint::new(x, y, 1.0), i as f32);
@@ -209,6 +210,70 @@ fn export_on_rotated_page_lands_where_drawn() {
         (w - 90.0).max(0.0),
         (h - 100.0).max(0.0)
     )));
+}
+
+#[test]
+fn export_draws_dashes_and_arrow_heads() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Linien");
+    let Item::Stroke(mut s) = stroke(
+        &[(100.0, 200.0), (300.0, 200.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    ) else {
+        unreachable!()
+    };
+    s.style.dash = ink_core::line_style::LineDash::Dashed;
+    s.style.ends = ink_core::line_style::LineEnds::Arrow;
+    doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    // Strich 11 pt, Lücke 7 pt: bei 105 Strich, bei 114,5 Lücke.
+    assert!(dark(pixel(&mut e, &out, 0, 105.0, 200.0)));
+    assert!(!dark(pixel(&mut e, &out, 0, 114.5, 200.0)));
+    // Pfeilspitze ist breiter als die Linie.
+    assert!(dark(pixel(&mut e, &out, 0, 292.0, 202.0)));
+}
+
+#[test]
+fn export_fills_and_hatches_shapes() {
+    use ink_core::fill::{FillPattern, ShapeFill};
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Füllung");
+    for (x, pattern) in [(100.0, FillPattern::Solid), (300.0, FillPattern::Hatch)] {
+        let Item::Stroke(mut s) = stroke(
+            &[
+                (x, 100.0),
+                (x + 120.0, 100.0),
+                (x + 120.0, 220.0),
+                (x, 220.0),
+                (x, 100.0),
+            ],
+            PenKind::Ballpoint,
+            Rgba::BLACK,
+            1.0,
+        ) else {
+            unreachable!()
+        };
+        s.style.fill = Some(ShapeFill {
+            color: Rgba::rgb(220, 0, 0),
+            pattern,
+        });
+        doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+    }
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    let red = |p: [u8; 4]| p[0] > 150 && p[1] < 80;
+    assert!(red(pixel(&mut e, &out, 0, 160.0, 160.0)));
+    // Schraffur: rote Linien, dazwischen weiß.
+    let row: Vec<bool> = (0..12)
+        .map(|i| {
+            let p = pixel(&mut e, &out, 0, 340.0 + i as f32, 160.0);
+            u32::from(p[0]) > u32::from(p[1]) + 40
+        })
+        .collect();
+    assert!(row.iter().any(|&r| r) && row.iter().any(|&r| !r), "{row:?}");
 }
 
 #[test]

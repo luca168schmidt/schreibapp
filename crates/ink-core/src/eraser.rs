@@ -356,6 +356,8 @@ fn split(stroke: &Stroke, cap: Capsule) -> Vec<Stroke> {
                 style: stroke.style.clone(),
                 points,
                 extra: stroke.extra.clone(),
+                // Teilstücke sind gewöhnliche Striche (Stützpunkte passen nicht mehr).
+                curve: None,
             }
         })
         .collect()

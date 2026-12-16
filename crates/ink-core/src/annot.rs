@@ -110,6 +110,7 @@ fn line_stroke(kind: MarkupKind, r: [f32; 4], color: Rgba) -> Stroke {
         color,
         width,
         pressure_sensitivity: 0.0,
+        ..StrokeStyle::default()
     });
     let mut push = |x: f32, y: f32| {
         s.push(StrokePoint::new(x, y, 1.0), 0.0);

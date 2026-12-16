@@ -24,6 +24,11 @@ impl Item {
                     p.x = q.x;
                     p.y = q.y;
                 }
+                if let Some(c) = &mut s.curve {
+                    for q in c.iter_mut() {
+                        *q = t.apply(*q);
+                    }
+                }
                 let k = t.mean_scale();
                 if k.is_finite() && k > 0.0 {
                     s.style.width = (s.style.width * k).clamp(0.05, 500.0);
@@ -53,6 +58,13 @@ impl Item {
                     a: s.style.color.a,
                     ..color
                 };
+                // Füllung einer Form wechselt mit, Deckkraft bleibt.
+                if let Some(f) = &mut s.style.fill {
+                    f.color = Rgba {
+                        a: f.color.a,
+                        ..color
+                    };
+                }
                 Self::Stroke(s)
             }
             Self::Image(_) => self.clone(),

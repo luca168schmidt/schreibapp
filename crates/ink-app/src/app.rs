@@ -5,8 +5,10 @@ mod annot_list;
 mod barrel;
 mod buttons_ui;
 mod callout;
+mod curve_edit;
 mod files;
 mod gestures;
+mod guide;
 mod insert;
 mod laser;
 mod lasso;
@@ -27,6 +29,7 @@ mod stickers;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
+mod tidy;
 mod timer;
 mod toolbar_profile_ui;
 mod touch;
@@ -92,6 +95,8 @@ struct ActiveStroke {
     shape: Option<Shape>,
     /// Führung einer Zeichenhilfe (Kante oder Zirkelkreis), auf die alle Punkte gelegt werden.
     ruler_edge: Option<aids::Guide>,
+    /// Gerade-Linie-Stift: Anfangspunkt (Druck = bisher stärkster Druck).
+    straight: Option<StrokePoint>,
 }
 
 /// Laufende Radierbewegung. Änderungen werden live angewendet und beim
@@ -375,6 +380,8 @@ pub struct SchreibApp {
     pub(crate) pdf_text: pdf_text::PdfTextState,
     /// Annotationsliste in der Seitenleiste.
     pub(crate) annot_list: annot_list::AnnotList,
+    /// Handschrift-Hilfslinie.
+    guide: guide::WritingGuide,
     /// Präsentationsmodus aktiv.
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
@@ -518,6 +525,7 @@ impl SchreibApp {
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),
             annot_list: annot_list::AnnotList::default(),
+            guide: guide::WritingGuide::default(),
             presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
@@ -1558,7 +1566,13 @@ impl SchreibApp {
             still_at: p.pos(),
             shape: None,
             ruler_edge,
+            straight: extra.straight.then_some(p),
         });
+        if let Some(a) = &mut self.active
+            && let Some(start) = &mut a.straight
+        {
+            a.stroke.points = ink_core::line_style::straight_line(start, p);
+        }
     }
 
     fn extend_stroke(&mut self, p: StrokePoint) {
@@ -1589,6 +1603,12 @@ impl SchreibApp {
             if a.shape.is_some() {
                 return;
             }
+            if let Some(start) = &mut a.straight {
+                a.last_raw = p;
+                a.raw.push(p.pos());
+                a.stroke.points = ink_core::line_style::straight_line(start, p);
+                return;
+            }
             if a.still_at.distance(p.pos()) > SHAPE_STILL_RADIUS * unit {
                 a.still_at = p.pos();
                 a.still_since = Instant::now();
@@ -1617,7 +1637,7 @@ impl SchreibApp {
         let unit = self.units_per_screen_pt();
         let tolerance = self.settings.shape_tolerance;
         let a = self.active.as_mut()?;
-        if a.shape.is_some() || a.ruler_edge.is_some() {
+        if a.shape.is_some() || a.ruler_edge.is_some() || a.straight.is_some() {
             return None;
         }
         let held = a.still_since.elapsed();
@@ -1651,7 +1671,8 @@ impl SchreibApp {
         let Some(mut active) = self.active.take() else {
             return;
         };
-        let snapped = active.shape.is_some() || active.ruler_edge.is_some();
+        let snapped =
+            active.shape.is_some() || active.ruler_edge.is_some() || active.straight.is_some();
         if !snapped {
             if let Some(end) = active.stabilizer.finish(active.last_raw) {
                 let end = active.tip.bake(&mut active.stroke.points, end);
@@ -1671,6 +1692,10 @@ impl SchreibApp {
                 active.stroke.points = ink_core::shapes::straighten(&active.stroke.points, 2.0);
             }
         }
+        // Kurven-Stift: Strich wird eine anpassbare Kurve (keine Geste).
+        let snapped = snapped
+            || (self.settings.pen_extra(active.stroke.style.pen).curve
+                && crate::pen_lines::make_curve(&mut active.stroke, self.units_per_screen_pt()));
 
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
         if !snapped
@@ -1706,6 +1731,11 @@ impl SchreibApp {
             }
         }
 
+        if let Some(shape) = &active.shape {
+            let extra = self.settings.pen_extra(active.stroke.style.pen);
+            active.stroke.style.fill =
+                crate::pen_lines::shape_fill(&extra, shape, &active.stroke.style);
+        }
         let Some(page) = self.tab.doc.pages.get_mut(active.page) else {
             return;
         };
@@ -1731,6 +1761,13 @@ impl SchreibApp {
                 // Beim Abgleich wird nur der neue Strich an den letzten Block angehängt.
                 self.mark_dirty(page_id);
                 self.tab.dirty = true;
+                if !snapped {
+                    self.guide_note_stroke(
+                        active.page,
+                        active.stroke.style.pen,
+                        &active.stroke.points,
+                    );
+                }
                 if self.settings.remember_style(&active.stroke.style) {
                     self.settings_changed();
                 }
@@ -2503,6 +2540,7 @@ impl SchreibApp {
             tessellate::tessellate_stroke(&mut mesh, &a.stroke, TessOptions::default());
             // Abstand zwischen geglättetem Punkt und Stiftspitze sichtbar überbrücken.
             if a.shape.is_none()
+                && ink_core::line_style::is_plain(&a.stroke.style)
                 && let Some(last) = a.stroke.points.last()
             {
                 tessellate::tessellate_points(
@@ -2571,6 +2609,7 @@ impl SchreibApp {
         self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.pdf_text_overlay(&ctx, &painter, canvas_rect, &slots);
+        self.writing_guide_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {

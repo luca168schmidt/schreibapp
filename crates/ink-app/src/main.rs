@@ -17,6 +17,7 @@ mod library;
 mod library_pins;
 mod pages_ui;
 mod pdf_view;
+mod pen_lines;
 mod settings;
 mod shortcuts;
 mod storage;

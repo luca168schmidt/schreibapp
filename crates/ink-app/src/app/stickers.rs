@@ -313,13 +313,41 @@ pub(crate) fn paint_preview(
     for it in &s.items {
         match it {
             Item::Stroke(st) => {
+                if let Some(f) = &st.style.fill {
+                    paint_fill(painter, st, f, color(f.color), &to);
+                }
                 let c = color(st.style.color);
-                let pts: Vec<egui::Pos2> = st.points.iter().map(|p| to(p.pos())).collect();
                 let width = (st.style.width * k).clamp(0.6, 12.0);
-                if pts.len() == 1 {
-                    painter.circle_filled(pts[0], width * 0.5, c);
-                } else {
-                    painter.add(egui::Shape::line(pts, egui::Stroke::new(width, c)));
+                let line = |pts: &[ink_core::StrokePoint]| {
+                    let pts: Vec<egui::Pos2> = pts.iter().map(|p| to(p.pos())).collect();
+                    if pts.len() == 1 {
+                        painter.circle_filled(pts[0], width * 0.5, c);
+                    } else {
+                        painter.add(egui::Shape::line(pts, egui::Stroke::new(width, c)));
+                    }
+                };
+                if ink_core::line_style::is_plain(&st.style) {
+                    line(&st.points);
+                    continue;
+                }
+                // Strichart und Linienenden wie auf der Seite.
+                let styled = ink_core::line_style::layout(&st.points, &st.style);
+                for run in &styled.runs {
+                    line(run);
+                }
+                for d in &styled.decor {
+                    match d {
+                        ink_core::line_style::Decor::Disc { center, radius } => {
+                            painter.circle_filled(to(*center), (radius * k).max(0.5), c);
+                        }
+                        ink_core::line_style::Decor::Poly(p) => {
+                            painter.add(egui::Shape::convex_polygon(
+                                p.iter().map(|&q| to(q)).collect(),
+                                c,
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
                 }
             }
             Item::Image(img) => {
@@ -362,6 +390,36 @@ pub(crate) fn paint_preview(
                 }
             }
         }
+    }
+}
+
+/// Füllung einer Form in der Vorschau (gleiche Geometrie wie auf der Seite).
+fn paint_fill(
+    painter: &egui::Painter,
+    st: &ink_core::Stroke,
+    f: &ink_core::fill::ShapeFill,
+    c: egui::Color32,
+    to: &dyn Fn(Point) -> egui::Pos2,
+) {
+    let g = ink_core::fill::geometry(&st.points, f, st.style.width);
+    let mut mesh = egui::Mesh::default();
+    for &p in &g.polygon {
+        mesh.colored_vertex(to(p), c);
+    }
+    for t in &g.triangles {
+        let idx = |i: usize| u32::try_from(i).unwrap_or(0);
+        mesh.add_triangle(idx(t[0]), idx(t[1]), idx(t[2]));
+    }
+    for q in &g.quads {
+        let b = u32::try_from(mesh.vertices.len()).unwrap_or(0);
+        for &p in q {
+            mesh.colored_vertex(to(p), c);
+        }
+        mesh.add_triangle(b, b + 1, b + 2);
+        mesh.add_triangle(b, b + 2, b + 3);
+    }
+    if !mesh.is_empty() {
+        painter.add(egui::Shape::mesh(mesh));
     }
 }
 

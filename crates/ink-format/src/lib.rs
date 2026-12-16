@@ -205,6 +205,9 @@ struct StrokeV4 {
         skip_serializing_if = "ink_core::document::ItemExtra::is_empty"
     )]
     extra: ink_core::document::ItemExtra,
+    /// Stützpunkte einer Kurve; ältere Programme ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    curve: Option<Vec<ink_core::geom::Point>>,
 }
 
 impl ItemV4 {
@@ -215,6 +218,7 @@ impl ItemV4 {
                 style: s.style.clone(),
                 points: points::encode(&s.points),
                 extra: s.extra.clone(),
+                curve: s.curve.clone(),
             }),
             Item::Image(i) => Self::Image(i.clone()),
             Item::Text(t) => Self::Text(t.clone()),
@@ -229,6 +233,7 @@ impl ItemV4 {
                 points: points::decode(&s.points)
                     .map_err(|_| FormatError::CorruptAsset(file.to_owned()))?,
                 extra: s.extra,
+                curve: s.curve,
             }),
             Self::Image(i) => Item::Image(i),
             Self::Text(t) => Item::Text(t),
@@ -630,6 +635,7 @@ mod tests {
             color: Rgba::rgb(200, 10, 10),
             width: 1.5,
             pressure_sensitivity: 0.3,
+            ..StrokeStyle::default()
         });
         for i in 0..50 {
             let mut p = StrokePoint::new(i as f32, (i as f32 * 0.3).sin() * 10.0, 0.5);

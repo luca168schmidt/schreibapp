@@ -379,6 +379,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             });
             ui.end_row();
         });
+    changed |= crate::pen_lines::line_settings(app, ui);
     ui.weak("Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.");
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui
@@ -1061,6 +1062,7 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
         {
             app.tape_selection();
         }
+        crate::pen_lines::tidy_button(app, ui);
         if icon_button(ui, Icon::Trash, false)
             .on_hover_text("Löschen (Entf)")
             .clicked()
