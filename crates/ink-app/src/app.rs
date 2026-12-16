@@ -5,6 +5,8 @@ mod laser;
 mod lasso;
 mod ruler;
 mod settings_ui;
+mod stickers;
+pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
 
@@ -245,6 +247,8 @@ pub struct SchreibApp {
     ruler_drag: Option<ruler::RulerDrag>,
     /// Dialog „Einstellungen“ (falls offen).
     pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
+    /// Geladene Sticker.
+    pub(crate) stickers: stickers::StickerShelf,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
     /// Präsentationsmodus aktiv.
@@ -351,6 +355,7 @@ impl SchreibApp {
             ruler: None,
             ruler_drag: None,
             settings_dialog: None,
+            stickers: stickers::StickerShelf::default(),
             laser: laser::Laser::default(),
             presentation: None,
             eraser_hover: None,

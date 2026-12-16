@@ -615,13 +615,25 @@ impl SchreibApp {
 
     /// Fügt die kopierten Elemente in der Mitte der aktuellen Ansicht ein.
     pub(crate) fn paste_clipboard(&mut self) {
-        if self.clipboard.is_empty() {
+        let items = self.clipboard.clone();
+        let assets = self.clipboard_assets.clone();
+        self.insert_items_centered(&items, assets, "Einfügen");
+    }
+
+    /// Fügt Elemente (samt Bilddaten) mittig in der Ansicht ein und wählt sie aus.
+    pub(crate) fn insert_items_centered(
+        &mut self,
+        items: &[Item],
+        assets: Vec<ink_core::asset::Asset>,
+        what: &str,
+    ) {
+        if items.is_empty() {
             return;
         }
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
-        for a in self.clipboard_assets.clone() {
+        for a in assets {
             self.tab.doc.add_asset(a);
         }
         let page_idx = self
@@ -636,7 +648,7 @@ impl SchreibApp {
             return;
         };
         let mut bounds = ink_core::Rect::EMPTY;
-        for it in &self.clipboard {
+        for it in items {
             let b = it.bounds();
             bounds.include_point(b.min);
             bounds.include_point(b.max);
@@ -661,13 +673,13 @@ impl SchreibApp {
             ),
         );
         let offset = target - (bounds.min + bounds.max) * 0.5;
-        if let Some((tx, ids)) = selection::paste_items(page, &self.clipboard, offset) {
+        if let Some((tx, ids)) = selection::paste_items(page, items, offset) {
             let n = ids.len();
             if self.settings.tool != Tool::Lasso {
                 self.settings.tool = Tool::Lasso;
                 self.settings_changed();
             }
-            self.execute_with_selection(tx, page_idx, ids.into_iter().collect(), "Einfügen");
+            self.execute_with_selection(tx, page_idx, ids.into_iter().collect(), what);
             self.set_status(format!("{} eingefügt", elements(n)), false);
         }
     }

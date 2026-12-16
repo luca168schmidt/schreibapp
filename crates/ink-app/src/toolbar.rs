@@ -172,6 +172,11 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.toggle_ruler();
         }
         laser_button(app, ui);
+        let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
+        if shelf.clicked() {
+            app.ensure_stickers();
+        }
+        popover(&shelf, |ui| sticker_shelf(app, ui));
         divider(ui);
 
         if !matches!(app.settings.tool, Tool::Eraser | Tool::Laser) {
@@ -310,6 +315,100 @@ fn key_hint(app: &SchreibApp, action: crate::shortcuts::Action) -> String {
     crate::shortcuts::binding(&app.settings.shortcuts, action)
         .map(crate::shortcuts::Binding::label)
         .unwrap_or_default()
+}
+
+/// Sticker-Ablage: Vorschauen antippen zum Einfügen.
+fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    const CELL: f32 = 76.0;
+    ui.set_max_width(CELL * 4.0 + 30.0);
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Sticker").strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let has = app.stickers.list.as_ref().is_some_and(|l| !l.is_empty());
+            if has {
+                let label = if app.stickers.editing {
+                    "Fertig"
+                } else {
+                    "Bearbeiten"
+                };
+                if ui.small_button(label).clicked() {
+                    app.stickers.editing = !app.stickers.editing;
+                }
+            }
+        });
+    });
+    let count = app.stickers.list.as_ref().map_or(0, Vec::len);
+    if count == 0 {
+        ui.weak(
+            "Noch keine Sticker. Mit dem Lasso etwas auswählen und              auf den Stern tippen, um es hier abzulegen.",
+        );
+        return;
+    }
+    let mut insert = None;
+    let mut delete = None;
+    egui::ScrollArea::vertical()
+        .max_height(CELL * 4.0 + 18.0)
+        .min_scrolled_height((CELL + 6.0) * count.div_ceil(4).min(4) as f32)
+        .show(ui, |ui| {
+            let editing = app.stickers.editing;
+            let pal = crate::theme::pal(ui);
+            for row in 0..count.div_ceil(4) {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for i in row * 4..(row * 4 + 4).min(count) {
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(CELL, CELL), egui::Sense::click());
+                        let painter = ui.painter_at(rect);
+                        painter.rect_filled(rect, 8.0, egui::Color32::WHITE);
+                        painter.rect_stroke(
+                            rect,
+                            8.0,
+                            egui::Stroke::new(
+                                1.0,
+                                if resp.hovered() {
+                                    crate::theme::ACCENT
+                                } else {
+                                    pal.line
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        if let Some(s) = app.stickers.list.as_ref().and_then(|l| l.get(i)) {
+                            crate::app::paint_sticker_preview(&painter, rect.shrink(8.0), s);
+                        }
+                        if editing {
+                            let c = rect.right_top() + egui::vec2(-12.0, 12.0);
+                            painter.circle_filled(
+                                c,
+                                10.0,
+                                egui::Color32::from_rgb(0xC6, 0x28, 0x28),
+                            );
+                            painter.text(
+                                c,
+                                egui::Align2::CENTER_CENTER,
+                                "×",
+                                egui::FontId::proportional(15.0),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                        if resp.clicked() {
+                            if editing {
+                                delete = Some(i);
+                            } else {
+                                insert = Some(i);
+                            }
+                        }
+                    }
+                });
+            }
+        });
+    if let Some(i) = delete {
+        app.delete_sticker(i);
+    }
+    if let Some(i) = insert {
+        app.insert_sticker(i);
+        ui.close();
+    }
 }
 
 /// „Text (Kürzel)“ bzw. nur „Text“, wenn die Aktion kein Kürzel hat.
@@ -631,6 +730,12 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .clicked()
         {
             app.duplicate_selection();
+        }
+        if icon_button(ui, Icon::StickerAdd, false)
+            .on_hover_text("Als Sticker speichern – später über das Stern-Symbol einfügen")
+            .clicked()
+        {
+            app.save_selection_as_sticker();
         }
         if icon_button(ui, Icon::Trash, false)
             .on_hover_text("Löschen (Entf)")

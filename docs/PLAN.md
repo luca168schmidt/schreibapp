@@ -536,3 +536,11 @@ grün, kurzer Zusammenfassung + Testanleitung für dich.
 - ⋯ → „Einstellungen …“ bündelt Erscheinungsbild (Hell, Dunkel, Wie Windows), die Stift-Optionen (Radierer-Vorschau, Vorlauf, Stift-Diagnose; vorher direkt im ⋯-Menü) und die Tastenkürzel.
 - Standard bleibt „Hell“, damit sich die abgenommene Oberfläche nicht von selbst ändert. Dunkel färbt nur die Oberfläche; die Seiten behalten ihre Papierfarbe (sonst stimmen Export und Bildschirm nicht überein).
 - Tastenkürzel: 16 Aktionen (Rückgängig, Wiederholen, Speichern, Speichern unter, Öffnen, Neu, Tab schließen, Einpassen, Präsentieren, Seitenleiste, Stift P, Radierer E, Lasso L, Text T, Laser (frei), Lineal R). Belegen per Klick und Tastendruck, Esc bricht ab. Ist die Kombination schon vergeben, wandert sie (Hinweis im Dialog). Gespeichert werden nur Abweichungen; unbekannte Einträge aus neueren Versionen werden übersprungen. Einzeltasten ohne Strg wirken nicht, solange ein Textfeld den Fokus hat. Kopieren/Ausschneiden/Einfügen/Entf/Strg+D/Strg+Tab bleiben fest; Strg+Umschalt+Z bleibt zusätzlich „Wiederholen“, solange es frei ist. Menü- und Tooltip-Texte zeigen die aktuelle Belegung.
+
+**Sticker**
+- Lasso-Auswahl → Stern mit Plus „Als Sticker speichern“. Jeder Sticker ist eine kleine `.snote`-Datei (eine Seite genau in Inhaltsgröße) in `<Speicherordner>\.schreibapp\sticker`. So gelten Dateiformat und Bilddaten unverändert, alles bleibt lokal und wird mit dem Notizordner gesichert.
+- Stern in der Werkzeugleiste öffnet die Ablage (neueste zuerst, bis 200). Antippen fügt den Sticker mittig in die Ansicht ein, ausgewählt mit dem Lasso (verschieben/skalieren sofort möglich, Undo wie Einfügen). „Bearbeiten“ zeigt rote ×; gelöschte Sticker landen im Papierkorb der Bibliothek, nicht endgültig.
+- Vorschauen zeichnen Striche und Text, Bilder als grauer Platzhalter (spart Decodieren im Popover).
+
+**Ebenen (optional) – zurückgestellt**
+- Das Dateiformat hat schon Ebenen (`Page.layers`), die Oberfläche bleibt aber bei einer Ebene. Begründung: GoodNotes-artiges Schreiben braucht sie selten, die Werkzeuge (Radierer, Lasso, Bilder unter/Text über der Schrift) decken die üblichen Fälle ab, und eine Ebenen-Leiste würde die schlanke Oberfläche belasten. Kann später ohne Formatänderung nachgerüstet werden.

@@ -200,6 +200,8 @@ pub(crate) enum Icon {
     Present,
     ChevronLeft,
     ChevronRight,
+    Sticker,
+    StickerAdd,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -540,6 +542,27 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 color,
                 Stroke::NONE,
             ));
+        }
+        Icon::Sticker | Icon::StickerAdd => {
+            // Fünfzackiger Stern.
+            let outer = w * 0.42;
+            let inner = outer * 0.45;
+            let pts: Vec<Pos2> = (0..=10)
+                .map(|i| {
+                    let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+                    let r = if i % 2 == 0 { outer } else { inner };
+                    c + vec2(a.cos(), a.sin()) * r + vec2(0.0, w * 0.03)
+                })
+                .collect();
+            line(painter, &pts, Stroke::new(s.width, color));
+            if icon == Icon::StickerAdd {
+                let p = c + vec2(w * 0.36, w * 0.34);
+                painter.circle_filled(p, w * 0.17, color);
+                let a = w * 0.09;
+                let white = Stroke::new(w * 0.05, Color32::WHITE);
+                line(painter, &[p - vec2(a, 0.0), p + vec2(a, 0.0)], white);
+                line(painter, &[p - vec2(0.0, a), p + vec2(0.0, a)], white);
+            }
         }
         Icon::ChevronLeft | Icon::ChevronRight => {
             let d = if matches!(icon, Icon::ChevronLeft) {
