@@ -5,7 +5,7 @@
 //! `.schreibapp/backups` und `.schreibapp/papierkorb`.
 
 use crate::app::SchreibApp;
-use egui::{Color32, Rect, Sense, Vec2};
+use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -310,6 +310,34 @@ enum Thumb {
 enum Dialog {
     Rename { path: PathBuf, name: String },
     NewFolder { name: String },
+    Tags { path: PathBuf, name: String },
+}
+
+/// Ordnerfarben zur Auswahl.
+const FOLDER_COLORS: [(&str, Color32); 7] = [
+    ("Gelb", Color32::from_rgb(0xF2, 0xC1, 0x4E)),
+    ("Orange", Color32::from_rgb(0xF5, 0x8B, 0x3C)),
+    ("Rot", Color32::from_rgb(0xE5, 0x57, 0x4F)),
+    ("Violett", Color32::from_rgb(0x9B, 0x6B, 0xE8)),
+    ("Blau", Color32::from_rgb(0x4A, 0x8B, 0xF0)),
+    ("Grün", Color32::from_rgb(0x4C, 0xB0, 0x6B)),
+    ("Grau", Color32::from_rgb(0x9A, 0xA3, 0xAE)),
+];
+
+/// Tags aus „Mathe, Klausur 2“ (Komma/Semikolon getrennt, ohne „#“, ohne Doppelte).
+pub(crate) fn parse_tags(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in text.split([',', ';']) {
+        let t = t.trim().trim_start_matches('#').trim();
+        if !t.is_empty() && !out.iter().any(|o| o.eq_ignore_ascii_case(t)) {
+            out.push(t.to_owned());
+        }
+    }
+    out
+}
+
+fn path_key(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
 }
 
 /// Zustand der Bibliotheksansicht.
@@ -320,6 +348,8 @@ pub(crate) struct LibraryView {
     thumbs: HashMap<PathBuf, (Option<SystemTime>, Thumb)>,
     dialog: Option<Dialog>,
     error: Option<String>,
+    /// Nur Einträge mit diesem Tag zeigen.
+    tag_filter: Option<String>,
 }
 
 impl LibraryView {
@@ -516,6 +546,24 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 if app.settings.library_sort != before {
                     app.settings_changed();
                 }
+                let tags = app.settings.all_tags();
+                if !tags.is_empty() || app.library.tag_filter.is_some() {
+                    ui.weak("·");
+                    let shown = app
+                        .library
+                        .tag_filter
+                        .as_ref()
+                        .map_or_else(|| "Alle Tags".to_owned(), |t| format!("#{t}"));
+                    egui::ComboBox::from_id_salt("bibliothek-tags")
+                        .selected_text(shown)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut app.library.tag_filter, None, "Alle Tags");
+                            for t in tags {
+                                let label = format!("#{t}");
+                                ui.selectable_value(&mut app.library.tag_filter, Some(t), label);
+                            }
+                        });
+                }
             });
             ui.add_space(10.0);
             if let Some(e) = &app.library.error {
@@ -523,6 +571,14 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
 
             let mut entries = app.library.entries.clone();
+            if let Some(tag) = &app.library.tag_filter {
+                entries.retain(|e| {
+                    app.settings
+                        .tags
+                        .get(&path_key(&e.path))
+                        .is_some_and(|ts| ts.iter().any(|t| t.eq_ignore_ascii_case(tag)))
+                });
+            }
             sort_entries(&mut entries, app.settings.library_sort, &app.settings.opened_at);
             if entries.is_empty() {
                 ui.add_space(20.0);
@@ -561,11 +617,38 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
         rect.min + Vec2::new(6.0, 6.0),
         Vec2::new(TILE_W - 12.0, TILE_H - 52.0),
     );
+    let key = path_key(&e.path);
     if e.is_dir {
-        draw_folder(&painter, img_rect, &visuals);
+        let color = app
+            .settings
+            .folder_colors
+            .get(&key)
+            .map_or(FOLDER_COLORS[0].1, |c| Color32::from_rgb(c.r, c.g, c.b));
+        draw_folder(&painter, img_rect, &visuals, color);
     } else {
         let tex = thumbnail(app, ui.ctx(), e);
         draw_note(&painter, img_rect, tex.as_ref());
+    }
+    // Tags als kleines Etikett unten im Bild.
+    if let Some(tags) = app.settings.tags.get(&key).filter(|t| !t.is_empty()) {
+        let text = tags
+            .iter()
+            .map(|t| format!("#{t}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let galley = painter.layout(
+            text,
+            egui::FontId::proportional(11.0),
+            Color32::WHITE,
+            img_rect.width() - 12.0,
+        );
+        let size = galley.size() + Vec2::new(10.0, 4.0);
+        let chip = Rect::from_min_size(
+            Pos2::new(img_rect.min.x + 4.0, img_rect.max.y - size.y - 2.0),
+            size,
+        );
+        painter.rect_filled(chip, 8.0, crate::theme::accent().gamma_multiply(0.9));
+        painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::WHITE);
     }
     let text_pos = rect.left_top() + Vec2::new(6.0, TILE_H - 42.0);
     let galley = painter.layout(
@@ -595,6 +678,32 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
         });
     }
     resp.context_menu(|ui| {
+        if e.is_dir {
+            ui.label(egui::RichText::new("Farbe").small().weak());
+            ui.horizontal(|ui| {
+                for (name, c) in FOLDER_COLORS {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                    ui.painter().circle_filled(r.center(), 9.0, c);
+                    if resp.on_hover_text(name).clicked() {
+                        let [cr, cg, cb, _] = c.to_array();
+                        app.settings
+                            .folder_colors
+                            .insert(key.clone(), ink_core::Rgba::rgb(cr, cg, cb));
+                        app.settings_changed();
+                        ui.close();
+                    }
+                }
+            });
+            ui.separator();
+        }
+        if ui.button("Tags …").clicked() {
+            let current = app.settings.tags.get(&key).cloned().unwrap_or_default();
+            app.library.dialog = Some(Dialog::Tags {
+                path: e.path.clone(),
+                name: current.join(", "),
+            });
+            ui.close();
+        }
         if ui.button("Umbenennen …").clicked() {
             app.library.dialog = Some(Dialog::Rename {
                 path: e.path.clone(),
@@ -656,13 +765,12 @@ fn thumbnail(app: &mut SchreibApp, ctx: &egui::Context, e: &Entry) -> Option<egu
     }
 }
 
-fn draw_folder(painter: &egui::Painter, r: Rect, v: &egui::Visuals) {
+fn draw_folder(painter: &egui::Painter, r: Rect, v: &egui::Visuals, color: Color32) {
     let body = Rect::from_min_max(r.min + Vec2::new(4.0, 30.0), r.max - Vec2::new(4.0, 20.0));
     let tab = Rect::from_min_size(
         body.min - Vec2::new(0.0, 12.0),
         Vec2::new(body.width() * 0.4, 16.0),
     );
-    let color = Color32::from_rgb(0xF2, 0xC1, 0x4E);
     painter.rect_filled(tab, 4.0, color.gamma_multiply(0.85));
     painter.rect_filled(body, 6.0, color);
     painter.rect_stroke(
@@ -730,9 +838,11 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
     let mut close = false;
     let mut result = None;
     egui::Modal::new(egui::Id::unique("bibliothek-dialog")).show(ctx, |ui| {
+        let is_tags = matches!(dialog, Dialog::Tags { .. });
         let (title, name) = match dialog {
             Dialog::Rename { name, .. } => ("Umbenennen", name),
             Dialog::NewFolder { name } => ("Neuer Ordner", name),
+            Dialog::Tags { name, .. } => ("Tags", name),
         };
         ui.heading(title);
         let edit = ui.text_edit_singleline(name);
@@ -740,7 +850,10 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
             edit.request_focus();
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let valid = sanitize_name(name).is_some();
+        if is_tags {
+            ui.weak("Mehrere Tags mit Komma trennen, z. B. „Mathe, Klausur“. Leer = keine Tags.");
+        }
+        let valid = is_tags || sanitize_name(name).is_some();
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             if ui.add_enabled(valid, egui::Button::new("OK")).clicked() || (enter && valid) {
@@ -752,10 +865,19 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
         });
     });
     if let Some(name) = result {
-        *action = Some(match app.library.dialog.take() {
-            Some(Dialog::Rename { path, .. }) => Action::Rename(path, name),
-            _ => Action::NewFolder(name),
-        });
+        match app.library.dialog.take() {
+            Some(Dialog::Rename { path, .. }) => *action = Some(Action::Rename(path, name)),
+            Some(Dialog::Tags { path, .. }) => {
+                let tags = parse_tags(&name);
+                if tags.is_empty() {
+                    app.settings.tags.remove(&path_key(&path));
+                } else {
+                    app.settings.tags.insert(path_key(&path), tags);
+                }
+                app.settings_changed();
+            }
+            _ => *action = Some(Action::NewFolder(name)),
+        }
     } else if close {
         app.library.dialog = None;
     }
@@ -897,6 +1019,24 @@ mod tests {
             assert_ne!(a, b);
             assert_eq!(thumb_cache_file(p, Some(t0)), Some(a));
         }
+    }
+
+    #[test]
+    fn tags_are_parsed_and_follow_renames() {
+        assert_eq!(
+            parse_tags(" #Mathe, klausur ;mathe,, "),
+            ["Mathe", "klausur"]
+        );
+        let mut s = crate::settings::Settings::default();
+        s.tags.insert("/n/Uni/a.snote".into(), vec!["Mathe".into()]);
+        s.folder_colors
+            .insert("/n/Uni".into(), ink_core::Rgba::rgb(1, 2, 3));
+        s.path_moved(Path::new("/n/Uni"), Path::new("/n/Studium"));
+        let moved =
+            |m: Vec<&String>, p: &str| m.iter().any(|k| Path::new(k.as_str()) == Path::new(p));
+        assert!(moved(s.tags.keys().collect(), "/n/Studium/a.snote"));
+        assert!(moved(s.folder_colors.keys().collect(), "/n/Studium"));
+        assert_eq!(s.all_tags(), ["Mathe"]);
     }
 
     #[test]

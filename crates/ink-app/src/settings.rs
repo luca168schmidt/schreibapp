@@ -84,6 +84,10 @@ pub struct Settings {
     pub library_sort: LibrarySort,
     /// Zuletzt geöffnet: Pfad → Unix-Sekunden (für die Sortierung).
     pub opened_at: std::collections::BTreeMap<String, u64>,
+    /// Ordnerfarben in der Bibliothek: Pfad → Farbe.
+    pub folder_colors: std::collections::BTreeMap<String, Rgba>,
+    /// Schlagwörter je Notiz/Ordner: Pfad → Tags.
+    pub tags: std::collections::BTreeMap<String, Vec<String>>,
     /// Leistungsanzeige (FPS, Frame-Zeit, Latenz, Speicher) über der Seite.
     pub perf_overlay: bool,
     /// Textmarker-Striche automatisch gerade ziehen.
@@ -237,6 +241,8 @@ impl Default for Settings {
             animations: true,
             library_sort: LibrarySort::default(),
             opened_at: std::collections::BTreeMap::new(),
+            folder_colors: std::collections::BTreeMap::new(),
+            tags: std::collections::BTreeMap::new(),
             perf_overlay: false,
             highlighter_straight: false,
             pen_hover_preview: true,
@@ -327,7 +333,41 @@ impl Settings {
         s.open_tabs.clear();
         s.active_tab = None;
         s.opened_at.clear();
+        s.folder_colors.clear();
+        s.tags.clear();
         s
+    }
+
+    /// Pfad-Schlüssel (Farben, Tags, Verlauf) nach Umbenennen/Verschieben mitnehmen.
+    pub fn path_moved(&mut self, old: &Path, new: &Path) {
+        fn rekey<V>(map: &mut std::collections::BTreeMap<String, V>, old: &Path, new: &Path) {
+            let keys: Vec<String> = map
+                .keys()
+                .filter(|k| Path::new(k.as_str()).starts_with(old))
+                .cloned()
+                .collect();
+            for k in keys {
+                let Some(v) = map.remove(&k) else { continue };
+                let rel = Path::new(&k).strip_prefix(old).map(Path::to_path_buf);
+                let to = match rel {
+                    Ok(r) if !r.as_os_str().is_empty() => new.join(r),
+                    _ => new.to_path_buf(),
+                };
+                map.insert(to.to_string_lossy().into_owned(), v);
+            }
+        }
+        rekey(&mut self.opened_at, old, new);
+        rekey(&mut self.folder_colors, old, new);
+        rekey(&mut self.tags, old, new);
+    }
+
+    /// Alle vergebenen Tags (sortiert, ohne Doppelte).
+    #[must_use]
+    pub fn all_tags(&self) -> Vec<String> {
+        let mut v: Vec<String> = self.tags.values().flatten().cloned().collect();
+        v.sort_by_key(|t| t.to_lowercase());
+        v.dedup();
+        v
     }
 
     /// Übernimmt importierte Einstellungen; gerätespezifische Werte bleiben.
@@ -341,6 +381,8 @@ impl Settings {
         new.open_tabs = std::mem::take(&mut self.open_tabs);
         new.active_tab = self.active_tab;
         new.opened_at = std::mem::take(&mut self.opened_at);
+        new.folder_colors = std::mem::take(&mut self.folder_colors);
+        new.tags = std::mem::take(&mut self.tags);
         new.sanitize();
         *self = new;
         Ok(())

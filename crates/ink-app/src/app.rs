@@ -1033,6 +1033,8 @@ impl SchreibApp {
         {
             self.settings.library_folder = Some(new.join(rel));
         }
+        self.settings.path_moved(old, new);
+        self.settings_changed();
         self.remember_tabs();
     }
 
