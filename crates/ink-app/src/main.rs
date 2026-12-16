@@ -12,6 +12,7 @@ mod images;
 mod instance;
 mod latency;
 mod library;
+mod library_pins;
 mod pages_ui;
 mod pdf_view;
 mod settings;

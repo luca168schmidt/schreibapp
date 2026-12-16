@@ -126,6 +126,8 @@ pub struct Settings {
     pub file_stamps: std::collections::BTreeMap<String, crate::docfile::Stamp>,
     /// Ordnerfarben in der Bibliothek: Pfad → Farbe.
     pub folder_colors: std::collections::BTreeMap<String, Rgba>,
+    /// In der Bibliothek angeheftet: Pfad → Unix-Sekunden des Anheftens.
+    pub pinned: std::collections::BTreeMap<String, u64>,
     /// Schlagwörter je Notiz/Ordner: Pfad → Tags.
     pub tags: std::collections::BTreeMap<String, Vec<String>>,
     /// Leistungsanzeige (FPS, Frame-Zeit, Latenz, Speicher) über der Seite.
@@ -333,6 +335,7 @@ impl Default for Settings {
             last_dir: None,
             file_stamps: std::collections::BTreeMap::new(),
             folder_colors: std::collections::BTreeMap::new(),
+            pinned: std::collections::BTreeMap::new(),
             tags: std::collections::BTreeMap::new(),
             perf_overlay: false,
             highlighter_straight: false,
@@ -527,6 +530,7 @@ impl Settings {
         s.file_stamps.clear();
         s.folder_colors.clear();
         s.tags.clear();
+        s.pinned.clear();
         s
     }
 
@@ -552,6 +556,7 @@ impl Settings {
         rekey(&mut self.file_stamps, old, new);
         rekey(&mut self.folder_colors, old, new);
         rekey(&mut self.tags, old, new);
+        rekey(&mut self.pinned, old, new);
     }
 
     /// Alle vergebenen Tags (sortiert, ohne Doppelte).
@@ -578,6 +583,7 @@ impl Settings {
         new.file_stamps = std::mem::take(&mut self.file_stamps);
         new.folder_colors = std::mem::take(&mut self.folder_colors);
         new.tags = std::mem::take(&mut self.tags);
+        new.pinned = std::mem::take(&mut self.pinned);
         new.sanitize();
         *self = new;
         Ok(())

@@ -665,6 +665,7 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 });
             }
             sort_entries(&mut entries, app.settings.library_sort, &app.settings.opened_at);
+            crate::library_pins::pinned_first(&mut entries, &app.settings.pinned);
             if entries.is_empty() {
                 ui.add_space(20.0);
                 ui.label("Hier ist noch nichts. „+ Neue Notiz“ legt eine an, oder zieh eine PDF ins Fenster.");
@@ -735,6 +736,9 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
         painter.rect_filled(chip, 8.0, crate::theme::accent().gamma_multiply(0.9));
         painter.galley(chip.min + Vec2::new(5.0, 2.0), galley, Color32::WHITE);
     }
+    if crate::library_pins::is_pinned(&app.settings.pinned, &e.path) {
+        crate::library_pins::draw_pin(&painter, img_rect.right_top(), crate::theme::accent());
+    }
     let text_pos = rect.left_top() + Vec2::new(6.0, TILE_H - 42.0);
     let galley = painter.layout(
         e.name.clone(),
@@ -780,6 +784,19 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
                 }
             });
             ui.separator();
+        }
+        let pinned = crate::library_pins::is_pinned(&app.settings.pinned, &e.path);
+        if ui
+            .button(if pinned { "Lösen" } else { "Anheften" })
+            .on_hover_text("Angeheftete Einträge stehen ganz oben")
+            .clicked()
+        {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            crate::library_pins::toggle(&mut app.settings.pinned, &e.path, now);
+            app.settings_changed();
+            ui.close();
         }
         if !e.is_dir && ui.button("Ältere Versionen …").clicked() {
             let root = folders.first().cloned().unwrap_or_default();
