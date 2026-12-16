@@ -206,10 +206,21 @@ impl SchreibApp {
         }
         ui.label(egui::RichText::new(self.aid_kind().hint()).weak());
         ui.separator();
-        if ui.button("Ausblenden").clicked() {
-            self.toggle_ruler();
-            ui.close();
-        }
+        ui.horizontal(|ui| {
+            if ui.button("Ausblenden").clicked() {
+                self.toggle_ruler();
+                ui.close();
+            }
+            let measuring = self.measure_active();
+            if ui
+                .selectable_label(measuring, "Messen")
+                .on_hover_text("Länge, Fläche und Winkel messen, Maßstab kalibrieren")
+                .clicked()
+            {
+                self.toggle_measure();
+                ui.close();
+            }
+        });
     }
 
     fn ruler_screen(&self, canvas: Rect, p: Pos2) -> Pos2 {
@@ -225,6 +236,10 @@ impl SchreibApp {
         source: InputSource,
         pointer_id: u64,
     ) -> bool {
+        // Messwerkzeug hat Vorrang (Stift und Maus setzen Messpunkte).
+        if self.measure_active() && self.measure_down(canvas, screen, source, pointer_id) {
+            return true;
+        }
         let Some(r) = self.ruler else {
             return false;
         };
@@ -276,9 +291,14 @@ impl SchreibApp {
     pub(super) fn ruler_dragging(&self, source: InputSource, pointer_id: u64) -> bool {
         self.ruler_drag
             .is_some_and(|d| d.source == source && d.pointer_id == pointer_id)
+            || self.measure_dragging(source, pointer_id)
     }
 
     pub(super) fn ruler_move(&mut self, canvas: Rect, screen: Pos2) {
+        if self.ruler_drag.is_none() {
+            self.measure_move(canvas, screen);
+            return;
+        }
         let (Some(drag), Some(r)) = (self.ruler_drag, &mut self.ruler) else {
             return;
         };
@@ -309,6 +329,7 @@ impl SchreibApp {
 
     pub(super) fn ruler_up(&mut self) {
         self.ruler_drag = None;
+        self.measure_up();
     }
 
     /// Führung, an der ein Strich einrastet, der bei `p` (Seitenkoordinaten der

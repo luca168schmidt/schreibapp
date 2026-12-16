@@ -366,6 +366,7 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
         MenuItem::Copy => Some(Icon::Copy),
         MenuItem::Cut => Some(Icon::Cut),
         MenuItem::Sticker => Some(Icon::StickerAdd),
+        MenuItem::Measure => Some(Icon::Ruler),
         _ => None,
     };
     if let Some(i) = theme_icon {
@@ -1290,6 +1291,11 @@ impl SchreibApp {
                 }
             }
             MenuItem::Snip => self.open_snipping_tool(),
+            MenuItem::Measure => {
+                if !self.measure_active() {
+                    self.toggle_measure();
+                }
+            }
             MenuItem::PageBefore | MenuItem::PageAfter => {
                 if let Some(i) = page_idx {
                     let at = if item == MenuItem::PageAfter {

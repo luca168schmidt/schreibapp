@@ -65,6 +65,12 @@ pub enum Change {
         old: String,
         new: String,
     },
+    /// Ändert den Maßstab einer Seite (Messwerkzeug).
+    SetPageScale {
+        page: PageId,
+        old: Option<crate::measure::MeasureScale>,
+        new: Option<crate::measure::MeasureScale>,
+    },
 }
 
 impl Change {
@@ -128,6 +134,11 @@ impl Change {
                 old: new,
                 new: old,
             },
+            Self::SetPageScale { page, old, new } => Self::SetPageScale {
+                page,
+                old: new,
+                new: old,
+            },
         }
     }
 
@@ -140,7 +151,10 @@ impl Change {
             | Self::SetBackground { page, .. }
             | Self::SetPageSize { page, .. } => Some(*page),
             Self::InsertPage { page, .. } | Self::RemovePage { page, .. } => Some(page.id),
-            Self::MovePage { .. } | Self::SetPageMarks { .. } | Self::SetPageTitle { .. } => None,
+            Self::MovePage { .. }
+            | Self::SetPageMarks { .. }
+            | Self::SetPageTitle { .. }
+            | Self::SetPageScale { .. } => None,
         }
     }
 
@@ -193,6 +207,10 @@ impl Change {
             }
             Self::SetPageTitle { page, new, .. } => {
                 Self::page_mut(doc, *page)?.title.clone_from(new);
+                return Ok(());
+            }
+            Self::SetPageScale { page, new, .. } => {
+                Self::page_mut(doc, *page)?.scale.clone_from(new);
                 return Ok(());
             }
         };

@@ -601,6 +601,9 @@ pub struct Page {
     /// Seitentitel fürs Inhaltsverzeichnis (leer = kein Eintrag).
     #[serde(default)]
     pub title: String,
+    /// Maßstab fürs Messwerkzeug (keiner = cm auf dem Papier).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scale: Option<crate::measure::MeasureScale>,
 }
 
 impl Default for Page {
@@ -619,6 +622,7 @@ impl Page {
             layers: vec![Layer::default()],
             marks: Vec::new(),
             title: String::new(),
+            scale: None,
         }
     }
 

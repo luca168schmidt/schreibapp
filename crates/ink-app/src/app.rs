@@ -8,6 +8,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod measure;
 mod menus;
 mod palette;
 mod pipette;
@@ -320,6 +321,8 @@ pub struct SchreibApp {
     ruler_drag: Option<ruler::RulerDrag>,
     /// Art der Zeichenhilfe, die der Lineal-Knopf einblendet.
     aid_kind: aids::AidKind,
+    /// Messwerkzeug (aktiv, wenn gesetzt).
+    measure: Option<measure::Measure>,
     /// Fokusmodus: nur Werkzeugleiste und Seite.
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
@@ -476,6 +479,7 @@ impl SchreibApp {
             ruler: None,
             ruler_drag: None,
             aid_kind: aids::AidKind::default(),
+            measure: None,
             focus_mode: false,
             picking_color: false,
             print_pending: None,
@@ -1783,7 +1787,8 @@ impl SchreibApp {
         let dialog = self.template_dialog.is_some()
             || self.settings_dialog.is_some()
             || self.sticker_draft.is_some()
-            || self.palette.is_some();
+            || self.palette.is_some()
+            || self.measure_dialog_open();
         let mut menu_open = !dialog && (ctx.any_popup_open() || self.touch.menu.is_some());
         let capture = (!dialog).then_some([
             canvas_rect.min.x * ppp,
@@ -1792,7 +1797,8 @@ impl SchreibApp {
             canvas_rect.max.y * ppp,
         ]);
         pen.set_capture_rect(capture);
-        if menu_open {
+        // Die Leiste des Messwerkzeugs liegt ebenfalls über der Fläche.
+        if menu_open || self.measure_active() {
             let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
             pen.set_capture_holes(&holes);
         } else {
@@ -2482,6 +2488,7 @@ impl SchreibApp {
             );
         }
         self.ruler_overlay(&painter, canvas_rect);
+        self.measure_ui(&ctx, &painter, canvas_rect, &slots);
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
