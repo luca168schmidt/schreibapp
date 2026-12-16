@@ -282,6 +282,10 @@ impl SchreibApp {
             return;
         };
         match &mut input.state {
+            LassoState::Drawing { points, .. } if self.settings.lasso_rect => {
+                let start = points.first().copied().unwrap_or(pt);
+                *points = selection::rect_lasso(start, pt);
+            }
             LassoState::Drawing { points, .. } => {
                 if points.last().is_none_or(|q| q.distance(pt) > 1.5 * unit) {
                     points.push(pt);
@@ -397,7 +401,10 @@ impl SchreibApp {
                 let Some(p) = self.tab.doc.pages.get(page) else {
                     return;
                 };
-                let ids: HashSet<ItemId> = selection::lasso_hits(p, &points).into_iter().collect();
+                let ids: HashSet<ItemId> =
+                    selection::lasso_hits_filtered(p, &points, self.settings.lasso_filter)
+                        .into_iter()
+                        .collect();
                 self.tab.selection = (!ids.is_empty()).then_some(Selection { page, ids });
             }
             LassoState::Dragging { originals, .. } => {

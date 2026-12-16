@@ -157,6 +157,68 @@ pub fn point_in_polygon(p: Point, poly: &[Point]) -> bool {
     inside
 }
 
+/// Welche Elemente das Lasso erfasst.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LassoFilter {
+    #[default]
+    All,
+    /// Handschrift ohne Textmarker.
+    Ink,
+    Highlighter,
+    Text,
+    Images,
+}
+
+impl LassoFilter {
+    pub const ALL: [Self; 5] = [
+        Self::All,
+        Self::Ink,
+        Self::Highlighter,
+        Self::Text,
+        Self::Images,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "Alles",
+            Self::Ink => "Schrift",
+            Self::Highlighter => "Textmarker",
+            Self::Text => "Text",
+            Self::Images => "Bilder",
+        }
+    }
+
+    #[must_use]
+    pub fn accepts(self, item: &Item) -> bool {
+        let hl = |i: &Item| matches!(i, Item::Stroke(s) if s.style.pen == crate::stroke::PenKind::Highlighter);
+        match self {
+            Self::All => true,
+            Self::Ink => matches!(item, Item::Stroke(_)) && !hl(item),
+            Self::Highlighter => hl(item),
+            Self::Text => matches!(item, Item::Text(_)),
+            Self::Images => matches!(item, Item::Image(_)),
+        }
+    }
+}
+
+/// Wie [`lasso_hits`], aber nur Elemente, die `filter` erfasst.
+#[must_use]
+pub fn lasso_hits_filtered(page: &Page, lasso: &[Point], filter: LassoFilter) -> Vec<ItemId> {
+    let ids: HashSet<ItemId> = lasso_hits(page, lasso).into_iter().collect();
+    page.visible_items()
+        .filter(|it| ids.contains(&it.id()) && filter.accepts(it))
+        .map(Item::id)
+        .collect()
+}
+
+/// Ecken des Rechtecks zwischen `a` und `b` (als Lasso-Polygon).
+#[must_use]
+pub fn rect_lasso(a: Point, b: Point) -> Vec<Point> {
+    vec![a, Point::new(b.x, a.y), b, Point::new(a.x, b.y)]
+}
+
 /// IDs der sichtbaren Elemente innerhalb des Lassos (unten nach oben).
 #[must_use]
 pub fn lasso_hits(page: &Page, lasso: &[Point]) -> Vec<ItemId> {
@@ -361,6 +423,36 @@ mod tests {
         // Großzügiges Lasso nimmt auch den überstehenden Strich mit.
         let hits = lasso_hits(&doc.pages[0], &square(0.0, 0.0, 130.0, 100.0));
         assert_eq!(hits, vec![ids[0], ids[1]]);
+    }
+
+    #[test]
+    fn rectangle_lasso_and_filter() {
+        let ink = stroke(&[(20.0, 20.0), (40.0, 30.0)]);
+        let mut hl = stroke(&[(30.0, 40.0), (60.0, 40.0)]);
+        if let Item::Stroke(s) = &mut hl {
+            s.style.pen = crate::stroke::PenKind::Highlighter;
+        }
+        let (id_ink, id_hl) = (ink.id(), hl.id());
+        let doc = doc_with(vec![ink, hl]);
+        let page = &doc.pages[0];
+        let rect = rect_lasso(Point::new(10.0, 10.0), Point::new(80.0, 60.0));
+        assert_eq!(rect.len(), 4);
+        assert_eq!(
+            lasso_hits_filtered(page, &rect, LassoFilter::All),
+            vec![id_ink, id_hl]
+        );
+        assert_eq!(
+            lasso_hits_filtered(page, &rect, LassoFilter::Ink),
+            vec![id_ink]
+        );
+        assert_eq!(
+            lasso_hits_filtered(page, &rect, LassoFilter::Highlighter),
+            vec![id_hl]
+        );
+        assert!(lasso_hits_filtered(page, &rect, LassoFilter::Text).is_empty());
+        // Rechteck von unten rechts nach oben links aufgezogen geht genauso.
+        let back = rect_lasso(Point::new(80.0, 60.0), Point::new(10.0, 10.0));
+        assert_eq!(lasso_hits(page, &back).len(), 2);
     }
 
     #[test]

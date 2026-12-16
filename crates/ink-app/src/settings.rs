@@ -30,6 +30,10 @@ pub struct Settings {
     pub tool: Tool,
     /// Zuletzt gewählter Radiermodus (gilt auch für die Stift-Rückseite).
     pub eraser_mode: EraserMode,
+    /// Lasso als Rechteck aufziehen statt freihand.
+    pub lasso_rect: bool,
+    /// Welche Elemente das Lasso erfasst.
+    pub lasso_filter: ink_core::selection::LassoFilter,
     /// Selektiver Radierer: welche Striche erfasst werden.
     pub eraser_filter: EraserFilter,
     /// Durchmesser des Radierers in Punkt.
@@ -208,6 +212,8 @@ impl Default for Settings {
             tool: Tool::Pen,
             eraser_mode: EraserMode::Partial,
             eraser_filter: EraserFilter::All,
+            lasso_rect: false,
+            lasso_filter: ink_core::selection::LassoFilter::All,
             eraser_size: 8.0,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,

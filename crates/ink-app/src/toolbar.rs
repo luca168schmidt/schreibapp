@@ -162,6 +162,8 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if resp.clicked() && !lasso {
             app.set_tool(Tool::Lasso);
             egui::Popup::close_all(ui.ctx());
+        } else if lasso {
+            popover(&resp, |ui| lasso_controls(app, ui));
         }
         if icon_button(ui, Icon::Ruler, app.ruler_visible())
             .on_hover_text(
@@ -688,6 +690,30 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+fn lasso_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    ui.strong("Lasso");
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        changed |= ui
+            .selectable_value(&mut app.settings.lasso_rect, false, "Freihand")
+            .changed();
+        changed |= ui
+            .selectable_value(&mut app.settings.lasso_rect, true, "Rechteck")
+            .changed();
+    });
+    ui.label("Erfasst");
+    ui.horizontal_wrapped(|ui| {
+        for f in ink_core::selection::LassoFilter::ALL {
+            changed |= ui
+                .selectable_value(&mut app.settings.lasso_filter, f, f.label())
+                .changed();
+        }
+    });
+    if changed {
+        app.settings_changed();
+    }
+}
+
 fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -752,7 +778,11 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     if app.selection_count() == 0 {
         if app.clipboard_len() == 0 {
-            ui.weak("Zum Auswählen einkreisen");
+            ui.weak(if app.settings.lasso_rect {
+                "Zum Auswählen Rechteck aufziehen"
+            } else {
+                "Zum Auswählen einkreisen"
+            });
         }
     } else {
         if icon_button(ui, Icon::Copy, false)
