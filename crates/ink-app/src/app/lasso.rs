@@ -144,7 +144,7 @@ impl SchreibApp {
     }
 
     /// Auswahlrahmen auf dem Bildschirm (mit Rand).
-    fn selection_screen_rect(&self, canvas: Rect, slots: &[PageSlot]) -> Option<Rect> {
+    pub(super) fn selection_screen_rect(&self, canvas: Rect, slots: &[PageSlot]) -> Option<Rect> {
         let (page, r) = self.selection_page_rect()?;
         let slot = slots.get(page)?;
         let a = self.page_to_screen(canvas, slot, r.min);
@@ -322,6 +322,29 @@ impl SchreibApp {
         false
     }
 
+    /// Finger beginnt, die Auswahl zu ziehen (Verschieben, Skalieren, Drehen
+    /// über [`Self::apply_drag`]); abgeschlossen wird mit [`Self::lasso_up`] als
+    /// ein Undo-Schritt. `false`: keine Auswahl.
+    pub(super) fn begin_touch_drag(&mut self, pointer_id: u32) -> bool {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        let originals = self.selected_originals();
+        if originals.is_empty() {
+            return false;
+        }
+        self.lasso = Some(LassoInput {
+            source: InputSource::Touch,
+            pointer_id,
+            state: LassoState::Dragging {
+                kind: DragKind::Move,
+                start: Point::ZERO,
+                originals,
+            },
+        });
+        true
+    }
+
     fn selected_originals(&self) -> Vec<(usize, usize, Item)> {
         let Some(sel) = &self.tab.selection else {
             return Vec::new();
@@ -399,7 +422,7 @@ impl SchreibApp {
     }
 
     /// Ersetzt die gezogenen Elemente live durch ihre abgebildeten Kopien.
-    fn apply_drag(&mut self, t: &Affine) {
+    pub(super) fn apply_drag(&mut self, t: &Affine) {
         self.apply_live(|orig| orig.transformed(t));
     }
 

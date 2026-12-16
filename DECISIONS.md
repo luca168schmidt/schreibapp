@@ -110,3 +110,9 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Gummiband nur senkrecht (Dokumentanfang/-ende): Überziehen mit Widerstand `L·(1 − e^(−d/L))`, höchstens 140 pt; Zurückfedern mit τ = 90 ms, auch nach Schwung. Waagerecht hart begrenzt. Mausrad/Touchpad bleiben hart begrenzt (Gummiband nur nach Fingergesten).
 - Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen: höchstens 250 ms vom ersten Aufsetzen bis zum letzten Abheben, kein Finger > 10 px bewegt. Einstellung „Finger“, Standard an.
 - Finger werden ignoriert, solange der Stift schreibt, radiert oder in Reichweite ist (Handballen), und wenn sie auf einer Leiste/einem Menü aufsetzen. Das Lineal lässt sich weiter mit dem Finger greifen.
+
+## Auswahl mit dem Finger (16.12., Lucas Vorgabe)
+
+- Ob eine Geste die Auswahl oder die Ansicht bewegt, entscheidet der **erste** Finger beim Aufsetzen (Auswahlrahmen + 8 pt Rand für die Fingerkuppe). So springt eine Geste nie mitten drin zwischen Scrollen und Verschieben.
+- Auf der Auswahl: ein Finger verschiebt, zwei Finger skalieren und drehen um ihren Mittelpunkt (gleichzeitig verschieben). Die Schritte werden zu einer Gesamtabbildung verkettet und live über `apply_drag` auf die Originale angewendet; Abheben des letzten Fingers schreibt **einen** Undo-Schritt (wie beim Stift-Ziehen). Kein Schwung beim Verschieben der Auswahl, kein Einrasten beim Drehen (frei wie bei iPad-Apps).
+- Antippen außerhalb hebt die Auswahl auf; Antippen auf ihr ändert nichts.

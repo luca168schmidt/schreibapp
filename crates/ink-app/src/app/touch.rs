@@ -1,6 +1,10 @@
 //! Finger auf der Seite: scrollen mit Schwung und Gummiband, Zwei-Finger-Zoom,
 //! Zwei-/Drei-Finger-Tipp für Rückgängig/Wiederholen. Der Finger schreibt nie.
 //!
+//! Setzt der erste Finger auf einer Lasso-Auswahl auf, bewegt die Geste die
+//! Auswahl statt der Ansicht: ein Finger verschiebt, zwei skalieren und drehen
+//! um ihren Mittelpunkt – als ein Undo-Schritt pro Geste.
+//!
 //! Die Erkennung selbst ist die reine Zustandsmaschine in [`super::gestures`];
 //! hier werden ihre Aktionen auf Kamera und Dokument angewendet. Pro
 //! Touch-Ereignis wird nur die Kamera verändert (keine teure Arbeit), damit
@@ -10,14 +14,39 @@ use super::gestures::{self, Action, Gestures, Kinetic, Phase};
 use super::{InputSource, SchreibApp};
 use crate::canvas::{self, PageSlot};
 use egui::{Pos2, Rect, Vec2};
+use ink_core::Point;
+use ink_core::selection::Affine;
 use ink_input::PenInput;
 
+/// Zusätzlicher Trefferrand der Auswahl für Finger (Bildschirmpunkte).
+const SELECTION_TOUCH_MARGIN: f32 = 8.0;
+
+/// Trifft ein Finger bei `pos` die Auswahl (Rahmen auf dem Bildschirm)?
+pub(super) fn touch_hits_selection(selection: Option<Rect>, pos: Pos2) -> bool {
+    selection.is_some_and(|r| r.expand(SELECTION_TOUCH_MARGIN).contains(pos))
+}
+
+/// Ein Zwei-Finger-Schritt in Seitenkoordinaten: Mittelpunkt von `before`
+/// nach `now` verschieben, dann um `now` skalieren und drehen.
+pub(super) fn pinch_step(before: Point, now: Point, factor: f32, rotation: f32) -> Affine {
+    let factor = if factor.is_finite() && factor > 0.0 {
+        factor
+    } else {
+        1.0
+    };
+    Affine::translate(now - before)
+        .then(Affine::scale_about(now, factor, factor))
+        .then(Affine::rotate_about(now, rotation))
+}
+
 /// Wohin die laufende Fingergeste wirkt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) enum TouchTarget {
     /// Ansicht verschieben und zoomen.
     #[default]
     View,
+    /// Auswahl bewegen: bisherige Gesamtabbildung in Seitenkoordinaten.
+    Selection { total: Affine },
 }
 
 /// Zustand der Fingereingabe.
@@ -95,20 +124,53 @@ impl SchreibApp {
         action: Action,
     ) {
         match action {
-            Action::Down(_) => {
+            Action::Down(pos) => {
                 self.touch.kinetic.stop();
                 self.touch.target = TouchTarget::View;
+                let on_selection = self.has_selection()
+                    && touch_hits_selection(self.selection_screen_rect(canvas_rect, slots), pos);
+                if on_selection && self.begin_touch_drag(u32::MAX) {
+                    self.touch.target = TouchTarget::Selection {
+                        total: Affine::IDENTITY,
+                    };
+                }
             }
-            Action::Pan(d) => self.touch_pan(canvas_rect, slots, d),
+            Action::Pan(d) => {
+                if let TouchTarget::Selection { total } = self.touch.target {
+                    let z = self.tab.camera.zoom.max(f32::EPSILON);
+                    let t = total.then(Affine::translate(Point::new(d.x / z, d.y / z)));
+                    self.touch_drag_selection(t);
+                } else {
+                    self.touch_pan(canvas_rect, slots, d);
+                }
+            }
             Action::Pinch {
                 center,
                 factor,
+                rotation,
                 pan,
-                ..
             } => {
-                self.touch_pan(canvas_rect, slots, pan);
-                if (factor - 1.0).abs() > f32::EPSILON {
-                    self.tab.camera.zoom_around(canvas_rect, center, factor);
+                if let TouchTarget::Selection { total } = self.touch.target {
+                    if let Some(step) =
+                        self.pinch_affine(canvas_rect, slots, center, factor, rotation, pan)
+                    {
+                        self.touch_drag_selection(total.then(step));
+                    }
+                } else {
+                    self.touch_pan(canvas_rect, slots, pan);
+                    if (factor - 1.0).abs() > f32::EPSILON {
+                        self.tab.camera.zoom_around(canvas_rect, center, factor);
+                    }
+                }
+            }
+            Action::Tap { fingers: 1, pos } => {
+                // Antippen außerhalb hebt die Auswahl auf.
+                if self.has_selection()
+                    && !touch_hits_selection(self.selection_screen_rect(canvas_rect, slots), pos)
+                {
+                    self.lasso_up();
+                    self.tab.selection = None;
+                    self.crop_mode = false;
                 }
             }
             Action::Tap { fingers, .. } => {
@@ -125,8 +187,39 @@ impl SchreibApp {
                     self.touch.kinetic.fling(v);
                 }
             }
-            Action::LongPress(_) | Action::End => {}
+            Action::End => {
+                if matches!(self.touch.target, TouchTarget::Selection { .. }) {
+                    // Ein Undo-Schritt für die ganze Geste.
+                    self.lasso_up();
+                    self.touch.target = TouchTarget::View;
+                }
+            }
+            Action::LongPress(_) => {}
         }
+    }
+
+    fn touch_drag_selection(&mut self, total: Affine) {
+        self.apply_drag(&total);
+        self.touch.target = TouchTarget::Selection { total };
+    }
+
+    /// Zwei-Finger-Schritt als Abbildung in Seitenkoordinaten der Auswahl:
+    /// Mittelpunkt verschieben, dann um ihn skalieren und drehen.
+    fn pinch_affine(
+        &self,
+        canvas_rect: Rect,
+        slots: &[PageSlot],
+        center: Pos2,
+        factor: f32,
+        rotation: f32,
+        pan: Vec2,
+    ) -> Option<Affine> {
+        let page = self.tab.selection.as_ref()?.page;
+        let slot = slots.get(page)?;
+        let cam = &self.tab.camera;
+        let now = cam.page_point(canvas_rect, slot, center);
+        let before = cam.page_point(canvas_rect, slot, center - pan);
+        Some(pinch_step(before, now, factor, rotation))
     }
 
     /// Ansicht mit dem Finger verschieben (Gummiband am Dokumentanfang/-ende).
@@ -166,5 +259,41 @@ impl SchreibApp {
         if animating || self.touch.gestures.wants_tick() {
             ctx.request_repaint();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::pos2;
+
+    #[test]
+    fn touch_on_selection_vs_outside() {
+        let r = Some(Rect::from_min_max(pos2(100.0, 100.0), pos2(200.0, 160.0)));
+        assert!(touch_hits_selection(r, pos2(150.0, 130.0)));
+        // Knapp daneben zählt für Finger noch (dicke Fingerkuppe).
+        assert!(touch_hits_selection(r, pos2(205.0, 130.0)));
+        assert!(!touch_hits_selection(r, pos2(230.0, 130.0)));
+        assert!(!touch_hits_selection(r, pos2(150.0, 40.0)));
+        assert!(!touch_hits_selection(None, pos2(150.0, 130.0)));
+    }
+
+    #[test]
+    fn pinch_on_selection_scales_and_rotates_about_finger_center() {
+        let before = Point::new(10.0, 10.0);
+        let now = Point::new(20.0, 10.0);
+        let t = pinch_step(before, now, 2.0, std::f32::consts::FRAC_PI_2);
+        // Der alte Mittelpunkt wandert mit den Fingern.
+        let c = t.apply(before);
+        assert!((c.x - 20.0).abs() < 1e-4 && (c.y - 10.0).abs() < 1e-4);
+        // Ein Punkt 5 rechts davon: doppelt so weit, um 90° gedreht (nach unten).
+        let p = t.apply(Point::new(15.0, 10.0));
+        assert!(
+            (p.x - 20.0).abs() < 1e-3 && (p.y - 20.0).abs() < 1e-3,
+            "{p:?}"
+        );
+        assert!((t.mean_scale() - 2.0).abs() < 1e-4);
+        // Unsinnige Faktoren werden ignoriert.
+        assert!((pinch_step(now, now, f32::NAN, 0.0).mean_scale() - 1.0).abs() < 1e-6);
     }
 }
