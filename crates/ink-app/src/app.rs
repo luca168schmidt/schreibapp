@@ -81,6 +81,8 @@ struct ActiveStroke {
     shape: Option<Shape>,
     /// Lineal-Kante (Punkt, Richtung), auf die alle Punkte gelegt werden.
     ruler_edge: Option<(Point, Point)>,
+    /// Gerade-Linie-Stift: Anfangspunkt (Druck = bisher stärkster Druck).
+    straight: Option<StrokePoint>,
 }
 
 /// Laufende Radierbewegung. Änderungen werden live angewendet und beim
@@ -1528,7 +1530,13 @@ impl SchreibApp {
             still_at: p.pos(),
             shape: None,
             ruler_edge,
+            straight: extra.straight.then_some(p),
         });
+        if let Some(a) = &mut self.active
+            && let Some(start) = &mut a.straight
+        {
+            a.stroke.points = ink_core::line_style::straight_line(start, p);
+        }
     }
 
     fn extend_stroke(&mut self, mut p: StrokePoint) {
@@ -1541,6 +1549,12 @@ impl SchreibApp {
         let min = MIN_POINT_DISTANCE_SCREEN * unit;
         if let Some(a) = &mut self.active {
             if a.shape.is_some() {
+                return;
+            }
+            if let Some(start) = &mut a.straight {
+                a.last_raw = p;
+                a.raw.push(p.pos());
+                a.stroke.points = ink_core::line_style::straight_line(start, p);
                 return;
             }
             if a.still_at.distance(p.pos()) > SHAPE_STILL_RADIUS * unit {
@@ -1565,7 +1579,7 @@ impl SchreibApp {
         let unit = self.units_per_screen_pt();
         let tolerance = self.settings.shape_tolerance;
         let a = self.active.as_mut()?;
-        if a.shape.is_some() || a.ruler_edge.is_some() {
+        if a.shape.is_some() || a.ruler_edge.is_some() || a.straight.is_some() {
             return None;
         }
         let held = a.still_since.elapsed();
@@ -1599,7 +1613,8 @@ impl SchreibApp {
         let Some(mut active) = self.active.take() else {
             return;
         };
-        let snapped = active.shape.is_some() || active.ruler_edge.is_some();
+        let snapped =
+            active.shape.is_some() || active.ruler_edge.is_some() || active.straight.is_some();
         if !snapped {
             if let Some(end) = active.stabilizer.finish(active.last_raw) {
                 let end = active.tip.bake(&mut active.stroke.points, end);

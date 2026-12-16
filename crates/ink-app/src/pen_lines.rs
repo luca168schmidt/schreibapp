@@ -60,6 +60,11 @@ pub(crate) fn line_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
             });
             ui.end_row();
         });
+    let extra = app.settings.active_extra_mut();
+    changed |= ui
+        .checkbox(&mut extra.straight, "Gerade Linie")
+        .on_hover_text("Jeder Strich wird automatisch eine gerade Linie")
+        .changed();
     changed
 }
 

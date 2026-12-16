@@ -444,7 +444,11 @@ mod tests {
         s.style.ends = LineEnds::Arrow;
         let arrow = ink(&s);
         // Spitze ist breiter als die Linie (Breite 2 → Radius 1).
-        let max_y = arrow.positions.iter().map(|p| p[1].abs()).fold(0.0, f32::max);
+        let max_y = arrow
+            .positions
+            .iter()
+            .map(|p| p[1].abs())
+            .fold(0.0, f32::max);
         assert!(max_y > 3.0, "{max_y}");
         let b = s.bounds();
         for p in &arrow.positions {

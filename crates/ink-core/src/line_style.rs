@@ -82,7 +82,10 @@ impl LineEnds {
 /// Zusatzform an einem Linienende.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decor {
-    Disc { center: Point, radius: f32 },
+    Disc {
+        center: Point,
+        radius: f32,
+    },
     /// Konvexes Vieleck (Pfeilspitze, Querstrich).
     Poly(Vec<Point>),
 }
@@ -125,6 +128,26 @@ fn bar_half(w: f32) -> f32 {
     1.5 * w + 3.0
 }
 
+/// Gerade-Linie-Stift: Linie vom Anfangspunkt zur Stiftspitze `p`. Der Druck
+/// beider Enden ist der bisher stärkste, damit die Linie beim Abheben (wenig
+/// Druck) nicht dünner wird; `start.pressure` merkt ihn sich.
+#[must_use]
+pub fn straight_line(start: &mut StrokePoint, p: StrokePoint) -> Vec<StrokePoint> {
+    start.pressure = start.pressure.max(p.pressure);
+    let a = StrokePoint {
+        pressure: start.pressure,
+        ..*start
+    };
+    if a.pos().distance(p.pos()) < 1e-3 {
+        return vec![a];
+    }
+    let b = StrokePoint {
+        pressure: start.pressure,
+        ..p
+    };
+    vec![a, b]
+}
+
 /// Zerlegt Punkte gemäß Stil. Für normale Striche genügt die Punktfolge selbst.
 #[must_use]
 pub fn layout(points: &[StrokePoint], style: &StrokeStyle) -> Styled {
@@ -163,7 +186,9 @@ pub fn layout(points: &[StrokePoint], style: &StrokeStyle) -> Styled {
 }
 
 fn length(pts: &[StrokePoint]) -> f32 {
-    pts.windows(2).map(|w| w[0].pos().distance(w[1].pos())).sum()
+    pts.windows(2)
+        .map(|w| w[0].pos().distance(w[1].pos()))
+        .sum()
 }
 
 fn lerp(a: &StrokePoint, b: &StrokePoint, t: f32) -> StrokePoint {
@@ -325,6 +350,22 @@ mod tests {
             ends,
             ..StrokeStyle::default()
         }
+    }
+
+    #[test]
+    fn straight_line_keeps_start_and_strongest_pressure() {
+        let mut start = StrokePoint::new(10.0, 10.0, 0.3);
+        assert_eq!(
+            straight_line(&mut start, StrokePoint::new(10.0, 10.0, 0.3)).len(),
+            1
+        );
+        let l = straight_line(&mut start, StrokePoint::new(50.0, 30.0, 0.8));
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].pos(), Point::new(10.0, 10.0));
+        // Beim Abheben sinkt der Druck – die Linie bleibt so breit wie zuvor.
+        let l = straight_line(&mut start, StrokePoint::new(90.0, 10.0, 0.1));
+        assert_eq!(l[1].pos(), Point::new(90.0, 10.0));
+        assert!(l.iter().all(|q| (q.pressure - 0.8).abs() < 1e-6));
     }
 
     #[test]
