@@ -2145,7 +2145,39 @@ impl SchreibApp {
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
+        self.pen_hover_preview(&painter, canvas_rect);
         self.eraser_preview(&ctx, canvas_rect);
+    }
+
+    /// Stift-Vorschau beim Schweben: Punkt in Strichbreite und Farbe an der
+    /// Stiftspitze, bevor sie das Display berührt. Nur Darstellung, kein Einfluss
+    /// auf den Schreibpfad.
+    fn pen_hover_preview(&self, painter: &egui::Painter, canvas_rect: Rect) {
+        if !self.settings.pen_hover_preview
+            || self.settings.tool != Tool::Pen
+            || self.active.is_some()
+            || self.erasing.is_some()
+        {
+            return;
+        }
+        let Some(h) = self.laser.hover.filter(|h| canvas_rect.contains(*h)) else {
+            return;
+        };
+        let style = self.settings.active_style();
+        let c = style.color;
+        let d = (style.width * self.tab.camera.zoom).clamp(2.0, 120.0);
+        let color = Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
+        painter.circle_filled(h, d * 0.5, color.gamma_multiply(0.55));
+        painter.circle_stroke(
+            h,
+            d * 0.5 + 1.0,
+            egui::Stroke::new(1.0, Color32::from_white_alpha(170)),
+        );
+        painter.circle_stroke(
+            h,
+            d * 0.5 + 2.0,
+            egui::Stroke::new(1.0, Color32::from_black_alpha(60)),
+        );
     }
 
     /// Radierer-Vorschau, je nach Einstellung:

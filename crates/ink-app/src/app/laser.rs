@@ -32,7 +32,7 @@ pub(crate) struct Laser {
     trails: Vec<Trail>,
     /// Quelle der gerade gezeichneten Spur.
     active: Option<(InputSource, u64)>,
-    /// Zeigerposition beim Schweben (Bildschirm), für den Laserpunkt.
+    /// Zeigerposition beim Schweben (Bildschirm): Laserpunkt und Stift-Vorschau.
     pub(crate) hover: Option<Pos2>,
 }
 

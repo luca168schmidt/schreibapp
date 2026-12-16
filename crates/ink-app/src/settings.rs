@@ -74,6 +74,8 @@ pub struct Settings {
     pub floating_toolbar: bool,
     /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
     pub animations: bool,
+    /// Beim Schweben einen Punkt in Strichbreite und Farbe zeigen.
+    pub pen_hover_preview: bool,
     /// Zuletzt benutzte Farben (neueste zuerst, deckend).
     pub recent_colors: Vec<Rgba>,
     /// Zuletzt benutzte Stifte (Typ, Farbe, Breite; neueste zuerst).
@@ -194,6 +196,7 @@ impl Default for Settings {
             accent: Rgba::rgb(0x2F, 0x6F, 0xED),
             floating_toolbar: true,
             animations: true,
+            pen_hover_preview: true,
             recent_colors: Vec::new(),
             recent_styles: Vec::new(),
             shortcuts: std::collections::BTreeMap::new(),
