@@ -308,9 +308,55 @@ enum Thumb {
 
 /// Laufender Dialog der Bibliothek.
 enum Dialog {
-    Rename { path: PathBuf, name: String },
-    NewFolder { name: String },
-    Tags { path: PathBuf, name: String },
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
+    NewFolder {
+        name: String,
+    },
+    Tags {
+        path: PathBuf,
+        name: String,
+    },
+    /// Ältere Stände einer Notiz aus den automatischen Backups.
+    Versions {
+        path: PathBuf,
+        list: Vec<PathBuf>,
+    },
+}
+
+/// Backups einer Notiz, neueste zuerst.
+pub(crate) fn versions_of(library: &Path, note: &Path) -> Vec<PathBuf> {
+    let Some(stem) = note.file_stem().and_then(|s| s.to_str()) else {
+        return Vec::new();
+    };
+    let dir = backup_dir(library).join(stem);
+    let mut v: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|rd| {
+            rd.filter_map(Result::ok)
+                .map(|e| e.path())
+                .filter(|p| is_note(p))
+                .collect()
+        })
+        .unwrap_or_default();
+    v.sort();
+    v.reverse();
+    v
+}
+
+/// Zeitstempel aus „Name 2026-12-16 01-30-00.snote“ lesbar machen („16.12.2026 01:30:00“).
+pub(crate) fn version_label(path: &Path) -> String {
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let n = stem.len();
+    let stamp = stem.get(n.saturating_sub(19)..).unwrap_or(stem);
+    match chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H-%M-%S") {
+        Ok(t) => t.format("%d.%m.%Y %H:%M:%S").to_string(),
+        Err(_) => stem.to_owned(),
+    }
 }
 
 /// Ordnerfarben zur Auswahl.
@@ -427,6 +473,11 @@ enum Action {
     Move(PathBuf, PathBuf),
     Trash(PathBuf),
     ChooseLibrary,
+    /// Backup als neue Notiz neben das Original legen und öffnen.
+    RestoreCopy {
+        backup: PathBuf,
+        note: PathBuf,
+    },
 }
 
 pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
@@ -696,6 +747,14 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
             });
             ui.separator();
         }
+        if !e.is_dir && ui.button("Ältere Versionen …").clicked() {
+            let root = folders.first().cloned().unwrap_or_default();
+            app.library.dialog = Some(Dialog::Versions {
+                path: e.path.clone(),
+                list: versions_of(&root, &e.path),
+            });
+            ui.close();
+        }
         if ui.button("Tags …").clicked() {
             let current = app.settings.tags.get(&key).cloned().unwrap_or_default();
             app.library.dialog = Some(Dialog::Tags {
@@ -832,6 +891,52 @@ fn draw_note(painter: &egui::Painter, r: Rect, tex: Option<&egui::TextureHandle>
 }
 
 fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut Option<Action>) {
+    if let Some(Dialog::Versions { path, list }) = &app.library.dialog {
+        let mut close = false;
+        egui::Modal::new(egui::Id::unique("bibliothek-versionen")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("Notiz");
+            ui.heading(format!("Versionen von „{name}“"));
+            ui.weak("Aus den automatischen Backups. „Als Kopie öffnen“ legt den Stand als neue Notiz daneben – das Original bleibt unverändert.");
+            ui.add_space(6.0);
+            if list.is_empty() {
+                ui.label(format!(
+                    "Noch keine Backups. Sie entstehen beim Speichern höchstens alle {} min, \
+                     solange „Backups“ in der Bibliothek an ist.",
+                    crate::storage::BACKUP_INTERVAL.as_secs() / 60
+                ));
+            }
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for b in list {
+                        ui.horizontal(|ui| {
+                            ui.label(version_label(b));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if ui.button("Als Kopie öffnen").clicked() {
+                                        *action = Some(Action::RestoreCopy {
+                                            backup: b.clone(),
+                                            note: path.clone(),
+                                        });
+                                        close = true;
+                                    }
+                                },
+                            );
+                        });
+                    }
+                });
+            ui.add_space(8.0);
+            if ui.button("Schließen").clicked() || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close = true;
+            }
+        });
+        if close {
+            app.library.dialog = None;
+        }
+        return;
+    }
     let Some(dialog) = &mut app.library.dialog else {
         return;
     };
@@ -843,6 +948,7 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
             Dialog::Rename { name, .. } => ("Umbenennen", name),
             Dialog::NewFolder { name } => ("Neuer Ordner", name),
             Dialog::Tags { name, .. } => ("Tags", name),
+            Dialog::Versions { .. } => return,
         };
         ui.heading(title);
         let edit = ui.text_edit_singleline(name);
@@ -905,6 +1011,22 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
         Action::Open(path) => {
             app.open_file(&path);
             Ok(())
+        }
+        Action::RestoreCopy { backup, note } => {
+            let dir = note
+                .parent()
+                .map_or_else(|| root.to_path_buf(), Path::to_path_buf);
+            let stem = note.file_stem().and_then(|s| s.to_str()).unwrap_or("Notiz");
+            let when = version_label(&backup).replace(':', ".");
+            let target = unique_path(
+                &dir,
+                &format!("{stem} (Stand {when})"),
+                ink_format::EXTENSION,
+            );
+            std::fs::copy(&backup, &target).map(|_| {
+                app.library.refresh();
+                app.open_file(&target);
+            })
         }
         Action::Enter(path) => {
             app.settings.library_folder = (path != root).then_some(path);
@@ -1019,6 +1141,22 @@ mod tests {
             assert_ne!(a, b);
             assert_eq!(thumb_cache_file(p, Some(t0)), Some(a));
         }
+    }
+
+    #[test]
+    fn versions_are_listed_newest_first() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let root = dir.path();
+        let b = backup_dir(root).join("Mathe");
+        std::fs::create_dir_all(&b).unwrap_or_else(|e| panic!("{e}"));
+        for stamp in ["2026-12-15 10-00-00", "2026-12-16 01-30-05"] {
+            std::fs::write(b.join(format!("Mathe {stamp}.snote")), b"x")
+                .unwrap_or_else(|e| panic!("{e}"));
+        }
+        let v = versions_of(root, &root.join("Uni").join("Mathe.snote"));
+        assert_eq!(v.len(), 2);
+        assert_eq!(version_label(&v[0]), "16.12.2026 01:30:05");
+        assert!(versions_of(root, &root.join("Physik.snote")).is_empty());
     }
 
     #[test]
