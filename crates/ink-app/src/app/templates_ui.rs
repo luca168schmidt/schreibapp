@@ -235,13 +235,13 @@ impl SchreibApp {
             ui.set_width(600.0);
             ui.heading("Element einfügen");
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 let is_coord = matches!(
                     tpl,
                     Template::Coord(_) | Template::Polar(_) | Template::Log(_)
                 );
                 if ui
-                    .selectable_label(is_coord, "Koordinatensystem")
+                    .selectable_label(is_coord, "Koordinaten")
                     .clicked()
                     && !is_coord
                 {
@@ -270,6 +270,12 @@ impl SchreibApp {
                     .clicked()
                 {
                     tpl = Template::Logic(Logic::default());
+                }
+                if ui
+                    .selectable_label(matches!(tpl, Template::Symbol(_)), "Schaltzeichen")
+                    .clicked()
+                {
+                    tpl = Template::Symbol(ink_core::circuit::Symbol::default());
                 }
                 if ui
                     .selectable_label(matches!(tpl, Template::Calc(_)), "Rechnung")
@@ -380,6 +386,33 @@ impl SchreibApp {
                             );
                             ui.end_row();
                         }
+                    }
+                    Template::Symbol(s) => {
+                        ui.label("Bauteil");
+                        let before = s.kind;
+                        egui::ComboBox::from_id_salt("schaltzeichen")
+                            .selected_text(s.kind.label())
+                            .height(420.0)
+                            .show_ui(ui, |ui| {
+                                for k in ink_core::circuit::SymbolKind::ALL {
+                                    ui.selectable_value(&mut s.kind, k, k.label());
+                                }
+                            });
+                        if s.kind != before {
+                            s.kind.default_name().clone_into(&mut s.name);
+                        }
+                        ui.end_row();
+                        ui.label("Bezeichnung");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut s.name)
+                                .hint_text("z. B. R1 = 1 kΩ")
+                                .desired_width(160.0),
+                        );
+                        ui.end_row();
+                        ui.checkbox(&mut s.vertical, "Senkrecht");
+                        ui.end_row();
+                        cm(ui, "Raster", &mut s.grid, 0.2..=1.5);
+                        ui.end_row();
                     }
                     Template::Calc(c) => {
                         ui.label("Ausdruck");

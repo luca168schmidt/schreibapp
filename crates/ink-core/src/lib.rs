@@ -5,6 +5,7 @@
 
 pub mod asset;
 pub mod calc;
+pub mod circuit;
 pub mod color;
 pub mod document;
 pub mod edit;

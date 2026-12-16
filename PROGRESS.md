@@ -25,6 +25,7 @@
 - M13.2 Notizordner als ZIP sichern (Bibliothek → „Als ZIP sichern …“, ohne automatische Backups).
 - M13.3 Ordnerfarben und Tags (Rechtsklick auf Kachel; Tag-Filter neben „Sortieren“).
 - M13.4 Drucken (⋯ → Exportieren → Drucken …: öffnet PDF im Standardprogramm, dort Strg+P).
+- M13.5 Versionsverlauf (Bibliothek → Rechtsklick auf Notiz → Ältere Versionen …, „Als Kopie öffnen“).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

@@ -319,6 +319,7 @@ pub enum Template {
     Logic(Logic),
     Polar(PolarGrid),
     Log(LogGrid),
+    Symbol(crate::circuit::Symbol),
 }
 
 impl Template {
@@ -333,6 +334,7 @@ impl Template {
             Self::Logic(l) => l.kind.label(),
             Self::Polar(_) => "Polarkoordinaten",
             Self::Log(_) => "Logarithmenpapier",
+            Self::Symbol(s) => s.kind.label(),
         }
     }
 
@@ -348,6 +350,7 @@ impl Template {
             Self::Logic(l) => logic(l),
             Self::Polar(p) => polar(p),
             Self::Log(l) => log_grid(l),
+            Self::Symbol(s) => crate::circuit::build(s),
         }
     }
 }
