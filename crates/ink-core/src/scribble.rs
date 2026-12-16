@@ -155,7 +155,12 @@ pub fn is_scribble(points: &[Point], sensitivity: f32) -> bool {
 }
 
 /// Welche Striche überdeckt die Geste? Ein Strich gilt als überdeckt, wenn
-/// mindestens `min_coverage` seiner Punkte im (leicht vergrößerten) Bereich der Geste liegen.
+/// mindestens `min_coverage` seiner Länge im (leicht vergrößerten) Bereich der Geste liegt.
+///
+/// Gewichtet nach Länge, nicht nach Punktzahl (wie beim Lasso): Linien aus
+/// Formen, Vorlagen oder vom Lineal haben nur zwei Punkte. Lag ein Endpunkt
+/// außerhalb, zählte nur die Hälfte der Punkte – und eine Linie mit dichten
+/// Punkten an einem Ende wurde je nach Abtastung über- oder unterschätzt.
 #[must_use]
 pub fn covered_strokes<'a>(
     gesture: &[Point],
@@ -173,10 +178,42 @@ pub fn covered_strokes<'a>(
             if s.points.is_empty() || !s.bounds().intersects(&area) {
                 return false;
             }
-            let inside = s.points.iter().filter(|p| area.contains(p.pos())).count();
-            inside as f32 / s.points.len() as f32 >= min_coverage
+            share_inside(s, &area) >= min_coverage
         })
         .collect()
+}
+
+/// Längste Teilstrecke beim Messen des überdeckten Anteils (Punkt).
+const COVERAGE_SAMPLE: f32 = 2.0;
+
+/// Anteil der Strichlänge innerhalb von `area` (0…1).
+fn share_inside(s: &Stroke, area: &Rect) -> f32 {
+    let mut total = 0.0_f32;
+    let mut inside = 0.0_f32;
+    for w in s.points.windows(2) {
+        let (a, b) = (w[0].pos(), w[1].pos());
+        let len = a.distance(b);
+        if !len.is_finite() || len <= f32::EPSILON {
+            continue;
+        }
+        let n = (len / COVERAGE_SAMPLE).ceil().clamp(1.0, 256.0);
+        let piece = len / n;
+        for k in 0..n as u32 {
+            let t = (k as f32 + 0.5) / n;
+            if area.contains(a + (b - a) * t) {
+                inside += piece;
+            }
+            total += piece;
+        }
+    }
+    if total <= f32::EPSILON {
+        // Punkt oder Strich ohne Ausdehnung.
+        return s
+            .points
+            .first()
+            .map_or(0.0, |p| if area.contains(p.pos()) { 1.0 } else { 0.0 });
+    }
+    inside / total
 }
 
 #[cfg(test)]
@@ -346,5 +383,28 @@ mod tests {
         let hit = covered_strokes(&gesture, [&under, &partly, &away], 0.5);
         assert_eq!(hit.len(), 1);
         assert_eq!(hit[0].id, under.id);
+    }
+
+    #[test]
+    fn two_point_line_counts_by_length() {
+        // Gerade Linie (z. B. vom Lineal) mit nur zwei Punkten: zu 80 % unter der
+        // Geste, ein Endpunkt liegt aber außerhalb. Früher: 1 von 2 Punkten = 50 %
+        // bei einer Schwelle von 0,6 → nicht gelöscht.
+        let mut line = Stroke::new(StrokeStyle::default());
+        line.push(StrokePoint::new(0.0, 10.0, 1.0), 0.0);
+        line.push(StrokePoint::new(100.0, 10.0, 1.0), 0.0);
+        let corners: Vec<_> = (0..20)
+            .map(|i| (i as f32 * 80.0 / 19.0, if i % 2 == 0 { 0.0 } else { 20.0 }))
+            .collect();
+        let gesture = sample(&corners, 0.7);
+        assert_eq!(covered_strokes(&gesture, [&line], 0.6).len(), 1);
+
+        // Umgekehrt: dicht abgetastetes Ende unter der Geste, langer Rest daneben.
+        let mut hook = Stroke::new(StrokeStyle::default());
+        for i in 0..20 {
+            hook.push(StrokePoint::new(i as f32 * 0.5, 10.0, 1.0), 0.0);
+        }
+        hook.push(StrokePoint::new(300.0, 10.0, 1.0), 0.0);
+        assert!(covered_strokes(&gesture, [&hook], 0.5).is_empty());
     }
 }
