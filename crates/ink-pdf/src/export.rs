@@ -9,7 +9,7 @@ use crate::geom::PageGeom;
 use crate::{PdfError, Result};
 use ink_core::document::{Document, ImageItem, Item, Page, TextItem};
 use ink_core::geom::{Point, Rect};
-use ink_core::outline::{Shape, circle_beziers, stroke_shapes};
+use ink_core::outline::{Shape, circle_beziers, compact_shapes};
 use ink_core::paper::PaperMark;
 use ink_core::{PaperKind, PenKind, Rgba, Stroke};
 use pdfium_render::prelude::*;
@@ -20,6 +20,9 @@ pub struct ExportOptions {
     /// Zu exportierende Seiten (Indizes); `None` = alle.
     pub pages: Option<Vec<usize>>,
 }
+
+/// Erlaubte Abweichung des PDF-Umrisses vom Strich in Punkt.
+const OUTLINE_TOLERANCE: f32 = 0.1;
 
 fn color(c: Rgba) -> PdfColor {
     PdfColor::new(c.r, c.g, c.b, c.a)
@@ -384,7 +387,9 @@ fn write_stroke<'a>(
     };
     let mut path = PdfPagePathObject::new(out, pts(0.0), pts(0.0), None, None, Some(color(fill)))?;
     path.set_fill_and_stroke_mode(PdfPathFillMode::Winding, false)?;
-    for shape in stroke_shapes(s) {
+    // Vereinfachter Umriss: höchstens 0,1 pt (≈ 0,035 mm) Abweichung, aber nur
+    // ein Bruchteil der Pfaddaten (wichtig für PDFs mit viel Handschrift).
+    for shape in compact_shapes(s, OUTLINE_TOLERANCE) {
         match shape {
             Shape::Disc { center, radius } => circle(&mut path, geom, center, radius)?,
             Shape::Quad(q) => polygon(&mut path, geom, &q)?,

@@ -75,6 +75,140 @@ pub fn stroke_shapes(stroke: &Stroke) -> Vec<Shape> {
     out
 }
 
+/// Knicke bis zu diesem Winkel werden mit gemeinsamer (gemittelter) Kante
+/// verbunden, schärfere bekommen eine Kreisscheibe.
+const MITER_MAX_DEG: f32 = 35.0;
+
+fn dot(a: Point, b: Point) -> f32 {
+    a.x * b.x + a.y * b.y
+}
+
+/// Abstand von `p` zur Strecke `a`–`b` und Lage `t` (0..1) des Fußpunkts.
+fn seg_dist(p: Point, a: Point, b: Point) -> (f32, f32) {
+    let d = b - a;
+    let len2 = dot(d, d);
+    let t = if len2 > f32::EPSILON {
+        (dot(p - a, d) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.distance(a + d * t), t)
+}
+
+/// Douglas-Peucker über Lage und Radius: behaltene Indizes.
+fn simplify(pos: &[Point], rad: &[f32], tol: f32) -> Vec<usize> {
+    let n = pos.len();
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = vec![(0, n - 1)];
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let (mut worst, mut at) = (0.0_f32, a);
+        for i in a + 1..b {
+            let (d, t) = seg_dist(pos[i], pos[a], pos[b]);
+            let dr = (rad[i] - (rad[a] + (rad[b] - rad[a]) * t)).abs();
+            let e = d.max(dr);
+            if e > worst {
+                worst = e;
+                at = i;
+            }
+        }
+        if worst > tol {
+            keep[at] = true;
+            stack.push((a, at));
+            stack.push((at, b));
+        }
+    }
+    (0..n).filter(|&i| keep[i]).collect()
+}
+
+/// Kompakter Umriss für den PDF-Export: Punkte vereinfacht (Abweichung
+/// höchstens `tol`), Vierecke mit gemeinsamer Kante an flachen Knicken
+/// (lückenlos und ohne Überlappung) und Kreisscheiben nur an den Enden und an
+/// scharfen Knicken. Ergibt dieselbe Fläche wie [`stroke_shapes`] bis auf
+/// `tol`, braucht aber nur einen Bruchteil der Pfaddaten.
+#[must_use]
+pub fn compact_shapes(stroke: &Stroke, tol: f32) -> Vec<Shape> {
+    let pts = &stroke.points;
+    if pts.is_empty() {
+        return Vec::new();
+    }
+    let rad_all: Vec<f32> = (0..pts.len())
+        .map(|i| radius_at(pts, i, &stroke.style))
+        .collect();
+    // Doppelte Punkte (Länge 0) entfernen, Radius dabei maximal halten.
+    let mut pos: Vec<Point> = Vec::with_capacity(pts.len());
+    let mut rad: Vec<f32> = Vec::with_capacity(pts.len());
+    for (p, &r) in pts.iter().zip(&rad_all) {
+        let q = p.pos();
+        match (pos.last(), rad.last_mut()) {
+            (Some(last), Some(lr)) if last.distance(q) < 1e-3 => *lr = lr.max(r),
+            _ => {
+                pos.push(q);
+                rad.push(r);
+            }
+        }
+    }
+    let idx = simplify(&pos, &rad, tol.max(0.0));
+    let q: Vec<Point> = idx.iter().map(|&i| pos[i]).collect();
+    let r: Vec<f32> = idx.iter().map(|&i| rad[i]).collect();
+    let n = q.len();
+    let mut out = Vec::with_capacity(n + 2);
+    out.push(Shape::Disc {
+        center: q[0],
+        radius: r[0],
+    });
+    if n == 1 {
+        return out;
+    }
+    // Richtungen und Normalen der Segmente.
+    let dirs: Vec<Point> = (0..n - 1)
+        .map(|k| (q[k + 1] - q[k]).normalized().unwrap_or(Point::new(1.0, 0.0)))
+        .collect();
+    let cos_max = MITER_MAX_DEG.to_radians().cos();
+    // Seitenversatz an Punkt k für Segment `seg` (gemittelt an flachen Knicken).
+    let offset = |k: usize, seg: usize| -> Point {
+        let own = dirs[seg].perp();
+        if k == 0 || k == n - 1 {
+            return own * r[k];
+        }
+        let (a, b) = (dirs[k - 1], dirs[k]);
+        if dot(a, b) < cos_max {
+            return own * r[k];
+        }
+        match (a.perp() + b.perp()).normalized() {
+            Some(m) => {
+                let c = dot(m, own).max(0.5);
+                m * (r[k] / c)
+            }
+            None => own * r[k],
+        }
+    };
+    for k in 0..n - 1 {
+        let (o0, o1) = (offset(k, k), offset(k + 1, k));
+        let mut quad = [q[k] + o0, q[k + 1] + o1, q[k + 1] - o1, q[k] - o0];
+        if signed_area(&quad) < 0.0 {
+            quad.reverse();
+        }
+        out.push(Shape::Quad(quad));
+        let j = k + 1;
+        if j < n - 1 && dot(dirs[k], dirs[j]) < cos_max {
+            out.push(Shape::Disc {
+                center: q[j],
+                radius: r[j],
+            });
+        }
+    }
+    out.push(Shape::Disc {
+        center: q[n - 1],
+        radius: r[n - 1],
+    });
+    out
+}
+
 /// Kubische Bézier-Annäherung eines Kreises in derselben Orientierung wie die
 /// Trapeze (positive Fläche): Startpunkt und vier Segmente `(c1, c2, end)`.
 #[must_use]
@@ -137,4 +271,71 @@ mod tests {
         poly.pop();
         assert!(signed_area(&poly) > 0.0);
     }
+
+    fn covered(shapes: &[Shape], p: Point) -> bool {
+        shapes.iter().any(|sh| match *sh {
+            Shape::Disc { center, radius } => center.distance(p) <= radius,
+            Shape::Quad(q) => {
+                // Winding-Zahl (Vierecke dürfen leicht konkav sein).
+                let mut w = 0;
+                for i in 0..4 {
+                    let (a, b) = (q[i], q[(i + 1) % 4]);
+                    let cross = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
+                    if a.y <= p.y && b.y > p.y && cross > 0.0 {
+                        w += 1;
+                    } else if a.y > p.y && b.y <= p.y && cross < 0.0 {
+                        w -= 1;
+                    }
+                }
+                w != 0
+            }
+        })
+    }
+
+    #[test]
+    fn compact_outline_matches_full_outline_with_far_fewer_shapes() {
+        // Handschrift-ähnlich: Schleifen, Spitzen, wechselnder Druck.
+        let mut s = Stroke::new(StrokeStyle::default());
+        for i in 0..200 {
+            let t = i as f32 * 0.05;
+            let x = 20.0 + t * 8.0 + (t * 3.0).sin() * 6.0;
+            let y = 50.0 + (t * 4.5).cos() * 10.0 + if i == 100 { 6.0 } else { 0.0 };
+            s.push(StrokePoint::new(x, y, 0.3 + 0.4 * (t * 2.0).sin().abs()), 0.0);
+        }
+        let full = stroke_shapes(&s);
+        let tol = 0.15;
+        let compact = compact_shapes(&s, tol);
+        assert!(compact.len() * 3 < full.len(), "{} vs {}", compact.len(), full.len());
+        for sh in &compact {
+            if let Shape::Quad(q) = sh {
+                assert!(signed_area(q) >= 0.0);
+            }
+        }
+        // Raster über das Gebiet: innen sicher gedeckt, außen sicher frei.
+        let mut checked = 0;
+        for gx in 0..400 {
+            for gy in 0..120 {
+                let p = Point::new(10.0 + gx as f32 * 0.25, 30.0 + gy as f32 * 0.4);
+                let inside_full = covered(&full, p);
+                // Abstand zum Rand der vollen Form grob über Nachbarpunkte prüfen.
+                let near_edge = [(0.0, 0.3), (0.0, -0.3), (0.3, 0.0), (-0.3, 0.0)]
+                    .iter()
+                    .any(|&(dx, dy)| covered(&full, Point::new(p.x + dx, p.y + dy)) != inside_full);
+                if near_edge {
+                    continue;
+                }
+                checked += 1;
+                assert_eq!(covered(&compact, p), inside_full, "bei {p:?}");
+            }
+        }
+        assert!(checked > 10_000);
+    }
+
+    #[test]
+    fn compact_outline_of_single_point_is_a_dot() {
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(5.0, 5.0, 0.5), 0.0);
+        assert!(matches!(compact_shapes(&s, 0.15)[..], [Shape::Disc { .. }]));
+    }
+
 }
