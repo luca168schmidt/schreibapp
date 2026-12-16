@@ -135,10 +135,26 @@ impl SchreibApp {
                 ui.label(egui::RichText::new(n).color(crate::theme::accent()));
             }
             ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Fertig").clicked() {
-                    close = true;
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Exportieren …")
+                    .on_hover_text("Einstellungen als Datei sichern (ohne Ordner und offene Tabs)")
+                    .clicked()
+                {
+                    export_settings(self);
                 }
+                if ui
+                    .button("Importieren …")
+                    .on_hover_text("Einstellungen aus einer Datei übernehmen")
+                    .clicked()
+                {
+                    import_settings(self, ui.ctx());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Fertig").clicked() {
+                        close = true;
+                    }
+                });
             });
         });
         // Esc schließt den Dialog nur, wenn keine Taste erwartet wird.
@@ -148,6 +164,43 @@ impl SchreibApp {
         if !close {
             self.settings_dialog = Some(dlg);
         }
+    }
+}
+
+fn export_settings(app: &mut SchreibApp) {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Schreibapp-Einstellungen", &["json"])
+        .set_file_name("schreibapp-einstellungen.json")
+        .save_file()
+    else {
+        return;
+    };
+    let result = serde_json::to_vec_pretty(&app.settings.portable())
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => app.set_status("Einstellungen exportiert", false),
+        Err(e) => app.set_status(format!("Export fehlgeschlagen: {e}"), true),
+    }
+}
+
+fn import_settings(app: &mut SchreibApp, ctx: &egui::Context) {
+    let Some(path) = rfd::FileDialog::new()
+        .add_filter("Schreibapp-Einstellungen", &["json"])
+        .pick_file()
+    else {
+        return;
+    };
+    let result = std::fs::read(&path)
+        .map_err(|e| e.to_string())
+        .and_then(|b| app.settings.import_json(&b).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => {
+            crate::theme::apply(ctx, &app.settings);
+            app.settings_changed();
+            app.set_status("Einstellungen importiert", false);
+        }
+        Err(e) => app.set_status(format!("Import fehlgeschlagen: {e}"), true),
     }
 }
 

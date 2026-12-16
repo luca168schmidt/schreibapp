@@ -305,6 +305,34 @@ impl Settings {
         }
     }
 
+    /// Für den Export: ohne gerätespezifische Werte (Ordner, offene Tabs, Verlauf).
+    #[must_use]
+    pub fn portable(&self) -> Self {
+        let mut s = self.clone();
+        s.library_dir = None;
+        s.library_folder = None;
+        s.open_tabs.clear();
+        s.active_tab = None;
+        s.opened_at.clear();
+        s
+    }
+
+    /// Übernimmt importierte Einstellungen; gerätespezifische Werte bleiben.
+    ///
+    /// # Errors
+    /// Wenn der Text kein gültiges Einstellungs-JSON ist.
+    pub fn import_json(&mut self, json: &[u8]) -> Result<(), serde_json::Error> {
+        let mut new: Self = serde_json::from_slice(json)?;
+        new.library_dir = self.library_dir.take();
+        new.library_folder = self.library_folder.take();
+        new.open_tabs = std::mem::take(&mut self.open_tabs);
+        new.active_tab = self.active_tab;
+        new.opened_at = std::mem::take(&mut self.opened_at);
+        new.sanitize();
+        *self = new;
+        Ok(())
+    }
+
     /// Fügt eine Favoriten-Farbe hinzu (ohne Duplikate). Gibt `true` zurück, wenn sie neu war.
     pub fn add_favorite(&mut self, c: Rgba) -> bool {
         if self.favorites.contains(&c) {
@@ -508,5 +536,21 @@ mod tests {
         }
         assert_eq!(s.recent_colors.len(), 8);
         assert_eq!(s.recent_styles.len(), 6);
+    }
+
+    #[test]
+    fn import_keeps_device_specific_values() {
+        let mut here = Settings::default();
+        here.library_dir = Some(PathBuf::from("/hier"));
+        here.open_tabs = vec![PathBuf::from("/hier/a.snote")];
+        let mut other = Settings::default();
+        other.smoothing = 0.9;
+        other.library_dir = Some(PathBuf::from("/woanders"));
+        let json = serde_json::to_vec(&other.portable()).unwrap_or_default();
+        assert!(here.import_json(&json).is_ok());
+        assert!((here.smoothing - 0.9).abs() < 1e-6);
+        assert_eq!(here.library_dir, Some(PathBuf::from("/hier")));
+        assert_eq!(here.open_tabs.len(), 1);
+        assert!(here.import_json(b"kein json").is_err());
     }
 }
