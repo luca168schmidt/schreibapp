@@ -319,6 +319,7 @@ pub(crate) enum Icon {
     Sticker,
     StickerAdd,
     Focus,
+    Tape,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -643,6 +644,32 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 let a = corners[0] + (corners[1] - corners[0]) * t;
                 let len = if k % 3 == 0 { 0.5 } else { 0.3 };
                 let b = a + (corners[3] - corners[0]) * len;
+                line(painter, &[a, b], Stroke::new(s.width * 0.8, color));
+            }
+        }
+        Icon::Tape => {
+            // Schräges Klebeband mit Streifen.
+            let rr = Rect::from_center_size(c, vec2(w * 0.9, w * 0.36));
+            let rot = egui::emath::Rot2::from_angle(-0.5);
+            let corners = [
+                rr.left_top(),
+                rr.right_top(),
+                rr.right_bottom(),
+                rr.left_bottom(),
+            ]
+            .map(|p| c + rot * (p - c));
+            painter.add(egui::Shape::convex_polygon(
+                corners.to_vec(),
+                color.gamma_multiply(0.18),
+                Stroke::NONE,
+            ));
+            let mut ring = corners.to_vec();
+            ring.push(corners[0]);
+            line(painter, &ring, s);
+            for k in 1..4 {
+                let t = k as f32 / 4.0;
+                let a = corners[0] + (corners[1] - corners[0]) * (t - 0.08);
+                let b = corners[3] + (corners[2] - corners[3]) * (t + 0.08);
                 line(painter, &[a, b], Stroke::new(s.width * 0.8, color));
             }
         }

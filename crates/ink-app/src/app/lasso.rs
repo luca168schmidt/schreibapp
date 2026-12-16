@@ -539,6 +539,29 @@ impl SchreibApp {
         true
     }
 
+    /// Klebeband über die Auswahl legen (oberstes Element); das Band wird ausgewählt.
+    pub(crate) fn tape_selection(&mut self) {
+        let Some((page_idx, r)) = self.selection_page_rect() else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(page_idx) else {
+            return;
+        };
+        let pad = 3.0;
+        let r = ink_core::Rect::new(r.min - Point::new(pad, pad), r.max + Point::new(pad, pad));
+        let tape = Item::Text(ink_core::document::TextItem::tape_over(
+            r,
+            ink_core::Rgba::rgb(0x8E, 0xC5, 0xE8),
+        ));
+        if let Some((tx, ids)) = selection::paste_items(page, &[tape], Point::ZERO) {
+            self.execute_with_selection(tx, page_idx, ids.into_iter().collect(), "Abdecken");
+            self.set_status(
+                "Abgedeckt – Antippen deckt auf; ⋯ → Lernen → Alle zudecken",
+                false,
+            );
+        }
+    }
+
     fn execute_with_selection(
         &mut self,
         tx: Transaction,

@@ -3,6 +3,7 @@
 mod insert;
 mod laser;
 mod lasso;
+mod learn;
 mod palette;
 mod pipette;
 mod ruler;
@@ -274,6 +275,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    /// Aufgedeckte Klebebänder (nicht gespeichert).
+    pub(crate) revealed_tapes: std::collections::HashSet<ink_core::ItemId>,
     pub(crate) timer: Option<timer::ExamTimer>,
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
@@ -392,6 +395,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            revealed_tapes: std::collections::HashSet::new(),
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
@@ -1660,6 +1664,12 @@ impl SchreibApp {
                         self.pick_color_at(canvas_rect, slots, screen);
                         continue;
                     }
+                    if !s.eraser
+                        && self.settings.tool != Tool::Lasso
+                        && self.tap_tape(canvas_rect, slots, screen)
+                    {
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Laser {
                         self.laser_down(
                             canvas_rect,
@@ -1827,6 +1837,11 @@ impl SchreibApp {
                         }
                         if self.picking_color {
                             self.pick_color_at(canvas_rect, slots, pos);
+                            continue;
+                        }
+                        if self.settings.tool != Tool::Lasso
+                            && self.tap_tape(canvas_rect, slots, pos)
+                        {
                             continue;
                         }
                         if self.settings.tool == Tool::Laser {
@@ -2194,9 +2209,14 @@ impl SchreibApp {
             };
             let z = self.tab.camera.zoom;
             let origin = self.tab.camera.doc_to_screen(canvas_rect, slot.rect.min);
-            text::paint_page_text(&painter, page, z, skip, |p: Point| {
-                Pos2::new(origin.x + p.x * z, origin.y + p.y * z)
-            });
+            text::paint_page_text(
+                &painter,
+                page,
+                z,
+                skip,
+                Some(&self.revealed_tapes),
+                |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
+            );
         }
         self.ruler_overlay(&painter, canvas_rect);
         self.lasso_overlay(&painter, canvas_rect, &slots);

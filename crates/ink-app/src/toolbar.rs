@@ -597,6 +597,9 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     if app.timer_menu(ui) {
         close = true;
     }
+    if app.learn_menu(ui) {
+        close = true;
+    }
     pdf_menu(app, ui, &mut close);
     ui.separator();
     if ui
@@ -826,6 +829,12 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .clicked()
         {
             app.save_selection_as_sticker();
+        }
+        if icon_button(ui, Icon::Tape, false)
+            .on_hover_text("Mit Klebeband abdecken – Antippen deckt auf (zum Lernen)")
+            .clicked()
+        {
+            app.tape_selection();
         }
         if icon_button(ui, Icon::Trash, false)
             .on_hover_text("Löschen (Entf)")

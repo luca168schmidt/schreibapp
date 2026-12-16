@@ -18,6 +18,7 @@
 - M11.3 Pipette (Farb-Popover „+“ → Pipette, dann auf Strich/Text/Bild tippen; Esc bricht ab).
 - M11.4 Befehlspalette (Strg+K oder ⋯ → Befehl suchen …).
 - M12.1 Seiten markieren (Menü „Seite“ → Markieren oder Rechtsklick auf Miniatur) und Seitenleisten-Filter.
+- M12.2 Prüfungs-Timer (⋯ → Prüfungs-Timer; Anzeige rechts in der Leiste, antippen für Pause/+5 min/Beenden).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

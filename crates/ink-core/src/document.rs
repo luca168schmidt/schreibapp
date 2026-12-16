@@ -186,9 +186,74 @@ pub struct TextItem {
     pub width: f32,
     /// Bildet lokale Koordinaten (Punkt, Ursprung oben links, y nach unten) auf die Seite ab.
     pub placement: Affine,
+    /// Hintergrundfarbe (Haftnotiz). Ältere Programmversionen ignorieren das Feld.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill: Option<crate::color::Rgba>,
+    /// Klebeband: deckt den Bereich ab, Antippen deckt auf (Lernmodus).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub tape: bool,
 }
 
 impl TextItem {
+    /// Innenabstand einer Haftnotiz (lokale Punkte).
+    pub const NOTE_PADDING: f32 = 8.0;
+
+    /// Haftnotiz mit Text an `at` (oben links des Textes).
+    #[must_use]
+    pub fn sticky_note(
+        text: String,
+        font_size: f32,
+        width: f32,
+        fill: crate::color::Rgba,
+        at: Point,
+    ) -> Self {
+        let mut t = Self::new(
+            text.clone(),
+            vec![text],
+            font_size,
+            crate::color::Rgba::rgb(0x33, 0x2B, 0x00),
+            width,
+            at,
+        );
+        t.fill = Some(fill);
+        t
+    }
+
+    /// Klebeband, das das Rechteck `r` abdeckt.
+    #[must_use]
+    pub fn tape_over(r: Rect, color: crate::color::Rgba) -> Self {
+        let h = r.height().max(4.0);
+        let mut t = Self::new(
+            String::new(),
+            Vec::new(),
+            h / Self::LINE_HEIGHT,
+            color,
+            r.width().max(4.0),
+            r.min,
+        );
+        t.fill = Some(color);
+        t.tape = true;
+        t
+    }
+
+    /// Ecken der Fläche (bei Haftnotizen inklusive Innenabstand).
+    #[must_use]
+    pub fn fill_corners(&self) -> [Point; 4] {
+        let p = if self.fill.is_some() && !self.tape {
+            Self::NOTE_PADDING
+        } else {
+            0.0
+        };
+        let (w, h) = (self.width, self.height());
+        [
+            Point::new(-p, -p),
+            Point::new(w + p, -p),
+            Point::new(w + p, h + p),
+            Point::new(-p, h + p),
+        ]
+        .map(|c| self.placement.apply(c))
+    }
+
     /// Zeilenabstand relativ zur Schriftgröße.
     pub const LINE_HEIGHT: f32 = 1.3;
 
@@ -209,6 +274,8 @@ impl TextItem {
             color,
             width,
             placement: Affine::translate(at),
+            fill: None,
+            tape: false,
         }
     }
 
@@ -238,7 +305,7 @@ impl TextItem {
     #[must_use]
     pub fn bounds(&self) -> Rect {
         let mut r = Rect::EMPTY;
-        for c in self.corners() {
+        for c in self.fill_corners() {
             r.include_point(c);
         }
         r

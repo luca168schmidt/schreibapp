@@ -201,6 +201,18 @@ fn write_page<'a>(
         for layer in page.layers.iter().filter(|l| l.visible) {
             for item in &layer.items {
                 if let Item::Text(t) = item {
+                    if let Some(fill) = t.fill {
+                        let mut bg = PdfPagePathObject::new(
+                            out,
+                            pts(0.0),
+                            pts(0.0),
+                            None,
+                            None,
+                            Some(color(fill)),
+                        )?;
+                        polygon(&mut bg, geom, &t.fill_corners())?;
+                        target.objects_mut().add_path_object(bg)?;
+                    }
                     write_text(out, target, t, font, geom)?;
                 }
             }

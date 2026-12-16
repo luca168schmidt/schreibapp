@@ -341,7 +341,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                     if let Some(page) = app.tab.doc.pages.get(i) {
                         let origin = rect.min;
-                        crate::app::text::paint_page_text(&painter, page, scale, None, |p| {
+                        crate::app::text::paint_page_text(&painter, page, scale, None, None, |p| {
                             egui::pos2(origin.x + p.x * scale, origin.y + p.y * scale)
                         });
                     }

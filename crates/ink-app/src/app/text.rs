@@ -43,6 +43,7 @@ pub(crate) fn paint_page_text(
     page: &Page,
     zoom: f32,
     skip: Option<ItemId>,
+    revealed: Option<&std::collections::HashSet<ItemId>>,
     to_screen: impl Fn(Point) -> Pos2,
 ) {
     for item in page.visible_items() {
@@ -51,11 +52,34 @@ pub(crate) fn paint_page_text(
             continue;
         }
         let mut bb = Rect::NOTHING;
-        for c in t.corners() {
+        for c in t.fill_corners() {
             bb.extend_with(to_screen(c));
         }
         if !bb.intersects(painter.clip_rect()) {
             continue;
+        }
+        if let Some(fill) = t.fill {
+            let pts: Vec<Pos2> = t.fill_corners().iter().map(|&c| to_screen(c)).collect();
+            if t.tape {
+                let open = revealed.is_some_and(|r| r.contains(&t.id));
+                paint_tape(painter, &pts, to_color32(fill), open, zoom);
+                continue;
+            }
+            // Haftnotiz: leichter Schatten, dann die Fläche.
+            let shadow: Vec<Pos2> = pts
+                .iter()
+                .map(|p| *p + vec2(0.0, 2.0 * zoom.min(2.0)))
+                .collect();
+            painter.add(egui::Shape::convex_polygon(
+                shadow,
+                Color32::from_black_alpha(28),
+                egui::Stroke::NONE,
+            ));
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                to_color32(fill),
+                egui::Stroke::NONE,
+            ));
         }
         let scale = t.placement.mean_scale() * zoom;
         let size = t.font_size * scale;
@@ -81,6 +105,66 @@ pub(crate) fn paint_page_text(
             painter.add(egui::epaint::TextShape::new(pos, galley, color).with_angle(angle));
         }
     }
+}
+
+/// Klebeband: zugedeckt deckend mit Schrägstreifen, aufgedeckt nur als gestrichelter Rahmen.
+fn paint_tape(painter: &egui::Painter, pts: &[Pos2], fill: Color32, open: bool, zoom: f32) {
+    if pts.len() != 4 {
+        return;
+    }
+    if open {
+        painter.add(egui::Shape::convex_polygon(
+            pts.to_vec(),
+            fill.gamma_multiply(0.12),
+            egui::Stroke::NONE,
+        ));
+        let mut ring = pts.to_vec();
+        ring.push(pts[0]);
+        painter.extend(egui::Shape::dashed_line(
+            &ring,
+            egui::Stroke::new(1.2, fill),
+            6.0,
+            4.0,
+        ));
+        return;
+    }
+    painter.add(egui::Shape::convex_polygon(
+        pts.to_vec(),
+        fill,
+        egui::Stroke::NONE,
+    ));
+    // Streifen entlang der Bandrichtung (Washi-Tape-Optik), auf das Band beschnitten.
+    let (a, b, d) = (pts[0], pts[1], pts[3]);
+    let along = b - a;
+    let across = d - a;
+    let len = along.length().max(1.0);
+    let step = (10.0 * zoom).clamp(6.0, 40.0);
+    let n = ((len + across.length()) / step).ceil() as usize;
+    let stripe = Color32::from_white_alpha(70);
+    let u = along / len;
+    for k in 0..n {
+        // Schräge Linie von oben (t0) nach unten (t0 - Breite).
+        let t0 = k as f32 * step;
+        let t1 = t0 - across.length();
+        let (s0, s1) = (t0.clamp(0.0, len), t1.clamp(0.0, len));
+        if (s0 - s1).abs() < 0.5 {
+            continue;
+        }
+        // Auf das Rechteck beschneiden: Anteil der Höhe entsprechend der Kappung.
+        let h = across.length().max(1.0);
+        let f0 = (t0 - s0) / h;
+        let f1 = (s1 - t1) / h;
+        let p0 = a + u * s0 + across * f0;
+        let p1 = a + u * s1 + across * (1.0 - f1);
+        painter.line_segment(
+            [p0, p1],
+            egui::Stroke::new((3.0 * zoom).clamp(1.5, 8.0), stripe),
+        );
+    }
+    painter.add(egui::Shape::closed_line(
+        pts.to_vec(),
+        egui::Stroke::new(1.0, fill.gamma_multiply(0.8)),
+    ));
 }
 
 /// Zeilen, wie egui den Text bei `width` umbricht.
@@ -143,7 +227,7 @@ impl SchreibApp {
         let hit = page
             .visible_items()
             .filter_map(|it| match it {
-                Item::Text(t) if t.contains(pt) => Some(t.clone()),
+                Item::Text(t) if !t.tape && t.contains(pt) => Some(t.clone()),
                 _ => None,
             })
             .last();
@@ -203,6 +287,8 @@ impl SchreibApp {
             color: e.color,
             width: e.width,
             placement: e.placement,
+            fill: e.existing.as_ref().and_then(|o| o.fill),
+            tape: false,
         };
         // Position des vorhandenen Feldes suchen.
         let place = e.existing.as_ref().and_then(|old| {
