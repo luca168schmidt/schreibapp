@@ -275,6 +275,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    /// PDF, das nach dem Export zum Drucken geöffnet wird.
+    pub(crate) print_pending: Option<PathBuf>,
     /// Laufende ZIP-Sicherung des Notizordners: (Dateien, Ziel) oder Fehler.
     pub(crate) folder_backup: Option<std::thread::JoinHandle<Result<(usize, String), String>>>,
     /// Eingabe „Seitenbereich“ im Export-Menü.
@@ -399,6 +401,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            print_pending: None,
             folder_backup: None,
             export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
@@ -738,6 +741,40 @@ impl SchreibApp {
     // ---------------------------------------------------------------- Tabs und Speichern
 
     /// Speicherordner der Bibliothek.
+    /// Drucken: als PDF in den Temp-Ordner exportieren und mit dem System-Programm öffnen.
+    pub(crate) fn print_via_pdf(&mut self) {
+        let dir = std::env::temp_dir().join("schreibapp-druck");
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            self.set_status(format!("Drucken nicht möglich: {e}"), true);
+            return;
+        }
+        let safe: String = self
+            .tab
+            .doc
+            .title
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || c == ' ' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let path = dir.join(format!("{safe}.pdf"));
+        self.commit_stroke();
+        self.end_erase();
+        self.finish_background_preview();
+        let kind = ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default());
+        match self.pdf.export(self.tab.doc.clone(), kind, path.clone()) {
+            Ok(()) => {
+                self.print_pending = Some(path);
+                self.set_status("Bereite Druck vor …", false);
+            }
+            Err(e) => self.set_status(format!("Drucken nicht möglich: {e}"), true),
+        }
+    }
+
     /// Ganzen Notizordner als ZIP sichern (im Hintergrund; ohne die automatischen Backups).
     pub(crate) fn backup_library_zip(&mut self) {
         if self.folder_backup.is_some() {
@@ -2683,6 +2720,23 @@ impl eframe::App for SchreibApp {
                 crate::pdf_view::PdfNotice::Thumbnail(file, result) => {
                     self.library.thumbnail_ready(&ctx, &file, result);
                 }
+                crate::pdf_view::PdfNotice::Exported(path) => {
+                    if self.print_pending.as_ref() == Some(&path) {
+                        self.print_pending = None;
+                        if path.exists() {
+                            match open_with_system(&path) {
+                                Ok(()) => self.set_status(
+                                    "Druckansicht geöffnet – dort mit Strg+P drucken",
+                                    false,
+                                ),
+                                Err(e) => self.set_status(
+                                    format!("PDF-Ansicht ließ sich nicht öffnen: {e}"),
+                                    true,
+                                ),
+                            }
+                        }
+                    }
+                }
             }
         }
         self.shortcuts(&ctx);
@@ -2854,4 +2908,15 @@ impl eframe::App for SchreibApp {
     fn on_exit(&mut self) {
         self.shutdown();
     }
+}
+
+/// Datei mit dem Standardprogramm des Systems öffnen.
+fn open_with_system(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut cmd = std::process::Command::new("explorer");
+    #[cfg(target_os = "macos")]
+    let mut cmd = std::process::Command::new("open");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = std::process::Command::new("xdg-open");
+    cmd.arg(path).spawn().map(|_| ())
 }

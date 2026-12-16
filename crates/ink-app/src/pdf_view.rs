@@ -51,6 +51,8 @@ pub struct OnScreen {
 pub enum PdfNotice {
     Info(String),
     Error(String),
+    /// Export erfolgreich geschrieben.
+    Exported(std::path::PathBuf),
     /// Vorschaubild für die Bibliothek.
     Thumbnail(std::path::PathBuf, Result<ink_pdf::Thumbnail, String>),
 }
@@ -195,6 +197,7 @@ impl PdfView {
                         Ok(()) => PdfNotice::Info(format!("Exportiert: {}", path.display())),
                         Err(e) => PdfNotice::Error(format!("Export fehlgeschlagen: {e}")),
                     });
+                    notices.push(PdfNotice::Exported(path));
                 }
                 ServiceEvent::Searched { query, hits } => {
                     if query != self.query {

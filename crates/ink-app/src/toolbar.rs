@@ -686,6 +686,14 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                     *close = true;
                 }
             });
+            if ui
+                .button("Drucken …")
+                .on_hover_text("Öffnet die Notiz als PDF im Standard-PDF-Programm; dort drucken")
+                .clicked()
+            {
+                app.print_via_pdf();
+                *close = true;
+            }
             ui.separator();
             for (label, dpi) in [
                 ("Seite als PNG (150 dpi)", 150.0),
