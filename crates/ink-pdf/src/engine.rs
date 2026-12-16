@@ -154,6 +154,32 @@ impl Engine {
         Ok(hits)
     }
 
+    /// Alle Zeichen einer Seite mit ihren Boxen (Seitenpunkte der App), in
+    /// Lesereihenfolge. Grundlage für Textauswahl und Markieren.
+    pub fn page_chars(&self, id: &AssetId, page: u32) -> Result<Vec<crate::text::PageChar>> {
+        let doc = self.doc(id)?;
+        let p = page_of(doc, page)?;
+        let geom = geom_of(&p);
+        let text = p.text()?;
+        let chars = text.chars();
+        let mut out = Vec::with_capacity(chars.len());
+        for c in chars.iter() {
+            let Some(ch) = c.unicode_char() else {
+                continue;
+            };
+            let rect = c.loose_bounds().map_or([0.0; 4], |b| {
+                geom.pdf_rect_to_app(
+                    b.left().value,
+                    b.bottom().value,
+                    b.right().value,
+                    b.top().value,
+                )
+            });
+            out.push(crate::text::PageChar { ch, rect });
+        }
+        Ok(out)
+    }
+
     /// Gesamter Text einer Seite (für Tests und Diagnose).
     pub fn page_text(&self, id: &AssetId, page: u32) -> Result<String> {
         let doc = self.doc(id)?;

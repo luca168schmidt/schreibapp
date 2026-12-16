@@ -116,3 +116,36 @@ fn note_embedded_in_host_file_does_not_contain_it_twice() {
         "ohne Host nicht ladbar"
     );
 }
+
+#[test]
+fn old_files_have_no_markups_and_markups_survive_saving() {
+    use ink_core::annot::{self, AnnotationKind, MarkupKind};
+    let doc = ink_format::load(&fixture("format-v3.snote")).unwrap();
+    // Alte Datei: nur das Lesezeichen (Seitentitel), keine Markierungen.
+    let list = annot::collect(&doc);
+    assert!(
+        list.iter()
+            .all(|a| !matches!(a.kind, AnnotationKind::Markup(_)))
+    );
+    assert!(list.iter().any(|a| a.kind == AnnotationKind::Bookmark));
+
+    let mut doc = sample::handwriting(1, 5, 30);
+    let strokes = annot::markup_strokes(
+        MarkupKind::Squiggly,
+        &[[10.0, 10.0, 120.0, 22.0], [10.0, 26.0, 60.0, 38.0]],
+        ink_core::Rgba::rgb(200, 0, 0),
+        "zwei Zeilen",
+    );
+    for s in strokes {
+        doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+    }
+    let bytes = ink_format::to_bytes(&doc, None).unwrap();
+    let (back, _) = ink_format::read_marked_from(Cursor::new(&bytes)).unwrap();
+    assert_eq!(back.pages, doc.pages);
+    let marks: Vec<_> = annot::collect(&back)
+        .into_iter()
+        .filter(|a| a.kind == AnnotationKind::Markup(MarkupKind::Squiggly))
+        .collect();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].text, "zwei Zeilen");
+}

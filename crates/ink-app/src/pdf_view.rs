@@ -55,7 +55,12 @@ pub enum PdfNotice {
     Exported(std::path::PathBuf),
     /// Vorschaubild für die Bibliothek.
     Thumbnail(std::path::PathBuf, Result<ink_pdf::Thumbnail, String>),
+    /// Bereich einer Seite als Bild (Geste „Bereich kopieren“).
+    Area(Result<ink_pdf::Thumbnail, String>),
 }
+
+/// Zeichen einer PDF-Seite (Asset, Seite im PDF).
+type PageTextKey = (AssetId, u32);
 
 struct TileCtx {
     screen: Rect,
@@ -83,6 +88,9 @@ pub struct PdfView {
     pub hits: Vec<DocHit>,
     pub hit_cursor: usize,
     pub searching: bool,
+    /// Zeichen mit Boxen je PDF-Seite (Textauswahl, Markieren), einmal geholt.
+    page_texts: HashMap<PageTextKey, std::sync::Arc<Vec<ink_pdf::text::PageChar>>>,
+    text_requested: HashSet<PageTextKey>,
 }
 
 impl PdfView {
@@ -111,6 +119,8 @@ impl PdfView {
             hits: Vec::new(),
             hit_cursor: 0,
             searching: false,
+            page_texts: HashMap::new(),
+            text_requested: HashSet::new(),
         }
     }
 
@@ -214,6 +224,19 @@ impl PdfView {
                 ServiceEvent::Thumbnail { file, result } => {
                     notices.push(PdfNotice::Thumbnail(file, result));
                 }
+                ServiceEvent::PageText {
+                    asset,
+                    page,
+                    result,
+                } => {
+                    let chars = result.unwrap_or_else(|e| {
+                        tracing::warn!("PDF-Text nicht lesbar: {e}");
+                        Vec::new()
+                    });
+                    self.page_texts
+                        .insert((asset, page), std::sync::Arc::new(chars));
+                }
+                ServiceEvent::Area { result } => notices.push(PdfNotice::Area(result)),
             }
         }
         notices
@@ -374,6 +397,44 @@ impl PdfView {
         s.export(doc, kind, path).map_err(|e| e.to_string())?;
         self.exporting += 1;
         Ok(())
+    }
+
+    /// Zeichen der PDF-Seite hinter der Dokumentseite `page`; fordert sie
+    /// beim ersten Mal im Hintergrund an (`None`, solange sie unterwegs sind
+    /// oder die Seite kein PDF zeigt). Billig genug für jeden Frame.
+    pub fn page_chars(
+        &mut self,
+        doc: &Document,
+        page: usize,
+    ) -> Option<std::sync::Arc<Vec<ink_pdf::text::PageChar>>> {
+        let (id, pdf_page) = doc.pages.get(page)?.background.pdf()?;
+        let key = (id.clone(), pdf_page);
+        if let Some(t) = self.page_texts.get(&key) {
+            return Some(std::sync::Arc::clone(t));
+        }
+        if !self.text_requested.contains(&key)
+            && let Some(asset) = doc.assets.get(id)
+            && let Some(s) = &self.service
+        {
+            self.text_requested.insert(key.clone());
+            if let Err(e) = s.page_text(asset.clone(), pdf_page) {
+                tracing::warn!("PDF-Text nicht angefordert: {e}");
+            }
+        }
+        None
+    }
+
+    /// Bereich `rect` (Seitenpunkte) der Seite `page` im Hintergrund als Bild
+    /// rendern (Antwort: `PdfNotice::Area`).
+    pub fn render_area(
+        &self,
+        doc: Document,
+        page: usize,
+        rect: [f32; 4],
+        max_px: u32,
+    ) -> Result<(), String> {
+        let s = self.service.as_ref().ok_or_else(|| self.why())?;
+        s.area(doc, page, rect, max_px).map_err(|e| e.to_string())
     }
 
     /// Suche in allen PDFs des Dokuments starten.

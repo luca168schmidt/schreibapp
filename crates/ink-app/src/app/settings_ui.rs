@@ -173,6 +173,16 @@ impl SchreibApp {
                     touch_menu_options(self, ui);
                     ui.add_space(10.0);
 
+                    ui.label(egui::RichText::new("PDF").strong());
+                    if ui
+                        .checkbox(&mut self.settings.pdf_gestures, super::pdf_gesture::TOGGLE_LABEL)
+                        .changed()
+                    {
+                        self.settings_changed();
+                    }
+                    ui.weak(super::pdf_gesture::TOGGLE_HELP);
+                    ui.add_space(10.0);
+
                     if cfg!(windows) {
                         ui.label(egui::RichText::new("Bildschirmausschnitt").strong());
                         if ui

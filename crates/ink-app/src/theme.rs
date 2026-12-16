@@ -322,6 +322,8 @@ pub(crate) enum Icon {
     Tape,
     /// Bildschirmausschnitt (gestrichelter Rahmen mit Ecke).
     Snip,
+    /// PDF-Text auswählen und markieren (Zeilen, eine markiert, Textcursor).
+    PdfText,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -604,6 +606,38 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                     pos2(c.x + w * 0.19, c.y + w * 0.36),
                     pos2(c.x + w * 0.24, top),
                 ],
+                s,
+            );
+        }
+        Icon::PdfText => {
+            let x0 = c.x - w * 0.34;
+            let x1 = c.x + w * 0.14;
+            for (i, dy) in [-0.22_f32, 0.0, 0.22].into_iter().enumerate() {
+                let y = c.y + w * dy;
+                if i == 1 {
+                    painter.rect_filled(
+                        Rect::from_min_max(
+                            pos2(x0 - w * 0.04, y - w * 0.09),
+                            pos2(x1 + w * 0.04, y + w * 0.09),
+                        ),
+                        1.0,
+                        color.gamma_multiply(0.3),
+                    );
+                }
+                let end = if i == 2 { c.x - w * 0.06 } else { x1 };
+                line(painter, &[pos2(x0, y), pos2(end, y)], s);
+            }
+            let bx = c.x + w * 0.3;
+            let (t, b) = (c.y - w * 0.3, c.y + w * 0.3);
+            line(painter, &[pos2(bx, t), pos2(bx, b)], s);
+            line(
+                painter,
+                &[pos2(bx - w * 0.08, t), pos2(bx + w * 0.08, t)],
+                s,
+            );
+            line(
+                painter,
+                &[pos2(bx - w * 0.08, b), pos2(bx + w * 0.08, b)],
                 s,
             );
         }

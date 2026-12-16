@@ -1,6 +1,7 @@
 //! Hauptfenster der Schreibapp.
 
 mod aids;
+mod annot_list;
 mod barrel;
 mod buttons_ui;
 mod callout;
@@ -14,6 +15,9 @@ mod measure;
 mod menus;
 mod palette;
 mod palette_file;
+mod pdf_gesture;
+pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
+mod pdf_text;
 mod pipette;
 mod ruler;
 mod settings_ui;
@@ -367,6 +371,10 @@ pub struct SchreibApp {
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
+    /// Textauswahl im PDF (Werkzeug „PDF-Text“).
+    pub(crate) pdf_text: pdf_text::PdfTextState,
+    /// Annotationsliste in der Seitenleiste.
+    pub(crate) annot_list: annot_list::AnnotList,
     /// Präsentationsmodus aktiv.
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
@@ -508,6 +516,8 @@ impl SchreibApp {
             stickers: stickers::StickerShelf::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
+            pdf_text: pdf_text::PdfTextState::default(),
+            annot_list: annot_list::AnnotList::default(),
             presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
@@ -1685,6 +1695,17 @@ impl SchreibApp {
             return;
         }
 
+        // Gesten am PDF (Unterstreichen/Einkreisen = markieren, Rechteck/L = Bereich kopieren).
+        if !snapped
+            && self.settings.pdf_gestures
+            && active.stroke.style.pen != ink_core::PenKind::Highlighter
+        {
+            let pts: Vec<(f32, f32)> = active.stroke.points.iter().map(|p| (p.x, p.y)).collect();
+            if self.pdf_gesture(active.page, &pts) {
+                return;
+            }
+        }
+
         let Some(page) = self.tab.doc.pages.get_mut(active.page) else {
             return;
         };
@@ -1909,6 +1930,16 @@ impl SchreibApp {
                         self.text_down(canvas_rect, slots, screen);
                         continue;
                     }
+                    if !s.eraser && self.settings.tool == Tool::PdfText {
+                        self.pdf_text_down(
+                            canvas_rect,
+                            slots,
+                            screen,
+                            InputSource::NativePen,
+                            s.pointer_id,
+                        );
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Lasso {
                         self.lasso_down(
                             canvas_rect,
@@ -1949,6 +1980,14 @@ impl SchreibApp {
                             self.ruler_move(canvas_rect, screen);
                         } else {
                             self.ruler_up();
+                        }
+                        continue;
+                    }
+                    if self.pdf_text_dragging(InputSource::NativePen, s.pointer_id) {
+                        if s.phase == PenPhase::Move {
+                            self.pdf_text_move(canvas_rect, slots, screen);
+                        } else {
+                            self.pdf_text_up();
                         }
                         continue;
                     }
@@ -2136,6 +2175,10 @@ impl SchreibApp {
                             self.text_down(canvas_rect, slots, pos);
                             continue;
                         }
+                        if self.settings.tool == Tool::PdfText {
+                            self.pdf_text_down(canvas_rect, slots, pos, InputSource::Pointer, 0);
+                            continue;
+                        }
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
                         {
                             if self.wants_erase(false) {
@@ -2172,6 +2215,8 @@ impl SchreibApp {
                         self.ruler_up();
                     } else if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
+                    } else if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_up();
                     }
                 }
                 egui::Event::PointerButton {
@@ -2186,6 +2231,10 @@ impl SchreibApp {
                 egui::Event::PointerMoved(pos) => {
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_move(canvas_rect, pos);
+                        continue;
+                    }
+                    if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_move(canvas_rect, slots, pos);
                         continue;
                     }
                     if self.ruler_dragging(InputSource::Pointer, 0) {
@@ -2226,6 +2275,9 @@ impl SchreibApp {
                 egui::Event::PointerGone => {
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
+                    }
+                    if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_up();
                     }
                     if self
                         .lasso
@@ -2518,6 +2570,7 @@ impl SchreibApp {
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
+        self.pdf_text_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {
@@ -2935,6 +2988,7 @@ impl eframe::App for SchreibApp {
             match n {
                 crate::pdf_view::PdfNotice::Info(m) => self.set_status(m, false),
                 crate::pdf_view::PdfNotice::Error(m) => self.set_status(m, true),
+                crate::pdf_view::PdfNotice::Area(result) => self.area_ready(result),
                 crate::pdf_view::PdfNotice::Thumbnail(file, result) => {
                     self.library.thumbnail_ready(&ctx, &file, result);
                 }

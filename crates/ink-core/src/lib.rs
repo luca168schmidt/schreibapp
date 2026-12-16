@@ -3,6 +3,7 @@
 //! Diese Crate kennt weder GUI noch GPU noch Dateisystem und ist dadurch
 //! vollständig mit Unit-Tests abdeckbar.
 
+pub mod annot;
 pub mod asset;
 pub mod calc;
 pub mod circuit;
@@ -24,10 +25,10 @@ pub mod scribble;
 pub mod selection;
 pub mod shapes;
 pub mod smoothing;
-pub mod tip;
 pub mod stroke;
 pub mod templates;
 pub mod tessellate;
+pub mod tip;
 
 pub use color::Rgba;
 pub use document::{Document, Item, Layer, Page, PageSize, SharedPage};

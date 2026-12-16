@@ -211,6 +211,9 @@ struct ExtraData {
     group: Option<ItemId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// Markierter PDF-Text (siehe `annot`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    markup: Option<crate::annot::TextMarkup>,
 }
 
 impl ItemExtra {
@@ -226,7 +229,7 @@ impl ItemExtra {
     pub fn is_empty(&self) -> bool {
         self.0
             .as_ref()
-            .is_none_or(|d| d.group.is_none() && d.link.is_none())
+            .is_none_or(|d| d.group.is_none() && d.link.is_none() && d.markup.is_none())
     }
 
     #[must_use]
@@ -246,6 +249,17 @@ impl ItemExtra {
 
     pub fn set_link(&mut self, link: Option<String>) {
         self.0.get_or_insert_with(Box::default).link = link;
+        self.normalize();
+    }
+
+    /// Markierter PDF-Text (Markieren, Unterstreichen …), falls der Strich einer ist.
+    #[must_use]
+    pub fn markup(&self) -> Option<&crate::annot::TextMarkup> {
+        self.0.as_ref().and_then(|d| d.markup.as_ref())
+    }
+
+    pub fn set_markup(&mut self, markup: Option<crate::annot::TextMarkup>) {
+        self.0.get_or_insert_with(Box::default).markup = markup;
         self.normalize();
     }
 

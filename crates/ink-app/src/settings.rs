@@ -54,6 +54,7 @@ pub struct Settings {
     pub presets: Vec<Preset>,
     pub show_diagnostics: bool,
     /// Aktives Werkzeug (Stift, Radierer, Lasso …).
+    #[serde(serialize_with = "Tool::serialize_saved")]
     pub tool: Tool,
     /// Zuletzt gewählter Radiermodus (gilt auch für die Stift-Rückseite).
     pub eraser_mode: EraserMode,
@@ -157,6 +158,9 @@ pub struct Settings {
     /// Mit Win+Umschalt+S (oder dem Stiftknopf) kopierte Ausschnitte beim
     /// Zurückkehren in die App automatisch einfügen.
     pub snip_from_clipboard: bool,
+    /// Gesten am PDF: Text unterstreichen/einkreisen = markieren, Rechteck
+    /// oder L = Bereich als Bild kopieren (siehe `app/pdf_gesture.rs`).
+    pub pdf_gestures: bool,
     /// Finger: Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen.
     pub touch_tap_gestures: bool,
     /// Stift setzt neben einem offenen Menü auf: Menü schließen und den Strich
@@ -259,6 +263,17 @@ pub enum Tool {
     Text,
     /// Laserpointer: leuchtende Spur, die verblasst (wird nicht gespeichert).
     Laser,
+    /// Text im PDF auswählen (kopieren, markieren …). Wird als Stift
+    /// gespeichert, damit ältere Versionen die Einstellungen lesen können.
+    PdfText,
+}
+
+impl Tool {
+    /// Speichern: `PdfText` gilt nur für die Sitzung und wird als Stift geschrieben.
+    fn serialize_saved<S: serde::Serializer>(t: &Self, s: S) -> Result<S::Ok, S::Error> {
+        let t = if *t == Self::PdfText { Self::Pen } else { *t };
+        t.serialize(s)
+    }
 }
 
 /// Wie der Radierer-Kreis angezeigt wird.
@@ -353,6 +368,7 @@ impl Default for Settings {
             buttons: crate::buttons::ButtonBindings::default(),
             buttons_rev: crate::buttons::BUTTONS_REV,
             snip_from_clipboard: true,
+            pdf_gestures: false,
             touch_tap_gestures: true,
             menu_outside_draws: true,
             touch_menu_quick: crate::touch_actions::default_quick(),
@@ -741,6 +757,24 @@ mod tests {
         let again = Settings::load(&path);
         assert_eq!(again.preview, PreviewMode::Overlay);
         assert_eq!(again.predict_ms, 10.0);
+    }
+
+    #[test]
+    fn pdf_text_tool_is_saved_as_pen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let s = Settings {
+            tool: Tool::PdfText,
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).tool, Tool::Pen);
+        let lasso = Settings {
+            tool: Tool::Lasso,
+            ..Default::default()
+        };
+        lasso.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).tool, Tool::Lasso);
     }
 
     #[test]
