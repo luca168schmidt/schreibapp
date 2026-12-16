@@ -148,6 +148,7 @@ impl Change {
         doc.pages
             .iter_mut()
             .find(|p| p.id == id)
+            .map(|p| &mut **p)
             .ok_or(HistoryError::PageNotFound(id))
     }
 
@@ -160,7 +161,7 @@ impl Change {
                 if *at > doc.pages.len() {
                     return Err(HistoryError::OutOfRange);
                 }
-                doc.pages.insert(*at, (**page).clone());
+                doc.pages.insert(*at, (**page).clone().into());
                 return Ok(());
             }
             Self::RemovePage { at, page } => {
@@ -510,7 +511,7 @@ mod tests {
     fn page_operations_undo_redo() {
         use crate::paper::{PaperKind, PaperTemplate};
         let mut doc = Document::default();
-        doc.pages.push(Page::default());
+        doc.pages.push(Page::default().into());
         let before = doc.clone();
         let extra = Page::default();
         let first = doc.pages[0].id;
@@ -549,7 +550,7 @@ mod tests {
         assert_eq!(doc, after);
 
         // Seite entfernen und wiederherstellen.
-        let page = Box::new(doc.pages[1].clone());
+        let page = Box::new((*doc.pages[1]).clone());
         h.execute(
             &mut doc,
             Transaction::new(vec![Change::RemovePage { at: 1, page }]),

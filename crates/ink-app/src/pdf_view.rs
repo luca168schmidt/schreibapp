@@ -476,9 +476,9 @@ mod tests {
             paper: PaperTemplate::blank(),
         };
         doc.pages[0].background = pdf(0);
-        doc.pages.push(Page::default());
-        doc.pages.push(Page::new(PageSize::A4, pdf(1)));
-        doc.pages.push(Page::new(PageSize::A4, pdf(1)));
+        doc.pages.push(Page::default().into());
+        doc.pages.push(Page::new(PageSize::A4, pdf(1)).into());
+        doc.pages.push(Page::new(PageSize::A4, pdf(1)).into());
         let hits = vec![(
             id.clone(),
             SearchHit {

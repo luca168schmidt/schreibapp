@@ -33,7 +33,7 @@ pub fn insert_blank(doc: &Document, at: usize) -> Transaction {
     let like = doc.pages.get(at.saturating_sub(1)).or(doc.pages.first());
     Transaction::new(vec![Change::InsertPage {
         at,
-        page: Box::new(blank_like(like)),
+        page: Box::new(blank_like(like.map(|p| &**p))),
     }])
 }
 
@@ -70,7 +70,7 @@ pub fn delete_at(doc: &Document, index: usize) -> Option<Transaction> {
     let page = doc.pages.get(index)?;
     Some(Transaction::new(vec![Change::RemovePage {
         at: index,
-        page: Box::new(page.clone()),
+        page: Box::new((**page).clone()),
     }]))
 }
 
@@ -101,7 +101,7 @@ pub fn delete_many(doc: &Document, indices: &[usize]) -> Option<Transaction> {
         .filter_map(|&i| {
             Some(Change::RemovePage {
                 at: i,
-                page: Box::new(doc.pages.get(i)?.clone()),
+                page: Box::new((**doc.pages.get(i)?).clone()),
             })
         })
         .collect();
@@ -166,7 +166,7 @@ impl PageClipboard {
     pub fn copy(doc: &Document, indices: &[usize]) -> Self {
         let pages: Vec<Page> = normalized(doc, indices)
             .into_iter()
-            .filter_map(|i| doc.pages.get(i).cloned())
+            .filter_map(|i| doc.pages.get(i).map(|p| (**p).clone()))
             .collect();
         let mut ids = std::collections::HashSet::new();
         for p in &pages {
@@ -354,7 +354,10 @@ pub fn toggle_mark(
     pages: &[usize],
     mark: crate::document::PageMark,
 ) -> Option<Transaction> {
-    let targets: Vec<&Page> = pages.iter().filter_map(|&i| doc.pages.get(i)).collect();
+    let targets: Vec<&Page> = pages
+        .iter()
+        .filter_map(|&i| doc.pages.get(i).map(|p| &**p))
+        .collect();
     let all = !targets.is_empty() && targets.iter().all(|p| p.marks.contains(&mark));
     let changes: Vec<Change> = targets
         .into_iter()
@@ -429,8 +432,8 @@ mod tests {
         s.push(StrokePoint::new(20.0, 900.0, 0.5), 0.0);
         d.pages[0].active_layer_mut().items.push(Item::Stroke(s));
         d.pages[0].background = Background::Paper(PaperTemplate::of_kind(PaperKind::Lined));
-        d.pages.push(Page::default());
-        d.pages.push(Page::default());
+        d.pages.push(Page::default().into());
+        d.pages.push(Page::default().into());
         d
     }
 
@@ -616,7 +619,7 @@ mod tests {
     fn delete_and_duplicate_many_in_one_undo_step() {
         let mut d = doc3();
         let mut h = History::default();
-        d.pages.push(Page::default());
+        d.pages.push(Page::default().into());
         let ids: Vec<_> = d.pages.iter().map(|p| p.id).collect();
         // Duplizieren von 0 und 2 → Kopien hinter Seite 2, in Reihenfolge.
         run(&mut d, &mut h, |d| duplicate_many(d, &[2, 0, 2]).unwrap());
@@ -722,7 +725,7 @@ mod tests {
 
         let mut b = Document::default();
         if b.pages.is_empty() {
-            b.pages.push(Page::default());
+            b.pages.push(Page::default().into());
         }
         let mut h = History::default();
         let tx = clip.paste(&mut b, 99);

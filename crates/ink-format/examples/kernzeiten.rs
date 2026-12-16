@@ -27,7 +27,7 @@ fn main() {
     let page = &doc.pages[0];
 
     ms("Dokument klonen (Autosave-Vorbereitung)", 10, || doc.clone());
-    ms("Seite klonen", 50, || page.clone());
+    ms("Seite tief kopieren", 50, || ink_core::Page::clone(page));
     let copy = doc.clone();
     ms("Alle Seiten vergleichen (unverändert)", 10, || {
         doc.pages.iter().zip(&copy.pages).filter(|(a, b)| a == b).count()

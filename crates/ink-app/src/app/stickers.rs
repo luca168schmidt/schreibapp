@@ -82,7 +82,7 @@ pub(crate) fn build_document(items: &[Item], assets: &[Asset]) -> Option<Documen
     page.active_layer_mut()
         .items
         .extend(items.iter().map(|it| it.transformed(&shift)));
-    doc.pages = vec![page];
+    doc.pages = vec![page.into()];
     for a in assets {
         doc.add_asset(a.clone());
     }

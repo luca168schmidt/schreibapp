@@ -640,7 +640,7 @@ impl SchreibApp {
         if replace_blank && let Some(blank) = self.tab.doc.pages.first() {
             changes.push(Change::RemovePage {
                 at: n,
-                page: Box::new(blank.clone()),
+                page: Box::new((**blank).clone()),
             });
         }
         self.apply(Transaction::new(changes), "PDF importieren");

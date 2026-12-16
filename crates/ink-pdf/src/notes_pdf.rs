@@ -75,7 +75,7 @@ pub fn document_for_pdf(
             for (k, l) in p.layers.iter_mut().enumerate() {
                 l.id = LayerId::derived(&seed(&aid, &format!("layer{k}"), i));
             }
-            p
+            p.into()
         })
         .collect();
     doc.add_asset(asset);

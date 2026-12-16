@@ -591,7 +591,7 @@ mod tests {
     fn doc_with(items: Vec<Item>) -> Document {
         let mut doc = Document::default();
         if doc.pages.is_empty() {
-            doc.pages.push(Page::default());
+            doc.pages.push(Page::default().into());
         }
         doc.pages[0].active_layer_mut().items = items;
         doc

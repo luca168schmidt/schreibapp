@@ -196,7 +196,7 @@ mod tests {
     fn pages_stack_vertically_and_hit() {
         let mut doc = Document::new("t");
         doc.pages
-            .push(Page::new(PageSize::A5, Background::default()));
+            .push(Page::new(PageSize::A5, Background::default()).into());
         let slots = layout_pages(&doc);
         assert_eq!(slots.len(), 2);
         assert!(slots[1].rect.min.y > slots[0].rect.max.y);

@@ -1216,7 +1216,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
 pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
-        let strokes: usize = app.tab.doc.pages.iter().map(ink_core::Page::item_count).sum();
+        let strokes: usize = app.tab.doc.pages.iter().map(|p| p.item_count()).sum();
         ui.label(format!(
             "{} Seite(n), {strokes} Striche",
             app.tab.doc.pages.len()

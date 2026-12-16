@@ -89,7 +89,7 @@ pub fn handwriting(pages: usize, strokes: usize, points: usize) -> Document {
                 .items
                 .push(Item::Stroke(stroke_at(x, y, n, seed)));
         }
-        doc.pages.push(page);
+        doc.pages.push(page.into());
     }
     doc
 }

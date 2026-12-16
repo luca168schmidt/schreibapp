@@ -118,7 +118,7 @@ fn export_keeps_pdf_text_and_draws_vector_strokes() {
     let src = asset(ink_pdf::sample_pdf(&["Original"], false).unwrap());
     let mut doc = Document::new("Test");
     let id = doc.add_asset(src.clone());
-    doc.pages[0] = Page::new(
+    *doc.pages[0] = Page::new(
         PageSize::from_dimensions(595.0, 842.0),
         Background::Pdf {
             asset: id,
@@ -142,7 +142,7 @@ fn export_keeps_pdf_text_and_draws_vector_strokes() {
         Rgba::rgb(200, 0, 0),
         8.0,
     ));
-    doc.pages.push(grid);
+    doc.pages.push(grid.into());
 
     let bytes = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
     let out = asset(bytes);
@@ -183,7 +183,7 @@ fn export_on_rotated_page_lands_where_drawn() {
     assert!(w > h, "gedrehte Seite ist quer: {w}×{h}");
     let mut doc = Document::new("Gedreht");
     let id = doc.add_asset(src);
-    doc.pages[0] = Page::new(
+    *doc.pages[0] = Page::new(
         PageSize::from_dimensions(w, h),
         Background::Pdf {
             asset: id,

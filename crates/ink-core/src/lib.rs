@@ -29,7 +29,7 @@ pub mod templates;
 pub mod tessellate;
 
 pub use color::Rgba;
-pub use document::{Document, Item, Layer, Page, PageSize};
+pub use document::{Document, Item, Layer, Page, PageSize, SharedPage};
 pub use geom::{Point, Rect};
 pub use id::{ItemId, PageId};
 pub use paper::{Background, PaperKind, PaperTemplate};

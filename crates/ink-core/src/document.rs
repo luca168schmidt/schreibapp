@@ -652,11 +652,69 @@ impl Page {
     }
 }
 
+/// Seite mit Copy-on-write: Kopien des Dokuments (Autosave, Export) teilen
+/// sich unveränderte Seiten, statt alle Striche zu kopieren. Lesen geht wie
+/// bei einer normalen Seite; der erste Schreibzugriff auf eine geteilte Seite
+/// kopiert nur diese eine Seite (`Arc::make_mut`).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SharedPage(std::sync::Arc<Page>);
+
+impl SharedPage {
+    /// Die Seite als Wert (kopiert nur, wenn sie geteilt ist).
+    #[must_use]
+    pub fn into_inner(self) -> Page {
+        std::sync::Arc::unwrap_or_clone(self.0)
+    }
+
+    /// Teilen sich beide dieselben Daten (ohne Kopie)?
+    #[must_use]
+    pub fn ptr_eq(a: &Self, b: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&a.0, &b.0)
+    }
+}
+
+impl From<Page> for SharedPage {
+    fn from(p: Page) -> Self {
+        Self(std::sync::Arc::new(p))
+    }
+}
+
+impl std::ops::Deref for SharedPage {
+    type Target = Page;
+    fn deref(&self) -> &Page {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for SharedPage {
+    fn deref_mut(&mut self) -> &mut Page {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
+impl PartialEq<Page> for SharedPage {
+    fn eq(&self, other: &Page) -> bool {
+        *self.0 == *other
+    }
+}
+
+impl Serialize for SharedPage {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for SharedPage {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Page::deserialize(d).map(Self::from)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Document {
     pub id: DocumentId,
     pub title: String,
-    pub pages: Vec<Page>,
+    pub pages: Vec<SharedPage>,
     /// Eingebettete Dateien (PDFs); werden separat gespeichert.
     #[serde(skip)]
     pub assets: crate::asset::AssetTable,
@@ -675,7 +733,7 @@ impl Document {
         Self {
             id: DocumentId::new(),
             title: title.into(),
-            pages: vec![Page::default()],
+            pages: vec![Page::default().into()],
             assets: crate::asset::AssetTable::new(),
         }
     }
@@ -803,5 +861,27 @@ mod tests {
             )));
         let used: Vec<_> = doc.used_assets().iter().map(|a| a.id.clone()).collect();
         assert_eq!(used, vec![id]);
+    }
+
+    #[test]
+    fn document_copies_share_pages_until_written() {
+        let mut doc = Document::default();
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(1.0, 1.0, 1.0), 0.0);
+        doc.pages[0].active_layer_mut().items.push(Item::Stroke(s));
+        doc.pages.push(Page::default().into());
+        // Schnappschuss fürs Speichern: teilt alle Seiten.
+        let snapshot = doc.clone();
+        assert!(SharedPage::ptr_eq(&doc.pages[0], &snapshot.pages[0]));
+        // Schreiben kopiert nur die betroffene Seite; der Schnappschuss bleibt unverändert.
+        doc.pages[0].layers[0].items.clear();
+        assert!(!SharedPage::ptr_eq(&doc.pages[0], &snapshot.pages[0]));
+        assert!(SharedPage::ptr_eq(&doc.pages[1], &snapshot.pages[1]));
+        assert_eq!(snapshot.pages[0].item_count(), 1);
+        assert_eq!(doc.pages[0].item_count(), 0);
+        // Serialisiert wie eine normale Seite.
+        let json = serde_json::to_string(&snapshot.pages[0]).unwrap();
+        let back: Page = serde_json::from_str(&json).unwrap();
+        assert_eq!(snapshot.pages[0], back);
     }
 }

@@ -505,7 +505,7 @@ fn read_full<R: Read + Seek>(
         Document {
             id: meta.id,
             title: meta.title,
-            pages,
+            pages: pages.into_iter().map(Into::into).collect(),
             assets,
         },
         manifest.saved_by,
@@ -641,7 +641,7 @@ mod tests {
             visible: false,
             ..Default::default()
         });
-        doc.pages.push(second);
+        doc.pages.push(second.into());
         doc
     }
 
@@ -814,7 +814,7 @@ mod tests {
         s.push(StrokePoint::new(10.0, 2000.0, 0.5), 0.0);
         s.push(StrokePoint::new(50.0, 2010.0, 0.5), 0.0);
         page.active_layer_mut().items.push(Item::Stroke(s));
-        doc.pages.push(page);
+        doc.pages.push(page.into());
         let back = roundtrip(&doc);
         assert_eq!(back, doc);
         assert_eq!(

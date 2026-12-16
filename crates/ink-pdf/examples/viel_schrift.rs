@@ -56,7 +56,7 @@ fn strokes(p: &Page) -> Vec<&Stroke> {
 
 fn main() {
     let mut doc = Document::new("Viel Schrift");
-    doc.pages = (0..PAGES).map(|_| page()).collect();
+    doc.pages = (0..PAGES).map(|_| page().into()).collect();
     let real: usize = doc
         .pages
         .iter()
