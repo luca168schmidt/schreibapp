@@ -124,3 +124,10 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Auf der Auswahl: Kopieren, Ausschneiden, Duplizieren, Löschen, Farbe (Favoriten), Strich dünner/dicker (×1/1,4 bzw. ×1,4, nur Striche), In den Vordergrund/Hintergrund, Als Sticker speichern. Auf einem einzelnen Strich/Objekt ohne Auswahl wird dieses ausgewählt und dasselbe Menü gezeigt (oberstes Element, 8 pt Toleranz). Auf leerer Fläche: Einfügen, Bild einfügen, Textfeld an der Druckstelle, Bildschirmausschnitt.
 - z-Reihenfolge gab es noch nicht: `selection::reorder_items` verschiebt die Auswahl je Ebene ans Ende (vorne) bzw. an den Anfang (hinten), Reihenfolge innerhalb der Auswahl bleibt, IDs bleiben (Netz-Cache), ein Undo-Schritt (Ebene ersetzen). Strichstärke über `selection::scale_stroke_widths`.
 - Menü in der Popover-Optik der Werkzeugleiste (`theme::float_frame`, Radien/Schatten aus `theme.rs`), Zeilen 44 px, neben dem Finger zur Bildmitte hin (nicht darunter). Schließt bei Auswahl eines Punkts, Tipp/Klick daneben (ohne dabei die Auswahl aufzuheben), Esc oder Stiftstrich. Solange es offen ist, bedient der Stift es wie eine Maus (Capture aus).
+
+## Menüs schließen bei Tippen außerhalb (16.12., Lucas Vorgabe)
+
+- Der Stift wird im Capture-Rechteck nativ verbraucht, egui sieht ihn dort nicht. Deshalb bleibt der Capture auch bei offenem Menü (Popover, Farbwähler, Fingermenü) an; die Flächen aller sichtbaren schwebenden egui-Ebenen über der Schreibfläche werden als **Aussparungen** übergeben (`PenInput::set_capture_holes`, +2 pt Rand). Im Menü bedient der Stift die Oberfläche wie eine Maus, daneben kommt das Aufsetzen nativ an.
+- Natives Aufsetzen bei offenem Menü: `Popup::close_all` + Fingermenü zu, dann je nach Einstellung „Neben einem offenen Menü gleich schreiben“ (Standard an) normal weiter (Strich ohne Verlust des ersten Punkts) oder Strich verwerfen. Reine Entscheidung in `app/menus.rs`.
+- Dialogfenster (Vorlagen, Einstellungen, Befehlspalette) schalten den Capture weiterhin ganz ab.
+- Änderungen in Menüs wirken sofort (Farbe, Dicke …) und bleiben beim Schließen erhalten. Finger/Maus daneben und Esc schließen wie bisher über egui.

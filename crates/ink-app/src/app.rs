@@ -7,6 +7,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod menus;
 mod palette;
 mod pipette;
 mod ruler;
@@ -1725,6 +1726,14 @@ impl SchreibApp {
         }
     }
 
+    /// Alle offenen Menüs schließen (Popovers, Farbwähler, Fingermenü).
+    /// Ihre Änderungen wirken sofort und bleiben daher erhalten.
+    fn close_all_menus(&mut self, ctx: &egui::Context) {
+        egui::Popup::close_all(ctx);
+        self.close_touch_menu();
+        ctx.request_repaint();
+    }
+
     /// Soll ein Kontakt radieren? Stift-Rückseite oder gewähltes Radierer-Werkzeug.
     fn wants_erase(&self, eraser_tip: bool) -> bool {
         eraser_tip || self.settings.tool == Tool::Eraser
@@ -1735,19 +1744,26 @@ impl SchreibApp {
     fn handle_native_pen(&mut self, ctx: &egui::Context, canvas_rect: Rect, slots: &[PageSlot]) {
         let Some(pen) = &self.pen else { return };
         let ppp = ctx.pixels_per_point();
-        // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
-        let capture = (!ctx.any_popup_open()
-            && self.template_dialog.is_none()
-            && self.settings_dialog.is_none()
-            && self.palette.is_none()
-            && self.touch.menu.is_none())
-        .then_some([
+        // Dialoge bekommen den Stift wie eine Maus. Offene Menüs/Popups über der
+        // Fläche werden aus dem Capture ausgespart (dort bedient der Stift sie),
+        // daneben schreibt er und schließt sie dabei (siehe `menus`).
+        let dialog = self.template_dialog.is_some()
+            || self.settings_dialog.is_some()
+            || self.palette.is_some();
+        let mut menu_open = !dialog && (ctx.any_popup_open() || self.touch.menu.is_some());
+        let capture = (!dialog).then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
             canvas_rect.max.x * ppp,
             canvas_rect.max.y * ppp,
         ]);
         pen.set_capture_rect(capture);
+        if menu_open {
+            let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
+            pen.set_capture_holes(&holes);
+        } else {
+            pen.set_capture_holes(&[]);
+        }
         let samples: Vec<PenSample> = pen.drain().collect();
         for s in samples {
             self.debug.record(s);
@@ -1770,6 +1786,19 @@ impl SchreibApp {
                 PenPhase::Down => {
                     self.commit_stroke();
                     self.end_erase();
+                    // Aufsetzen neben einem offenen Menü schließt es.
+                    match menus::pen_down_outside(menu_open, self.settings.menu_outside_draws) {
+                        menus::PenDownOutside::Normal => {}
+                        menus::PenDownOutside::CloseAndDraw => {
+                            menu_open = false;
+                            self.close_all_menus(ctx);
+                        }
+                        menus::PenDownOutside::CloseOnly => {
+                            menu_open = false;
+                            self.close_all_menus(ctx);
+                            continue;
+                        }
+                    }
                     // Nur das Aufsetzen entscheidet über die Seitentaste.
                     let by_barrel = self.barrel.down(
                         s.pointer_id,

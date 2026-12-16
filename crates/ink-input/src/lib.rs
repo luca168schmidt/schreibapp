@@ -122,6 +122,9 @@ impl PenCursor {
 pub(crate) struct Shared {
     /// Bereich (Client-Pixel: x0, y0, x1, y1), in dem Stift-Kontakte verbraucht werden.
     capture_rect: Mutex<Option<[f32; 4]>>,
+    /// Aussparungen im Capture-Bereich (offene Menüs über der Schreibfläche):
+    /// dort bedient der Stift die Oberfläche wie eine Maus.
+    capture_holes: Mutex<Vec<[f32; 4]>>,
     pen_in_range: AtomicBool,
     cursor: Mutex<PenCursor>,
     /// Neuester Punkt (für eine Vorschau mit der allerneuesten Position).
@@ -135,7 +138,14 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn capture_contains(&self, p: [f32; 2]) -> bool {
         let rect = self.capture_rect.lock().map(|g| *g).unwrap_or(None);
-        rect.is_some_and(|[x0, y0, x1, y1]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1)
+        let inside =
+            |[x0, y0, x1, y1]: [f32; 4]| p[0] >= x0 && p[0] < x1 && p[1] >= y0 && p[1] < y1;
+        rect.is_some_and(inside)
+            && !self
+                .capture_holes
+                .lock()
+                .map(|h| h.iter().copied().any(inside))
+                .unwrap_or(false)
     }
 
     pub(crate) fn set_in_range(&self, v: bool) {
@@ -202,6 +212,17 @@ impl PenInput {
     pub fn set_capture_rect(&self, rect: Option<[f32; 4]>) {
         if let Ok(mut g) = self.shared.capture_rect.lock() {
             *g = rect;
+        }
+    }
+
+    /// Bereiche im Capture-Rechteck (Client-Pixel), in denen Stift-Kontakte
+    /// trotzdem zur UI gehen, z. B. offene Menüs über der Schreibfläche.
+    pub fn set_capture_holes(&self, holes: &[[f32; 4]]) {
+        if let Ok(mut g) = self.shared.capture_holes.lock()
+            && g.as_slice() != holes
+        {
+            g.clear();
+            g.extend_from_slice(holes);
         }
     }
 
@@ -278,6 +299,10 @@ mod tests {
         assert!(s.capture_contains([5.0, 5.0]));
         assert!(!s.capture_contains([10.0, 5.0]));
         assert!(!s.capture_contains([-0.1, 5.0]));
+        // Aussparung (offenes Menü): dort geht der Stift zur UI.
+        s.capture_holes.lock().unwrap().push([2.0, 2.0, 4.0, 4.0]);
+        assert!(!s.capture_contains([3.0, 3.0]));
+        assert!(s.capture_contains([5.0, 5.0]));
     }
 
     #[cfg(not(windows))]

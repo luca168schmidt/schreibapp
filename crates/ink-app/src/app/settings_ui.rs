@@ -327,6 +327,12 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = false;
     changed |= ui
         .checkbox(
+            &mut app.settings.menu_outside_draws,
+            "Neben einem offenen Menü gleich schreiben (sonst schließt der Stift nur das Menü)",
+        )
+        .changed();
+    changed |= ui
+        .checkbox(
             &mut app.settings.pen_hover_preview,
             "Stift-Vorschau beim Schweben (Punkt in Strichbreite und Farbe)",
         )
