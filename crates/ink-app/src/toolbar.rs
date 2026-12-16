@@ -180,6 +180,16 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.ensure_stickers();
         }
         popover(&shelf, |ui| sticker_shelf(app, ui));
+        if icon_button(ui, Icon::Snip, false)
+            .on_hover_text(with_key(
+                app,
+                "Bildschirmausschnitt mit dem Snipping Tool – das Bild wird beim Zurückkehren eingefügt",
+                crate::shortcuts::Action::ScreenSnip,
+            ))
+            .clicked()
+        {
+            app.open_snipping_tool();
+        }
         divider(ui);
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
@@ -590,19 +600,6 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         close = true;
         app.insert_image_dialog();
-    }
-    if ui
-        .add(
-            egui::Button::new("Bildschirmausschnitt")
-                .shortcut_text(key_hint(app, crate::shortcuts::Action::ScreenSnip)),
-        )
-        .on_hover_text(
-            "App kurz ausblenden, Bereich des Bildschirms aufziehen und als Bild einfügen",
-        )
-        .clicked()
-    {
-        close = true;
-        app.start_screen_snip(&ctx);
     }
     if ui
         .button("Koordinaten, Funktion, Tabelle, Logik …")

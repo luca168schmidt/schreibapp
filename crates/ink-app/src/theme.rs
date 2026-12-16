@@ -320,6 +320,8 @@ pub(crate) enum Icon {
     StickerAdd,
     Focus,
     Tape,
+    /// Bildschirmausschnitt (gestrichelter Rahmen mit Ecke).
+    Snip,
 }
 
 /// Symbol-Knopf mit Hover-/Auswahl-Hintergrund.
@@ -604,6 +606,28 @@ pub(crate) fn paint(painter: &egui::Painter, r: Rect, icon: Icon, color: Color32
                 ],
                 s,
             );
+        }
+        Icon::Snip => {
+            // Gestrichelter Rahmen: Bereich des Bildschirms aufziehen.
+            let r = Rect::from_center_size(c, vec2(w * 0.66, w * 0.54));
+            let dash = w * 0.11;
+            let edges = [
+                (r.left_top(), r.right_top()),
+                (r.right_top(), r.right_bottom()),
+                (r.right_bottom(), r.left_bottom()),
+                (r.left_bottom(), r.left_top()),
+            ];
+            for (a, b) in edges {
+                let len = a.distance(b);
+                let dir = (b - a) / len.max(0.001);
+                let mut t = 0.0;
+                while t < len {
+                    let e = (t + dash).min(len);
+                    line(painter, &[a + dir * t, a + dir * e], s);
+                    t += dash * 1.8;
+                }
+            }
+            painter.circle_filled(r.right_bottom(), w * 0.09, color);
         }
         Icon::Crop => {
             let a = w * 0.3;

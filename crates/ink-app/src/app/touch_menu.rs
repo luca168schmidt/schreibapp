@@ -360,7 +360,7 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
     let theme_icon = match item {
         MenuItem::Paste => Some(Icon::Paste),
         MenuItem::Text => Some(Icon::Text),
-        MenuItem::Snip => Some(Icon::Crop),
+        MenuItem::Snip => Some(Icon::Snip),
         MenuItem::PageDuplicate | MenuItem::Duplicate => Some(Icon::Duplicate),
         MenuItem::PageDelete | MenuItem::Delete => Some(Icon::Trash),
         MenuItem::Copy => Some(Icon::Copy),
@@ -1289,7 +1289,7 @@ impl SchreibApp {
                     self.select_all_on(i);
                 }
             }
-            MenuItem::Snip => self.start_screen_snip(ctx),
+            MenuItem::Snip => self.open_snipping_tool(),
             MenuItem::PageBefore | MenuItem::PageAfter => {
                 if let Some(i) = page_idx {
                     let at = if item == MenuItem::PageAfter {

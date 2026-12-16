@@ -94,12 +94,12 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Radierer-Rückseite hat Vorrang vor der Seitentaste.
 - Eine per Seitentaste entstandene Auswahl bleibt bestehen und ist mit jedem Werkzeug bedienbar (Ziehen, Skalieren, Drehen, Farbe, Aktionen in der Werkzeugleiste). Aufsetzen außerhalb hebt sie auf und das Werkzeug arbeitet normal.
 
-## Bildschirmausschnitt (16.12., Lucas Vorgabe)
+## Bildschirmausschnitt (16.12. abends, Lucas Fix A1)
 
-- Eigener Ausschnitt ohne Snipping-Tool-Abhängigkeit: Fenster minimieren, 250 ms warten (nicht blockierend, `request_repaint_after`), GDI-Foto (`BitBlt` + `GetDIBits`, Freigabe per Drop-Guard) nur des Monitors, auf dem das Fenster liegt; danach Vollbild mit eingefrorenem, abgedunkeltem Foto, Rechteck aufziehen. Stift bedient in dem Modus nur die Oberfläche (Capture aus, native Samples verworfen). Esc/Rechtsklick/„Abbrechen“ brechen ab; Fensterzustand (maximiert/Vollbild/Position/Größe) wird wiederhergestellt.
-- Eingefügt wird so groß wie auf dem Bildschirm (Pixel → Punkt über die DPI-Skalierung), höchstens 60 % von Seitenbreite/sichtbarer Höhe, in der Mitte des sichtbaren Teils der aktuellen Seite; normales Bild-Item, also Rückgängig/Verschieben/Skalieren wie bei jedem Bild. Kürzel Strg+Umschalt+A (frei belegbar; Strg+Umschalt+S ist „Speichern unter“).
-- Win+Umschalt+S: beim Zurückkommen in die App wird ein neues Bild aus der Zwischenablage eingefügt, wenn sich `GetClipboardSequenceNumber` seit dem Fokusverlust geändert hat. Nicht beim ersten Fokus, nicht doppelt (verarbeiteter Zählerstand), nicht nach eigenem Kopieren (2 s vor Fokusverlust) oder während des eigenen Ausschnitts. Einstellung, Standard an. Kein Hintergrund-Polling der Zwischenablage.
-- Oberer Stiftknopf: kein Code, Windows-Einstellung (Bluetooth & Geräte → Stift & Windows Ink → Verknüpfungen der Stifttaste) auf das Snipping Tool stellen; der Rückweg läuft dann über das automatische Einfügen.
+- Der eigene Ausschnitt (App minimieren, GDI-Foto, Vollbild-Auswahl) ist komplett entfernt: Er ließ die App verschwinden. Stattdessen startet der Knopf neben der Sticker-Ablage (und auf Wunsch ein frei belegbares Kürzel „Snipping Tool öffnen“, standardmäßig ohne Belegung, sowie der Eintrag im Langdruck-Menü) das Windows-Snipping-Tool per `explorer.exe ms-screenclip:`. Die App bleibt offen.
+- Rückweg wie bisher über die Zwischenablage: Beim Zurückkehren wird ein neues Bild an der sichtbaren Stelle der aktuellen Seite eingefügt (volle Auflösung als PNG-Asset, angezeigt so groß wie auf dem Bildschirm), verschieb-/skalierbar, Strg+Z nimmt es zurück. Einstellung „automatisch einfügen“, Standard an.
+- Weil das Snipping Tool die Zwischenablage manchmal erst kurz nach der Rückkehr füllt, sieht die App nach einem eigenen Start bis zu 1,5 s lang nach (alle 100 ms, nur solange sie im Vordergrund ist). Abbrechen im Snipping Tool ändert die Zwischenablage nicht → es passiert nichts.
+- Oberer Stiftknopf: Windows-Einstellung (Bluetooth & Geräte → Stift & Windows Ink → Stiftverknüpfungen) auf Snipping Tool stellen; das Einfügen greift dann genauso.
 
 ## Finger: scrollen und zoomen (16.12., Lucas Vorgabe)
 

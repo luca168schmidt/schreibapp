@@ -394,10 +394,6 @@ pub struct SchreibApp {
     pub(crate) search_input: String,
     /// Suchfeld in der Werkzeugleiste sichtbar.
     pub(crate) search_open: bool,
-    /// Laufender Bildschirmausschnitt.
-    snip: Option<snip::Snip>,
-    /// Win32-Fensterhandle (für das Bildschirmfoto des eigenen Monitors).
-    window_id: Option<isize>,
     /// Fokus/Zwischenablage für das automatische Einfügen von Ausschnitten.
     pub(crate) clip_watch: snip::ClipWatch,
 }
@@ -517,8 +513,6 @@ impl SchreibApp {
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
             search_open: false,
-            snip: None,
-            window_id: ink_input::system::window_id(cc),
             clip_watch: snip::ClipWatch::default(),
         };
         crate::theme::apply(&cc.egui_ctx, &app.settings);
@@ -2772,7 +2766,7 @@ impl SchreibApp {
             Action::Text => self.set_tool(Tool::Text),
             Action::Laser => self.set_tool(Tool::Laser),
             Action::Palette => self.open_palette(),
-            Action::ScreenSnip => self.start_screen_snip(ctx),
+            Action::ScreenSnip => self.open_snipping_tool(),
             Action::Ruler => {
                 if in_note {
                     self.toggle_ruler();
@@ -2833,11 +2827,6 @@ impl eframe::App for SchreibApp {
 
         self.handle_storage_events();
         self.watch_clipboard(&ctx);
-        if self.snip.is_some() {
-            self.snip_frame(ui, &ctx);
-            self.flush_settings(false);
-            return;
-        }
         self.file_dialogs_ui(&ctx);
         if !ctx.input(|i| i.pointer.any_down()) {
             self.finish_background_preview();

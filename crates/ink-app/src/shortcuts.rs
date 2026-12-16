@@ -77,7 +77,7 @@ impl Action {
             Self::Laser => "Laserpointer",
             Self::Ruler => "Lineal ein/aus",
             Self::Palette => "Befehlspalette",
-            Self::ScreenSnip => "Bildschirmausschnitt",
+            Self::ScreenSnip => "Snipping Tool öffnen",
         }
     }
 
@@ -105,8 +105,7 @@ impl Action {
             Self::Laser => None,
             Self::Ruler => plain(Key::R),
             Self::Palette => cmd(Key::K),
-            // Strg+Umschalt+S ist „Speichern unter“; A wie Ausschnitt.
-            Self::ScreenSnip => Some(Binding::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::A)),
+            Self::ScreenSnip => None,
         }
     }
 }
