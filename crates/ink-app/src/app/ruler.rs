@@ -136,14 +136,8 @@ impl SchreibApp {
             DragKind::Rotate => {
                 let v = d - r.center;
                 if v.length() > 1.0 {
-                    let mut a = v.y.atan2(v.x);
-                    // In der Nähe von Vielfachen von 15° einrasten.
-                    let step = 15f32.to_radians();
-                    let snapped = (a / step).round() * step;
-                    if (a - snapped).abs() < 2f32.to_radians() {
-                        a = snapped;
-                    }
-                    r.angle = a;
+                    // In festen Winkelschritten (15°) einrasten.
+                    r.angle = super::snap::snap_angle(v.y.atan2(v.x));
                 }
             }
         }

@@ -45,8 +45,12 @@ pub(super) enum TouchTarget {
     /// Ansicht verschieben und zoomen.
     #[default]
     View,
-    /// Auswahl bewegen: bisherige Gesamtabbildung in Seitenkoordinaten.
-    Selection { total: Affine },
+    /// Auswahl bewegen: bisherige Gesamtabbildung in Seitenkoordinaten und
+    /// Einrasten der Drehung in 15°-Schritten.
+    Selection {
+        total: Affine,
+        rotation: super::snap::RotationSnap,
+    },
 }
 
 /// Zustand der Fingereingabe.
@@ -138,14 +142,15 @@ impl SchreibApp {
                 if on_selection && self.begin_touch_drag(u32::MAX) {
                     self.touch.target = TouchTarget::Selection {
                         total: Affine::IDENTITY,
+                        rotation: super::snap::RotationSnap::default(),
                     };
                 }
             }
             Action::Pan(d) => {
-                if let TouchTarget::Selection { total } = self.touch.target {
+                if let TouchTarget::Selection { total, rotation } = self.touch.target {
                     let z = self.tab.camera.zoom.max(f32::EPSILON);
                     let t = total.then(Affine::translate(Point::new(d.x / z, d.y / z)));
-                    self.touch_drag_selection(t);
+                    self.touch_drag_selection(t, rotation);
                 } else {
                     self.touch_pan(canvas_rect, slots, d);
                 }
@@ -156,11 +161,16 @@ impl SchreibApp {
                 rotation,
                 pan,
             } => {
-                if let TouchTarget::Selection { total } = self.touch.target {
+                if let TouchTarget::Selection {
+                    total,
+                    rotation: mut snap,
+                } = self.touch.target
+                {
+                    let rotation = snap.step(rotation);
                     if let Some(step) =
                         self.pinch_affine(canvas_rect, slots, center, factor, rotation, pan)
                     {
-                        self.touch_drag_selection(total.then(step));
+                        self.touch_drag_selection(total.then(step), snap);
                     }
                 } else {
                     self.touch_pan(canvas_rect, slots, pan);
@@ -211,9 +221,9 @@ impl SchreibApp {
         }
     }
 
-    fn touch_drag_selection(&mut self, total: Affine) {
+    fn touch_drag_selection(&mut self, total: Affine, rotation: super::snap::RotationSnap) {
         self.apply_drag(&total);
-        self.touch.target = TouchTarget::Selection { total };
+        self.touch.target = TouchTarget::Selection { total, rotation };
     }
 
     /// Zwei-Finger-Schritt als Abbildung in Seitenkoordinaten der Auswahl:

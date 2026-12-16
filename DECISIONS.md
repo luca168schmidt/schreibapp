@@ -162,3 +162,6 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 ## Ruckler- und Fehlersuche (16.12., A6)
 - Seiten sind Copy-on-write (`SharedPage` = `Arc<Page>` mit `Deref`/`DerefMut` über `Arc::make_mut`). Kopien des Dokuments fürs Autosave/Export teilen unveränderte Seiten; vorher kostete der Schnappschuss bei 100 vollen Seiten ~33 ms im UI-Thread (spürbarer Hänger alle paar Sekunden). Schreibender Zugriff kopiert nur die betroffene Seite, und nur solange ein Speichervorgang sie noch hält. Dateiformat und Journal unverändert (serialisiert wie `Page`).
 - Durchstreichen-Geste: Überdeckung nach Strichlänge (wie das Lasso seit A2), Schwelle unverändert 50 %.
+
+## Zeichenhilfen und Messen (16.12., B2)
+- Einrasten beim Drehen (`app/snap.rs`): magnetisch auf Vielfache von 15° mit ±3° Fangbereich, dazwischen frei. Gilt für Lasso-Drehen mit dem Stift-Anfasser, Zwei-Finger-Drehen der Auswahl (rohe Drehschritte werden summiert und der eingerastete Gesamtwinkel angewendet, sonst würde jeder kleine Schritt einzeln auf 0 gerastet) und das Lineal. Ersetzt die bisherigen Sonderfälle (Lasso 90°/±4°, Lineal 15°/±2°).

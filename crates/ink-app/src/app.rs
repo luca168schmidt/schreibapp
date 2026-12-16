@@ -12,6 +12,7 @@ mod palette;
 mod pipette;
 mod ruler;
 mod settings_ui;
+mod snap;
 mod snip;
 mod stickers;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
