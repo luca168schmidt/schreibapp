@@ -15,7 +15,7 @@
 //! Original-Striche und die neu entstandenen Teilstücke enthält.
 
 use crate::document::{Item, Layer, Page};
-use crate::eraser::{self, Capsule, EraseResult, EraserMode};
+use crate::eraser::{self, Capsule, EraseResult, EraserFilter, EraserMode};
 use crate::geom::{Point, Rect};
 use crate::history::{Change, Transaction};
 use crate::id::{ItemId, LayerId, PageId};
@@ -47,7 +47,13 @@ impl LayerState {
     }
 
     /// Radiert mit der Kapsel in der Ebene. Gibt das Rechteck des geänderten Bereichs zurück.
-    fn erase(&mut self, layer: &mut Layer, cap: Capsule, mode: EraserMode) -> Option<Rect> {
+    fn erase(
+        &mut self,
+        layer: &mut Layer,
+        cap: Capsule,
+        mode: EraserMode,
+        filter: EraserFilter,
+    ) -> Option<Rect> {
         if self.bounds.len() != layer.items.len() {
             // Sollte nicht vorkommen (Ebene außerhalb der Sitzung verändert) – neu aufbauen.
             self.bounds = layer.items.iter().map(Item::bounds).collect();
@@ -61,6 +67,9 @@ impl LayerState {
             let Some(Item::Stroke(s)) = layer.items.get(i) else {
                 continue;
             };
+            if !filter.accepts(s) {
+                continue;
+            }
             if let EraseResult::Replaced(parts) = eraser::erase_capsule(s, b, cap, mode) {
                 hits.push((i, parts));
             }
@@ -166,6 +175,7 @@ fn runs(items: Vec<(usize, Item)>) -> Vec<(usize, Vec<Item>)> {
 pub struct EraseStroke {
     page: PageId,
     mode: EraserMode,
+    filter: EraserFilter,
     radius: f32,
     last: Point,
     layers: Vec<LayerState>,
@@ -178,6 +188,7 @@ impl EraseStroke {
         Self {
             page: page.id,
             mode,
+            filter: EraserFilter::All,
             radius,
             last: at,
             layers: page
@@ -187,6 +198,13 @@ impl EraseStroke {
                 .map(LayerState::new)
                 .collect(),
         }
+    }
+
+    /// Nur bestimmte Striche radieren (selektiver Radierer).
+    #[must_use]
+    pub const fn with_filter(mut self, filter: EraserFilter) -> Self {
+        self.filter = filter;
+        self
     }
 
     #[must_use]
@@ -207,7 +225,7 @@ impl EraseStroke {
             let Some(layer) = page.layers.iter_mut().find(|l| l.id == state.layer) else {
                 continue;
             };
-            if let Some(r) = state.erase(layer, cap, self.mode) {
+            if let Some(r) = state.erase(layer, cap, self.mode, self.filter) {
                 include_rect(&mut dirty, &r);
             }
         }
@@ -268,6 +286,42 @@ mod tests {
             e.move_to(page, p);
         }
         e.finish(page)
+    }
+
+    #[test]
+    fn filter_keeps_other_pen_kinds() {
+        let mut d = doc(2);
+        if let Some(Item::Stroke(s)) = d.pages[0].layers[0].items.get_mut(1) {
+            s.style.pen = crate::stroke::PenKind::Highlighter;
+        }
+        let path = [Point::new(50.0, -5.0), Point::new(50.0, 15.0)];
+        let run = |d: &mut Document, f: EraserFilter| {
+            let page = &mut d.pages[0];
+            let mut e =
+                EraseStroke::begin(page, path[0], 2.0, EraserMode::WholeStroke).with_filter(f);
+            for &p in &path {
+                e.move_to(page, p);
+            }
+            e.finish(page)
+        };
+        let mut only_hl = d.clone();
+        assert!(run(&mut only_hl, EraserFilter::Highlighter).is_some());
+        let left: Vec<bool> = only_hl.pages[0].layers[0]
+            .items
+            .iter()
+            .map(|i| matches!(i, Item::Stroke(s) if s.style.pen == crate::stroke::PenKind::Highlighter))
+            .collect();
+        assert_eq!(left, [false]);
+        let mut only_ink = d.clone();
+        assert!(run(&mut only_ink, EraserFilter::Ink).is_some());
+        let left: Vec<bool> = only_ink.pages[0].layers[0]
+            .items
+            .iter()
+            .map(|i| matches!(i, Item::Stroke(s) if s.style.pen == crate::stroke::PenKind::Highlighter))
+            .collect();
+        assert_eq!(left, [true]);
+        assert!(run(&mut d, EraserFilter::All).is_some());
+        assert!(d.pages[0].layers[0].items.is_empty());
     }
 
     #[test]

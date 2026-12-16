@@ -4,7 +4,7 @@ use crate::app::{PendingAction, SchreibApp};
 use crate::settings::{Preset, Tool};
 use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
 use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
-use ink_core::eraser::EraserMode;
+use ink_core::eraser::{EraserFilter, EraserMode};
 use ink_core::{PenKind, Rgba};
 use std::time::Duration;
 
@@ -694,6 +694,14 @@ fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         for mode in [EraserMode::Partial, EraserMode::WholeStroke] {
             changed |= ui
                 .selectable_value(&mut app.settings.eraser_mode, mode, mode.label())
+                .changed();
+        }
+    });
+    ui.label("Erfasst");
+    ui.horizontal(|ui| {
+        for f in EraserFilter::ALL {
+            changed |= ui
+                .selectable_value(&mut app.settings.eraser_filter, f, f.label())
                 .changed();
         }
     });

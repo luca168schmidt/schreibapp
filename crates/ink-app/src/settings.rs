@@ -3,7 +3,7 @@
 //! Gespeichert als JSON im Konfigurationsordner des Systems
 //! (Windows: `%APPDATA%\Schreibapp\config\settings.json`).
 
-use ink_core::eraser::EraserMode;
+use ink_core::eraser::{EraserFilter, EraserMode};
 use ink_core::{PenKind, Rgba, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -30,6 +30,8 @@ pub struct Settings {
     pub tool: Tool,
     /// Zuletzt gewählter Radiermodus (gilt auch für die Stift-Rückseite).
     pub eraser_mode: EraserMode,
+    /// Selektiver Radierer: welche Striche erfasst werden.
+    pub eraser_filter: EraserFilter,
     /// Durchmesser des Radierers in Punkt.
     pub eraser_size: f32,
     pub scribble_enabled: bool,
@@ -205,6 +207,7 @@ impl Default for Settings {
             show_diagnostics: false,
             tool: Tool::Pen,
             eraser_mode: EraserMode::Partial,
+            eraser_filter: EraserFilter::All,
             eraser_size: 8.0,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,

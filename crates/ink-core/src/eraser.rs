@@ -32,6 +32,43 @@ impl EraserMode {
     }
 }
 
+/// Welche Striche der Radierer erfasst (selektiver Radierer).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EraserFilter {
+    /// Alle Striche.
+    #[default]
+    All,
+    /// Nur Schrift (Füller, Kugelschreiber, Bleistift) – Textmarker bleibt.
+    Ink,
+    /// Nur Textmarker – Schrift bleibt.
+    Highlighter,
+}
+
+impl EraserFilter {
+    pub const ALL: [Self; 3] = [Self::All, Self::Ink, Self::Highlighter];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "Alles",
+            Self::Ink => "Nur Schrift",
+            Self::Highlighter => "Nur Textmarker",
+        }
+    }
+
+    /// Wird dieser Strich radiert?
+    #[must_use]
+    pub fn accepts(self, stroke: &Stroke) -> bool {
+        let hl = stroke.style.pen == crate::stroke::PenKind::Highlighter;
+        match self {
+            Self::All => true,
+            Self::Ink => !hl,
+            Self::Highlighter => hl,
+        }
+    }
+}
+
 /// Ergebnis des Radierens an einem Strich.
 #[derive(Debug, Clone, PartialEq)]
 pub enum EraseResult {

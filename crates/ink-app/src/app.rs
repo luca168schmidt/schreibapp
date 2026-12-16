@@ -1558,7 +1558,8 @@ impl SchreibApp {
             at,
             self.settings.eraser_size * 0.5,
             self.settings.eraser_mode,
-        );
+        )
+        .with_filter(self.settings.eraser_filter);
         self.erasing = Some(EraseSession {
             page,
             source,
