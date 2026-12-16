@@ -137,6 +137,10 @@ pub enum ServiceEvent {
         page: u32,
         result: std::result::Result<Vec<crate::text::PageChar>, String>,
     },
+    /// Bereich einer Seite als Bild (Geste „Bereich kopieren“).
+    Area {
+        result: std::result::Result<Thumbnail, String>,
+    },
     /// Vorschaubild der ersten Seite einer Notiz (Bibliothek).
     Thumbnail {
         file: PathBuf,
@@ -180,6 +184,12 @@ enum Cmd {
     PageText {
         asset: Asset,
         page: u32,
+    },
+    Area {
+        doc: Box<Document>,
+        page: usize,
+        rect: [f32; 4],
+        max_px: u32,
     },
 }
 
@@ -264,6 +274,17 @@ impl PdfService {
     /// Zeichen einer PDF-Seite anfordern (Antwort: `ServiceEvent::PageText`).
     pub fn page_text(&self, asset: Asset, page: u32) -> Result<()> {
         self.send(Cmd::PageText { asset, page })
+    }
+
+    /// Bereich `rect` (Seitenpunkte) der Seite `page` als Bild rendern
+    /// (Antwort: `ServiceEvent::Area`).
+    pub fn area(&self, doc: Document, page: usize, rect: [f32; 4], max_px: u32) -> Result<()> {
+        self.send(Cmd::Area {
+            doc: Box::new(doc),
+            page,
+            rect,
+            max_px,
+        })
     }
 
     /// Alle angekommenen Ergebnisse abholen.
@@ -381,6 +402,22 @@ fn handle(engine: &mut Engine, cmd: Cmd, emit: &dyn Fn(ServiceEvent)) {
                 page,
                 result,
             });
+        }
+        Cmd::Area {
+            doc,
+            page,
+            rect,
+            max_px,
+        } => {
+            let result = engine
+                .render_area(&doc, page, rect, max_px)
+                .map(|img| Thumbnail {
+                    width: img.width(),
+                    height: img.height(),
+                    rgba: img.into_raw(),
+                })
+                .map_err(|e| e.to_string());
+            emit(ServiceEvent::Area { result });
         }
         Cmd::Search { assets, query } => {
             let mut hits = Vec::new();

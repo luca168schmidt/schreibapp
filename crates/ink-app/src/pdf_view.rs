@@ -55,6 +55,8 @@ pub enum PdfNotice {
     Exported(std::path::PathBuf),
     /// Vorschaubild für die Bibliothek.
     Thumbnail(std::path::PathBuf, Result<ink_pdf::Thumbnail, String>),
+    /// Bereich einer Seite als Bild (Geste „Bereich kopieren“).
+    Area(Result<ink_pdf::Thumbnail, String>),
 }
 
 /// Zeichen einer PDF-Seite (Asset, Seite im PDF).
@@ -234,6 +236,7 @@ impl PdfView {
                     self.page_texts
                         .insert((asset, page), std::sync::Arc::new(chars));
                 }
+                ServiceEvent::Area { result } => notices.push(PdfNotice::Area(result)),
             }
         }
         notices
@@ -419,6 +422,19 @@ impl PdfView {
             }
         }
         None
+    }
+
+    /// Bereich `rect` (Seitenpunkte) der Seite `page` im Hintergrund als Bild
+    /// rendern (Antwort: `PdfNotice::Area`).
+    pub fn render_area(
+        &self,
+        doc: Document,
+        page: usize,
+        rect: [f32; 4],
+        max_px: u32,
+    ) -> Result<(), String> {
+        let s = self.service.as_ref().ok_or_else(|| self.why())?;
+        s.area(doc, page, rect, max_px).map_err(|e| e.to_string())
     }
 
     /// Suche in allen PDFs des Dokuments starten.

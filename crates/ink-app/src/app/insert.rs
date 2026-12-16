@@ -56,9 +56,14 @@ impl SchreibApp {
         if self.tab.is_placeholder() || self.show_library {
             return;
         }
+        // Mit der Geste kopierte PDF-Bereiche behalten ihre Größe.
+        let pt_per_px = {
+            let [w, h] = img.resolution();
+            self.paste_pt_per_px(w, h)
+        };
         match images::prepare_color_image(img) {
             Ok(p) => {
-                self.insert_prepared("Zwischenablage.png", p, None, PT_PER_PX);
+                self.insert_prepared("Zwischenablage.png", p, None, pt_per_px);
             }
             Err(e) => self.set_status(format!("Bild konnte nicht eingefügt werden: {e}"), true),
         }

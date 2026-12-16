@@ -169,6 +169,36 @@ impl Engine {
         Ok(self.render_page(doc, page_index, scale)?.to_rgba8())
     }
 
+    /// Bereich `rect` (`x0, y0, x1, y1` in Seitenpunkten) einer Seite wie im
+    /// Export (PDF und Notizen) als RGBA-Bild; die längere Kante hat höchstens
+    /// `max_px` Pixel (und höchstens 4 Pixel je Punkt).
+    pub fn render_area(
+        &mut self,
+        doc: &Document,
+        page_index: usize,
+        rect: [f32; 4],
+        max_px: u32,
+    ) -> Result<image::RgbaImage> {
+        let page = doc.pages.get(page_index).ok_or(PdfError::NoSuchPage(
+            u32::try_from(page_index).unwrap_or(u32::MAX),
+        ))?;
+        let (pw, ph) = page.size.dimensions();
+        let x0 = rect[0].min(rect[2]).clamp(0.0, pw);
+        let y0 = rect[1].min(rect[3]).clamp(0.0, ph);
+        let x1 = rect[0].max(rect[2]).clamp(0.0, pw);
+        let y1 = rect[1].max(rect[3]).clamp(0.0, ph);
+        if x1 - x0 < 1.0 || y1 - y0 < 1.0 {
+            return Err(PdfError::Image("Bereich ist leer".into()));
+        }
+        let scale = (max_px as f32 / (x1 - x0).max(y1 - y0)).clamp(0.25, 4.0);
+        let img = self.render_page(doc, page_index, scale)?.to_rgba8();
+        let px = |v: f32| (v * scale).round().max(0.0) as u32;
+        let (ix, iy) = (px(x0).min(img.width()), px(y0).min(img.height()));
+        let w = px(x1).min(img.width()).saturating_sub(ix).max(1);
+        let h = px(y1).min(img.height()).saturating_sub(iy).max(1);
+        Ok(image::imageops::crop_imm(&img, ix, iy, w, h).to_image())
+    }
+
     /// Seite wie im Export (Papier, Muster, PDF, Striche) als Bild; `scale` in Pixel je Punkt.
     fn render_page(
         &mut self,

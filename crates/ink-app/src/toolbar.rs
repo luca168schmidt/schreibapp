@@ -512,13 +512,25 @@ fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     {
         return;
     }
-    if icon_button(ui, Icon::PdfText, on)
-        .on_hover_text("PDF-Text – Text auswählen, kopieren, markieren, unter- oder durchstreichen")
-        .clicked()
-        && !on
-    {
+    let resp = icon_button(ui, Icon::PdfText, on).on_hover_text(
+        "PDF-Text – Text auswählen, kopieren, markieren, unter- oder durchstreichen",
+    );
+    if resp.clicked() && !on {
         app.set_tool(Tool::PdfText);
         egui::Popup::close_all(ui.ctx());
+    } else if on {
+        popover(&resp, |ui| {
+            if ui
+                .checkbox(
+                    &mut app.settings.pdf_gestures,
+                    crate::app::PDF_GESTURE_LABEL,
+                )
+                .changed()
+            {
+                app.settings_changed();
+            }
+            ui.weak(crate::app::PDF_GESTURE_HELP);
+        });
     }
 }
 

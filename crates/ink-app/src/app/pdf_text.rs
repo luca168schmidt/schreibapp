@@ -51,6 +51,10 @@ pub(crate) struct PdfTextState {
     pub(crate) sel: Option<TextSel>,
     /// Gewählte Markierungsfarbe (Index in [`MARKUP_COLORS`]).
     pub(crate) color: usize,
+    /// Zuletzt als Bild kopierter Bereich (Geste), zum Einfügen in Originalgröße.
+    pub(crate) area: Option<super::pdf_gesture::AreaCopy>,
+    /// Breite (Punkte) des Bereichs, der gerade gerendert wird.
+    pub(crate) area_width_pt: Option<f32>,
 }
 
 impl SchreibApp {
@@ -214,7 +218,7 @@ impl SchreibApp {
         canvas: Rect,
         slots: &[PageSlot],
     ) {
-        let wants_text = self.settings.tool == Tool::PdfText;
+        let wants_text = self.settings.tool == Tool::PdfText || self.settings.pdf_gestures;
         if wants_text && self.pdf.available() {
             for slot in slots {
                 let r = Rect::from_min_max(

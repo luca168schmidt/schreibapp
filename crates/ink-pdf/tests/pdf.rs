@@ -577,3 +577,46 @@ fn page_chars_select_text_like_the_search() {
     let rot = e.page_chars(&a.id, 0).unwrap();
     assert!(rot.iter().any(|c| c.ch == 'H' && c.has_box()));
 }
+
+#[test]
+fn area_image_contains_pdf_and_notes() {
+    let Some(mut e) = engine() else { return };
+    let a = asset(ink_pdf::sample_pdf(&["Hallo"], false).unwrap());
+    let info = e.open(&a).unwrap();
+    let (w, h) = info.page_sizes[0];
+    let mut doc = Document::default();
+    let mut page = Page::new(
+        PageSize::from_dimensions(w, h),
+        Background::Pdf {
+            asset: a.id.clone(),
+            page: 0,
+            paper: PaperTemplate::blank(),
+        },
+    );
+    page.active_layer_mut().items.push(stroke(
+        &[(300.0, 300.0), (400.0, 300.0)],
+        PenKind::Ballpoint,
+        Rgba::rgb(0, 0, 0),
+        6.0,
+    ));
+    doc.pages = vec![page.into()];
+    doc.add_asset(a.clone());
+    let img = e
+        .render_area(&doc, 0, [280.0, 280.0, 420.0, 320.0], 560)
+        .unwrap();
+    // 140 × 40 pt mit 4 px/pt.
+    assert_eq!((img.width(), img.height()), (560, 160));
+    // Strich in der Mitte dunkel, Rand weiß.
+    let mid = img.get_pixel(280, 80).0;
+    assert!(dark(mid), "{mid:?}");
+    assert!(!dark(img.get_pixel(5, 5).0));
+    // Bereich mit dem PDF-Text oben links ist nicht leer.
+    let txt = e
+        .render_area(&doc, 0, [40.0, 30.0, 200.0, 75.0], 400)
+        .unwrap();
+    assert!(txt.pixels().any(|p| dark(p.0)));
+    assert!(
+        e.render_area(&doc, 0, [10.0, 10.0, 10.0, 10.0], 100)
+            .is_err()
+    );
+}

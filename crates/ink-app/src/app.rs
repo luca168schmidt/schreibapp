@@ -10,6 +10,8 @@ mod lasso;
 mod learn;
 mod menus;
 mod palette;
+mod pdf_gesture;
+pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
 mod pipette;
 mod ruler;
@@ -1651,6 +1653,17 @@ impl SchreibApp {
             return;
         }
 
+        // Gesten am PDF (Unterstreichen/Einkreisen = markieren, Rechteck/L = Bereich kopieren).
+        if !snapped
+            && self.settings.pdf_gestures
+            && active.stroke.style.pen != ink_core::PenKind::Highlighter
+        {
+            let pts: Vec<(f32, f32)> = active.stroke.points.iter().map(|p| (p.x, p.y)).collect();
+            if self.pdf_gesture(active.page, &pts) {
+                return;
+            }
+        }
+
         let Some(page) = self.tab.doc.pages.get_mut(active.page) else {
             return;
         };
@@ -2896,6 +2909,7 @@ impl eframe::App for SchreibApp {
             match n {
                 crate::pdf_view::PdfNotice::Info(m) => self.set_status(m, false),
                 crate::pdf_view::PdfNotice::Error(m) => self.set_status(m, true),
+                crate::pdf_view::PdfNotice::Area(result) => self.area_ready(result),
                 crate::pdf_view::PdfNotice::Thumbnail(file, result) => {
                     self.library.thumbnail_ready(&ctx, &file, result);
                 }

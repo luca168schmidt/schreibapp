@@ -144,6 +144,9 @@ pub struct Settings {
     /// Mit Win+Umschalt+S (oder dem Stiftknopf) kopierte Ausschnitte beim
     /// Zurückkehren in die App automatisch einfügen.
     pub snip_from_clipboard: bool,
+    /// Gesten am PDF: Text unterstreichen/einkreisen = markieren, Rechteck
+    /// oder L = Bereich als Bild kopieren (siehe `app/pdf_gesture.rs`).
+    pub pdf_gestures: bool,
     /// Finger: Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen.
     pub touch_tap_gestures: bool,
     /// Stift setzt neben einem offenen Menü auf: Menü schließen und den Strich
@@ -353,6 +356,7 @@ impl Default for Settings {
             recent_styles: Vec::new(),
             barrel_button: BarrelButton::default(),
             snip_from_clipboard: true,
+            pdf_gestures: false,
             touch_tap_gestures: true,
             menu_outside_draws: true,
             touch_menu_quick: crate::touch_actions::default_quick(),
