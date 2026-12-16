@@ -143,6 +143,8 @@ pub struct Settings {
     /// Mit Win+Umschalt+S (oder dem Stiftknopf) kopierte Ausschnitte beim
     /// Zurückkehren in die App automatisch einfügen.
     pub snip_from_clipboard: bool,
+    /// Finger: Zwei-Finger-Tipp = Rückgängig, Drei-Finger-Tipp = Wiederholen.
+    pub touch_tap_gestures: bool,
     /// Abweichungen von den Standard-Tastenkürzeln (siehe `shortcuts`).
     #[serde(deserialize_with = "crate::shortcuts::de_overrides")]
     pub shortcuts: std::collections::BTreeMap<crate::shortcuts::Action, String>,
@@ -330,6 +332,7 @@ impl Default for Settings {
             recent_styles: Vec::new(),
             barrel_button: BarrelButton::default(),
             snip_from_clipboard: true,
+            touch_tap_gestures: true,
             shortcuts: std::collections::BTreeMap::new(),
         }
     }
@@ -744,6 +747,23 @@ mod tests {
         s.save(&path).unwrap();
         let back = Settings::load(&path);
         assert!(!back.snip_from_clipboard);
+        assert_eq!(back, s);
+    }
+
+    #[test]
+    fn touch_tap_gestures_default_on_and_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // Ältere Dateien ohne das Feld: an.
+        std::fs::write(&path, br#"{"smoothing": 0.4}"#).unwrap();
+        assert!(Settings::load(&path).touch_tap_gestures);
+        let s = Settings {
+            touch_tap_gestures: false,
+            ..Default::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert!(!back.touch_tap_gestures);
         assert_eq!(back, s);
     }
 

@@ -2,6 +2,7 @@
 
 mod barrel;
 mod files;
+mod gestures;
 mod insert;
 mod laser;
 mod lasso;
@@ -16,6 +17,7 @@ pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
 mod timer;
+mod touch;
 
 use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::{PreviewMode, Settings, Tool};
@@ -371,6 +373,8 @@ pub struct SchreibApp {
     latency: Option<crate::latency::LatencyLog>,
     pub(crate) renderer_ok: bool,
     touch_active: bool,
+    /// Finger: Gesten, Schwung, Ziel.
+    touch: touch::TouchState,
     pub(crate) status: Option<(String, bool, Instant)>,
     window_title: String,
     pub(crate) debug: DebugInfo,
@@ -495,6 +499,7 @@ impl SchreibApp {
             latency: crate::latency::LatencyLog::from_env(),
             renderer_ok,
             touch_active: false,
+            touch: touch::TouchState::default(),
             status: None,
             window_title: String::new(),
             debug: DebugInfo::default(),
@@ -1982,26 +1987,13 @@ impl SchreibApp {
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
-                egui::Event::Touch { id, phase, pos, .. } => match phase {
-                    egui::TouchPhase::Start => {
-                        self.touch_active = true;
-                        if canvas_rect.contains(pos) && self.ruler_drag.is_none() {
-                            self.ruler_down(canvas_rect, pos, InputSource::Touch, id.0);
-                        }
-                    }
-                    egui::TouchPhase::Move => {
-                        self.touch_active = true;
-                        if self.ruler_dragging(InputSource::Touch, id.0) {
-                            self.ruler_move(canvas_rect, pos);
-                        }
-                    }
-                    egui::TouchPhase::End | egui::TouchPhase::Cancel => {
-                        self.touch_active = false;
-                        if self.ruler_dragging(InputSource::Touch, id.0) {
-                            self.ruler_up();
-                        }
-                    }
-                },
+                egui::Event::Touch { id, phase, pos, .. } => {
+                    // Finger schreiben nie: egui ahmt für den ersten Finger zusätzlich
+                    // eine Maus nach, die wegen `touch_active` nichts zeichnet.
+                    self.touch_active = true;
+                    self.touch_event(ctx, canvas_rect, slots, response, (id.0, phase, pos));
+                    self.touch_active = self.touch.any_down();
+                }
                 egui::Event::PointerButton {
                     pos,
                     button: egui::PointerButton::Primary,
@@ -2169,11 +2161,6 @@ impl SchreibApp {
                 None
             };
         }
-
-        // Finger: verschieben statt schreiben.
-        if self.touch_active && response.dragged() && self.ruler_drag.is_none() {
-            self.tab.camera.offset += response.drag_delta();
-        }
     }
 
     fn handle_navigation(
@@ -2193,15 +2180,12 @@ impl SchreibApp {
                 i.multi_touch(),
             )
         });
-        if (zoom - 1.0).abs() > f32::EPSILON {
-            let anchor = multi
-                .map(|m| m.center_pos)
-                .or(hover)
-                .unwrap_or(canvas_rect.center());
+        // Finger zoomen und verschieben über die eigene Gestenerkennung
+        // (`touch`); egui-eigenes Multi-Touch nicht zusätzlich anwenden.
+        let fingers = self.touch.any_down() || multi.is_some();
+        if !fingers && (zoom - 1.0).abs() > f32::EPSILON {
+            let anchor = hover.unwrap_or(canvas_rect.center());
             self.tab.camera.zoom_around(canvas_rect, anchor, zoom);
-        }
-        if let Some(m) = multi {
-            self.tab.camera.offset += m.translation_delta;
         }
         self.tab.camera.offset += scroll;
     }
@@ -2257,7 +2241,8 @@ impl SchreibApp {
             self.tab.dirty = true;
             ctx.request_repaint();
         }
-        self.tab.camera.clamp(canvas_rect, doc_size);
+        // Begrenzen; nach Fingergesten mit Schwung und Gummiband.
+        self.touch_frame(&ctx, canvas_rect, &slots);
         // Aktuelle Seite: die Seite in der Mitte der Ansicht (bzw. die nächstgelegene).
         let center = self
             .tab

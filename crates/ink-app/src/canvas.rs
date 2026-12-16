@@ -99,17 +99,30 @@ impl Camera {
 
     /// Verhindert, dass das Dokument ganz aus dem Bild gescrollt wird.
     pub fn clamp(&mut self, canvas: Rect, doc_size: Vec2) {
+        let (lo, hi) = self.offset_bounds(canvas, doc_size);
+        self.offset = self.offset.clamp(lo, hi);
+    }
+
+    /// Erlaubter Bereich des Versatzes (je Achse kleinster und größter Wert).
+    /// Ist das Dokument kleiner als die Fläche, wird es zentriert (lo = hi).
+    #[must_use]
+    pub fn offset_bounds(&self, canvas: Rect, doc_size: Vec2) -> (Vec2, Vec2) {
         let scaled = doc_size * self.zoom;
+        let mut lo = Vec2::ZERO;
+        let mut hi = Vec2::ZERO;
         for axis in 0..2 {
             let view = canvas.size()[axis];
             let content = scaled[axis];
-            self.offset[axis] = if content <= view {
+            if content <= view {
                 // Kleiner als die Fläche: zentrieren.
-                (view - content) * 0.5
+                lo[axis] = (view - content) * 0.5;
+                hi[axis] = lo[axis];
             } else {
-                self.offset[axis].clamp(view - content, 0.0)
-            };
+                lo[axis] = view - content;
+                hi[axis] = 0.0;
+            }
         }
+        (lo, hi)
     }
 
     /// Zuordnung eines Bildschirmpunkts zu Seite und Seitenkoordinate.
