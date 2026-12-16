@@ -260,6 +260,8 @@ pub struct SchreibApp {
     /// Kopierte Elemente (Lasso) und die Bilddaten dazu.
     clipboard: Vec<Item>,
     clipboard_assets: Vec<ink_core::asset::Asset>,
+    /// Kopierte Seiten (über Tabs hinweg).
+    pub(crate) page_clipboard: ink_core::pages::PageClipboard,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
     /// Texturen eingefügter Bilder.
@@ -392,6 +394,7 @@ impl SchreibApp {
             lasso: None,
             clipboard: Vec::new(),
             clipboard_assets: Vec::new(),
+            page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
             images: crate::images::ImageCache::default(),
             crop_mode: false,

@@ -40,3 +40,4 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - Klebeband deckt per Antippen auf; der Aufdeck-Zustand wird bewusst nicht gespeichert (jede Sitzung beginnt zugedeckt). Mit dem Lasso-Werkzeug wird nicht aufgedeckt, damit man Bänder verschieben kann.
 - ZIP-Sicherung lässt den Ordner der automatischen Backups weg.
 - „Platz einfügen“ ist ein dritter Lasso-Modus (statt eigenem Werkzeug): Tippen setzt die Linie, Ziehen verschiebt alle Elemente, die ganz darunter beginnen, nur senkrecht. Der Lasso-Filter gilt auch hier.
+- Seiten-Zwischenablage ist app-intern (nicht die System-Zwischenablage) und gilt für alle Tabs; eingefügte Seiten bekommen neue IDs, benötigte Bilder/PDFs werden ins Zieldokument übernommen.

@@ -86,6 +86,9 @@ enum PageAction {
         range: bool,
     },
     DuplicateSelection,
+    CopySelection,
+    Copy(usize),
+    Paste(usize),
     DeleteSelection,
     ClearSelection,
     InsertAt(usize),
@@ -99,6 +102,15 @@ enum PageAction {
         pages: Vec<usize>,
         mark: PageMark,
     },
+}
+
+fn copy_pages(app: &mut SchreibApp, indices: &[usize]) {
+    app.page_clipboard = ink_core::pages::PageClipboard::copy(&app.tab.doc, indices);
+    let n = app.page_clipboard.pages.len();
+    app.set_status(
+        format!("{n} Seite(n) kopiert – in einem anderen Dokument über das Seitenmenü einfügen"),
+        false,
+    );
 }
 
 fn run(app: &mut SchreibApp, action: PageAction) {
@@ -123,6 +135,20 @@ fn run(app: &mut SchreibApp, action: PageAction) {
                 let n = sel.len();
                 app.apply(tx, "Seiten duplizieren");
                 app.set_status(format!("{n} Seite(n) dupliziert"), false);
+            }
+        }
+        PageAction::CopySelection => {
+            let sel = app.selected_indices();
+            copy_pages(app, &sel);
+        }
+        PageAction::Copy(i) => copy_pages(app, &[i]),
+        PageAction::Paste(at) => {
+            let n = app.page_clipboard.pages.len();
+            let clip = app.page_clipboard.clone();
+            if let Some(tx) = clip.paste(&mut app.tab.doc, at) {
+                app.apply(tx, "Seiten einfügen");
+                app.scroll_to_page(at.min(app.tab.doc.pages.len().saturating_sub(1)));
+                app.set_status(format!("{n} Seite(n) eingefügt"), false);
             }
         }
         PageAction::DeleteSelection => {
@@ -237,6 +263,13 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             if ui.small_button("Duplizieren").clicked() {
                 action = Some(PageAction::DuplicateSelection);
+            }
+            if ui
+                .small_button("Kopieren")
+                .on_hover_text("Zum Einfügen in ein anderes Dokument")
+                .clicked()
+            {
+                action = Some(PageAction::CopySelection);
             }
             if ui.small_button("Löschen").clicked() {
                 action = Some(PageAction::DeleteSelection);
@@ -430,6 +463,18 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                     if ui.button("Duplizieren").clicked() {
                         action = Some(PageAction::Duplicate(i));
+                    }
+                    if ui.button("Kopieren").clicked() {
+                        action = Some(PageAction::Copy(i));
+                    }
+                    if ui
+                        .add_enabled(
+                            !app.page_clipboard.is_empty(),
+                            egui::Button::new("Kopierte Seiten danach einfügen"),
+                        )
+                        .clicked()
+                    {
+                        action = Some(PageAction::Paste(i + 1));
                     }
                     ui.separator();
                     let marks = app
@@ -737,6 +782,27 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
             if ui.button("Seite duplizieren").clicked() {
                 action = Some(PageAction::Duplicate(cur));
+            }
+            if ui
+                .button("Seite kopieren")
+                .on_hover_text("Zum Einfügen in ein anderes Dokument")
+                .clicked()
+            {
+                action = Some(PageAction::Copy(cur));
+            }
+            let n_clip = app.page_clipboard.pages.len();
+            if ui
+                .add_enabled(
+                    n_clip > 0,
+                    egui::Button::new(if n_clip > 1 {
+                        format!("{n_clip} kopierte Seiten einfügen")
+                    } else {
+                        "Kopierte Seite einfügen".to_owned()
+                    }),
+                )
+                .clicked()
+            {
+                action = Some(PageAction::Paste(cur + 1));
             }
             if ui
                 .add_enabled(n > 1, egui::Button::new("Seite löschen"))

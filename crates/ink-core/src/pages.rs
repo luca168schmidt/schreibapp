@@ -127,6 +127,74 @@ pub fn duplicate_many(doc: &Document, indices: &[usize]) -> Option<Transaction> 
     Some(Transaction::new(changes))
 }
 
+/// Seiten (mit ihren Bildern und PDF-Hintergründen) zum Einfügen in ein
+/// anderes Dokument kopieren.
+#[derive(Debug, Clone, Default)]
+pub struct PageClipboard {
+    pub pages: Vec<Page>,
+    pub assets: Vec<crate::asset::Asset>,
+}
+
+impl PageClipboard {
+    /// Kopiert die Seiten `indices` aus `doc`.
+    #[must_use]
+    pub fn copy(doc: &Document, indices: &[usize]) -> Self {
+        let pages: Vec<Page> = normalized(doc, indices)
+            .into_iter()
+            .filter_map(|i| doc.pages.get(i).cloned())
+            .collect();
+        let mut ids = std::collections::HashSet::new();
+        for p in &pages {
+            if let Some((id, _)) = p.background.pdf() {
+                ids.insert(id.clone());
+            }
+            for l in &p.layers {
+                for it in &l.items {
+                    if let crate::document::Item::Image(img) = it {
+                        ids.insert(img.asset.clone());
+                    }
+                }
+            }
+        }
+        let assets = doc
+            .assets
+            .values()
+            .filter(|a| ids.contains(&a.id))
+            .cloned()
+            .collect();
+        Self { pages, assets }
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+
+    /// Fügt Kopien (mit neuen IDs) ab Position `at` ein. Die benötigten
+    /// Assets werden sofort ins Dokument übernommen (unbenutzte Assets werden
+    /// beim Speichern ohnehin weggelassen).
+    #[must_use]
+    pub fn paste(&self, doc: &mut Document, at: usize) -> Option<Transaction> {
+        if self.pages.is_empty() {
+            return None;
+        }
+        for a in &self.assets {
+            doc.add_asset(a.clone());
+        }
+        let at = at.min(doc.pages.len());
+        let changes = self
+            .pages
+            .iter()
+            .enumerate()
+            .map(|(k, p)| Change::InsertPage {
+                at: at + k,
+                page: Box::new(duplicate(p)),
+            })
+            .collect();
+        Some(Transaction::new(changes))
+    }
+}
+
 /// Verschiebt die Seite `from` an Position `to`.
 #[must_use]
 pub fn move_to(doc: &Document, from: usize, to: usize) -> Option<Transaction> {
@@ -606,5 +674,40 @@ mod tests {
         assert!(doc.pages.iter().all(|p| p.marks.is_empty()));
         assert!(matches!(h.undo(&mut doc), Some(Ok(_))));
         assert!(doc.pages.iter().all(|p| p.marks == [PageMark::Exam]));
+    }
+
+    #[test]
+    fn page_clipboard_copies_between_documents_with_assets() {
+        use crate::asset::{Asset, AssetKind};
+        use crate::document::{ImageItem, Item};
+        let mut a = doc3();
+        let id = a.add_asset(Asset::new(AssetKind::Png, "a.png", b"\x89PNGxx".to_vec()));
+        a.pages[1]
+            .active_layer_mut()
+            .items
+            .push(Item::Image(ImageItem::new(
+                id.clone(),
+                [2, 2],
+                crate::geom::Point::new(50.0, 50.0),
+                20.0,
+            )));
+        let clip = PageClipboard::copy(&a, &[1, 1, 7]);
+        assert_eq!(clip.pages.len(), 1);
+        assert_eq!(clip.assets.len(), 1);
+
+        let mut b = Document::default();
+        if b.pages.is_empty() {
+            b.pages.push(Page::default());
+        }
+        let mut h = History::default();
+        let tx = clip.paste(&mut b, 99);
+        assert!(tx.is_some());
+        if let Some(tx) = tx {
+            assert!(h.execute(&mut b, tx).is_ok());
+        }
+        assert_eq!(b.pages.len(), 2);
+        assert_ne!(b.pages[1].id, a.pages[1].id);
+        assert!(b.assets.contains_key(&id));
+        assert_eq!(b.used_assets().len(), 1);
     }
 }
