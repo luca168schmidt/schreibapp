@@ -275,6 +275,8 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    /// Eingabe „Seitenbereich“ im Export-Menü.
+    pub(crate) export_range: String,
     /// Aufgedeckte Klebebänder (nicht gespeichert).
     pub(crate) revealed_tapes: std::collections::HashSet<ink_core::ItemId>,
     pub(crate) timer: Option<timer::ExamTimer>,
@@ -395,6 +397,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
             timer: None,
             timer_custom_min: 20,
@@ -593,9 +596,12 @@ impl SchreibApp {
         let (ext, filter) = match kind {
             ink_pdf::ExportKind::Pdf(_) => ("pdf", "PDF"),
             ink_pdf::ExportKind::Png { .. } => ("png", "PNG-Bild"),
+            ink_pdf::ExportKind::Jpg { .. } => ("jpg", "JPG-Bild"),
         };
         let suffix = match &kind {
-            ink_pdf::ExportKind::Png { page, .. } => format!(" – Seite {}", page + 1),
+            ink_pdf::ExportKind::Png { page, .. } | ink_pdf::ExportKind::Jpg { page, .. } => {
+                format!(" – Seite {}", page + 1)
+            }
             ink_pdf::ExportKind::Pdf(_) => String::new(),
         };
         let Some(mut path) = rfd::FileDialog::new()

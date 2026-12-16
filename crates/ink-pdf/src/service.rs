@@ -151,6 +151,7 @@ pub struct Thumbnail {
 pub enum ExportKind {
     Pdf(ExportOptions),
     Png { page: usize, dpi: f32 },
+    Jpg { page: usize, dpi: f32, quality: u8 },
 }
 
 enum Cmd {
@@ -340,6 +341,9 @@ fn handle(engine: &mut Engine, cmd: Cmd, emit: &dyn Fn(ServiceEvent)) {
                 let bytes = match &kind {
                     ExportKind::Pdf(o) => engine.export_pdf(&doc, o)?,
                     ExportKind::Png { page, dpi } => engine.export_png(&doc, *page, *dpi)?,
+                    ExportKind::Jpg { page, dpi, quality } => {
+                        engine.export_jpg(&doc, *page, *dpi, *quality)?
+                    }
                 };
                 write_atomic(&path, &bytes)?;
                 Ok(())

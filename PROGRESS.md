@@ -19,6 +19,8 @@
 - M11.4 Befehlspalette (Strg+K oder ⋯ → Befehl suchen …).
 - M12.1 Seiten markieren (Menü „Seite“ → Markieren oder Rechtsklick auf Miniatur) und Seitenleisten-Filter.
 - M12.2 Prüfungs-Timer (⋯ → Prüfungs-Timer; Anzeige rechts in der Leiste, antippen für Pause/+5 min/Beenden).
+- M12.3 Klebeband + Lernmodus (Lasso-Auswahl → Klebeband-Symbol; antippen deckt auf; ⋯ → Lernen → Alle zudecken/aufdecken).
+- M12.4 Haftnotizen (⋯ → Lernen → Farbe wählen; Text mit dem Text-Werkzeug bearbeiten).
 
 ## Offen
 - Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.

@@ -660,6 +660,32 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                 }));
                 *close = true;
             }
+            ui.horizontal(|ui| {
+                ui.label("Seiten");
+                ui.add(
+                    egui::TextEdit::singleline(&mut app.export_range)
+                        .hint_text("z. B. 1-3, 5")
+                        .desired_width(90.0),
+                );
+                let n = app.tab.doc.pages.len();
+                let parsed = parse_page_range(&app.export_range, n);
+                let ok = parsed.as_ref().is_ok_and(|p| !p.is_empty());
+                let resp = ui.add_enabled(ok, egui::Button::new("Als PDF"));
+                let resp = match &parsed {
+                    Err(e) if !app.export_range.trim().is_empty() => {
+                        resp.on_disabled_hover_text(e.as_str())
+                    }
+                    _ => resp,
+                };
+                if resp.clicked()
+                    && let Ok(pages) = parsed
+                {
+                    app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
+                        pages: Some(pages),
+                    }));
+                    *close = true;
+                }
+            });
             ui.separator();
             for (label, dpi) in [
                 ("Seite als PNG (150 dpi)", 150.0),
@@ -670,8 +696,48 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                     *close = true;
                 }
             }
+            if ui.button("Seite als JPG (150 dpi)").clicked() {
+                app.export_dialog(ink_pdf::ExportKind::Jpg {
+                    page: cur,
+                    dpi: 150.0,
+                    quality: 90,
+                });
+                *close = true;
+            }
         });
     });
+}
+
+/// Seitenbereich wie „1-3, 5, 8-“ (1-basiert) in Indizes (0-basiert, sortiert, eindeutig).
+pub(crate) fn parse_page_range(text: &str, pages: usize) -> Result<Vec<usize>, String> {
+    let mut out = std::collections::BTreeSet::new();
+    for part in text.split([',', ';']) {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        let num = |s: &str, default: usize| -> Result<usize, String> {
+            let s = s.trim();
+            if s.is_empty() {
+                return Ok(default);
+            }
+            s.parse::<usize>()
+                .map_err(|_| format!("„{s}“ ist keine Seitenzahl"))
+        };
+        let (a, b) = match part.split_once(['-', '–']) {
+            Some((a, b)) => (num(a, 1)?, num(b, pages)?),
+            None => {
+                let v = num(part, 0)?;
+                (v, v)
+            }
+        };
+        if a == 0 || b == 0 || a > pages || b > pages {
+            return Err(format!("Seiten gehen von 1 bis {pages}"));
+        }
+        let (a, b) = (a.min(b), a.max(b));
+        out.extend((a - 1)..b);
+    }
+    Ok(out.into_iter().collect())
 }
 
 /// Suchfeld mit Trefferzahl (rechts in der Leiste, von rechts nach links aufgebaut).
@@ -1291,4 +1357,20 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
             }
         });
     ctx.request_repaint_after(Duration::from_millis(500));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_page_range;
+
+    #[test]
+    fn page_ranges() {
+        assert_eq!(parse_page_range("1-3, 5", 10), Ok(vec![0, 1, 2, 4]));
+        assert_eq!(parse_page_range("8-", 10), Ok(vec![7, 8, 9]));
+        assert_eq!(parse_page_range("3-1;2", 5), Ok(vec![0, 1, 2]));
+        assert_eq!(parse_page_range("", 5), Ok(vec![]));
+        assert!(parse_page_range("0", 5).is_err());
+        assert!(parse_page_range("7", 5).is_err());
+        assert!(parse_page_range("a-b", 5).is_err());
+    }
 }

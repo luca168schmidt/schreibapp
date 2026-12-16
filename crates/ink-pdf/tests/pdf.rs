@@ -225,6 +225,10 @@ fn png_export_has_png_signature() {
     ));
     let png = e.export_png(&doc, 0, 72.0).unwrap();
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    let jpg = e.export_jpg(&doc, 0, 72.0, 85).unwrap();
+    assert_eq!(&jpg[..3], b"\xFF\xD8\xFF");
+    let img = image::load_from_memory(&jpg).unwrap();
+    assert!(img.width() > 500);
 }
 
 #[test]

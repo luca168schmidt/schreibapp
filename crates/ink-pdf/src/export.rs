@@ -99,6 +99,32 @@ impl Engine {
         Ok(png)
     }
 
+    /// Rendert eine Seite als JPG (auf weißem Grund, `quality` 1–100).
+    pub fn export_jpg(
+        &mut self,
+        doc: &Document,
+        page_index: usize,
+        dpi: f32,
+        quality: u8,
+    ) -> Result<Vec<u8>> {
+        let image = self.render_page(doc, page_index, dpi.clamp(36.0, 1200.0) / 72.0)?;
+        let rgba = image.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let mut rgb = image::RgbImage::new(w, h);
+        for (x, y, p) in rgba.enumerate_pixels() {
+            let [r, g, b, a] = p.0;
+            let a = u16::from(a);
+            let mix = |c: u8| ((u16::from(c) * a + 255 * (255 - a)) / 255) as u8;
+            rgb.put_pixel(x, y, image::Rgb([mix(r), mix(g), mix(b)]));
+        }
+        let mut jpg = Vec::new();
+        let enc =
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, quality.clamp(1, 100));
+        rgb.write_with_encoder(enc)
+            .map_err(|e| PdfError::Image(e.to_string()))?;
+        Ok(jpg)
+    }
+
     /// Vorschaubild einer Seite mit `width_px` Pixeln Breite (RGBA).
     pub fn thumbnail(
         &mut self,
