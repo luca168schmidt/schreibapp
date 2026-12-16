@@ -1,5 +1,6 @@
 //! Hauptfenster der Schreibapp.
 
+mod aids;
 mod barrel;
 mod files;
 mod gestures;
@@ -80,8 +81,8 @@ struct ActiveStroke {
     still_at: Point,
     /// Erkannte Form: der Strich ist eingerastet und folgt dem Stift nicht mehr.
     shape: Option<Shape>,
-    /// Lineal-Kante (Punkt, Richtung), auf die alle Punkte gelegt werden.
-    ruler_edge: Option<(Point, Point)>,
+    /// Führung einer Zeichenhilfe (Kante oder Zirkelkreis), auf die alle Punkte gelegt werden.
+    ruler_edge: Option<aids::Guide>,
 }
 
 /// Laufende Radierbewegung. Änderungen werden live angewendet und beim
@@ -317,6 +318,8 @@ pub struct SchreibApp {
     /// Lineal (falls eingeblendet) und laufendes Verschieben/Drehen.
     ruler: Option<ruler::Ruler>,
     ruler_drag: Option<ruler::RulerDrag>,
+    /// Art der Zeichenhilfe, die der Lineal-Knopf einblendet.
+    aid_kind: aids::AidKind,
     /// Fokusmodus: nur Werkzeugleiste und Seite.
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
@@ -472,6 +475,7 @@ impl SchreibApp {
             insert_at: None,
             ruler: None,
             ruler_drag: None,
+            aid_kind: aids::AidKind::default(),
             focus_mode: false,
             picking_color: false,
             print_pending: None,
@@ -1497,8 +1501,8 @@ impl SchreibApp {
         self.end_erase();
         let ruler_edge = self.ruler_edge_near(page, p.pos());
         let mut p = p;
-        if let Some((on, dir)) = ruler_edge {
-            let q = ruler::project(p.pos(), on, dir);
+        if let Some(g) = ruler_edge {
+            let q = g.project(p.pos());
             p.x = q.x;
             p.y = q.y;
         }
@@ -1532,12 +1536,28 @@ impl SchreibApp {
         });
     }
 
-    fn extend_stroke(&mut self, mut p: StrokePoint) {
-        if let Some((on, dir)) = self.active.as_ref().and_then(|a| a.ruler_edge) {
-            let q = ruler::project(p.pos(), on, dir);
-            p.x = q.x;
-            p.y = q.y;
+    fn extend_stroke(&mut self, p: StrokePoint) {
+        // An einer Zeichenhilfe: Punkte auf die Führung legen, auf Kreisen den
+        // Bogen auffüllen (schnelle Bewegungen ergäben sonst Sehnen).
+        if let Some((g, last)) = self
+            .active
+            .as_ref()
+            .and_then(|a| a.ruler_edge.map(|g| (g, a.last_raw.pos())))
+        {
+            let step = 2.0 * self.units_per_screen_pt();
+            for q in g.path(last, p.pos(), step) {
+                self.push_stroke_point(StrokePoint {
+                    x: q.x,
+                    y: q.y,
+                    ..p
+                });
+            }
+            return;
         }
+        self.push_stroke_point(p);
+    }
+
+    fn push_stroke_point(&mut self, p: StrokePoint) {
         let unit = self.units_per_screen_pt();
         let min = MIN_POINT_DISTANCE_SCREEN * unit;
         if let Some(a) = &mut self.active {
@@ -1550,7 +1570,13 @@ impl SchreibApp {
             }
             a.last_raw = p;
             a.raw.push(p.pos());
-            if let Some(q) = a.stabilizer.push(p) {
+            if let Some(mut q) = a.stabilizer.push(p) {
+                // Die Glättung mittelt Punkte – auf dem Zirkelkreis zurücklegen.
+                if let Some(g @ aids::Guide::Circle { .. }) = a.ruler_edge {
+                    let r = g.project(q.pos());
+                    q.x = r.x;
+                    q.y = r.y;
+                }
                 let q = a.tip.bake(&mut a.stroke.points, q);
                 a.stroke.push(q, min);
             }

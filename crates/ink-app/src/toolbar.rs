@@ -165,14 +165,17 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         } else if lasso {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
-        if icon_button(ui, Icon::Ruler, app.ruler_visible())
-            .on_hover_text(
-                "Lineal – in der Mitte ziehen zum Verschieben, Knopf zum Drehen; \
-                 an der Kante zeichnen ergibt gerade Linien",
-            )
-            .clicked()
-        {
-            app.toggle_ruler();
+        let ruler_on = app.ruler_visible();
+        let resp = icon_button(ui, Icon::Ruler, ruler_on).on_hover_text(
+            "Lineal, Geodreieck, Winkelmesser, Zirkel – in der Mitte ziehen zum Verschieben, \
+             Knopf zum Drehen; an der Kante zeichnen ergibt gerade Linien",
+        );
+        if !ruler_on {
+            if resp.clicked() {
+                app.toggle_ruler();
+            }
+        } else {
+            popover(&resp, |ui| app.aid_menu(ui));
         }
         laser_button(app, ui);
         let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
