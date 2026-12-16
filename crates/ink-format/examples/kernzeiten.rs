@@ -1,6 +1,6 @@
 //! Zeiten der Kernoperationen auf einer großen Mitschrift (für Ruckler-Suche).
 //!
-//! `cargo run --release -p ink-format --example kernzeiten`
+//! `cargo run --release -p ink-format --example kernzeiten [ziel.snote]`
 
 use ink_core::document::Item;
 use ink_core::geom::Point;
@@ -22,6 +22,13 @@ fn ms<T>(label: &str, runs: u32, mut f: impl FnMut() -> T) {
 
 fn main() {
     let doc = ink_format::sample::handwriting(100, 400, 60);
+    // Mit Pfad als Argument: Dokument zusätzlich speichern (zum Öffnen in der App).
+    if let Some(path) = std::env::args().nth(1) {
+        if let Err(e) = ink_format::save(&doc, std::path::Path::new(&path)) {
+            eprintln!("Speichern fehlgeschlagen: {e}");
+        }
+        return;
+    }
     let strokes: usize = doc.pages.iter().map(|p| p.item_count()).sum();
     println!("Dokument: {} Seiten, {strokes} Striche", doc.pages.len());
     let page = &doc.pages[0];
