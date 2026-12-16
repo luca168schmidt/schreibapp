@@ -20,6 +20,7 @@ pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
 mod timer;
+mod toolbar_profile_ui;
 mod touch;
 mod touch_menu;
 
@@ -302,6 +303,8 @@ pub struct SchreibApp {
     lasso: Option<lasso::LassoInput>,
     /// Werkzeug für den laufenden Strich, wenn die Seitentaste es vorgibt.
     barrel: barrel::BarrelSwitch,
+    /// Zuletzt erkannte Fensterausrichtung (Werkzeugleisten-Profil).
+    orientation: Option<crate::toolbar_profiles::Orientation>,
     /// Kopierte Elemente (Lasso) und die Bilddaten dazu.
     clipboard: Vec<Item>,
     clipboard_assets: Vec<ink_core::asset::Asset>,
@@ -462,6 +465,7 @@ impl SchreibApp {
             erasing: None,
             lasso: None,
             barrel: barrel::BarrelSwitch::default(),
+            orientation: None,
             clipboard: Vec::new(),
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
@@ -3040,6 +3044,7 @@ impl eframe::App for SchreibApp {
             // Schwebend: Leiste als abgerundete Fläche mit Schatten über dem Tisch.
             // Sie liegt trotzdem in einem eigenen Streifen über der Schreibfläche,
             // damit der Stift-Capture sie nie verdeckt.
+            self.follow_orientation(ui.ctx());
             let floating = self.settings.floating_toolbar;
             let outer = if floating {
                 egui::Frame::new()

@@ -88,6 +88,7 @@ impl SchreibApp {
                     {
                         self.settings_changed();
                     }
+                    super::toolbar_profile_ui::profiles_ui(self, ui);
                     if ui
                         .checkbox(
                             &mut self.settings.animations,

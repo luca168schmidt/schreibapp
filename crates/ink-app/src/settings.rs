@@ -107,6 +107,12 @@ pub struct Settings {
     pub accent: Rgba,
     /// Werkzeugleiste als schwebende, abgerundete Leiste statt fester Kante.
     pub floating_toolbar: bool,
+    /// Profile der Werkzeugleiste für Hoch-/Querformat (siehe `toolbar_profiles`).
+    /// `floating_toolbar` ist jeweils der Wert des gerade geltenden Profils.
+    pub toolbar_profiles: crate::toolbar_profiles::ToolbarProfiles,
+    /// Stand der Profile; fehlt er (ältere Datei), 0.
+    #[serde(default)]
+    pub toolbar_profiles_rev: u32,
     /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
     pub animations: bool,
     /// Sortierung der Bibliothek.
@@ -325,6 +331,8 @@ impl Default for Settings {
             appearance: Appearance::default(),
             accent: Rgba::rgb(0x2F, 0x6F, 0xED),
             floating_toolbar: true,
+            toolbar_profiles: crate::toolbar_profiles::ToolbarProfiles::default(),
+            toolbar_profiles_rev: crate::toolbar_profiles::PROFILES_REV,
             animations: true,
             library_sort: LibrarySort::default(),
             opened_at: std::collections::BTreeMap::new(),
@@ -620,6 +628,11 @@ impl Settings {
             self.predict_ms = DEFAULT_PREDICT_MS;
             self.preview_rev = PREVIEW_REV;
         }
+        self.toolbar_profiles_rev = crate::toolbar_profiles::migrate(
+            self.toolbar_profiles_rev,
+            self.floating_toolbar,
+            &mut self.toolbar_profiles,
+        );
         self.buttons_rev =
             crate::buttons::migrate(self.buttons_rev, self.barrel_button, &mut self.buttons);
         self.predict_ms = if self.predict_ms.is_finite() {

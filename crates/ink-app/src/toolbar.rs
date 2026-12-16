@@ -57,35 +57,42 @@ fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
 pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
-        if icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
-            .on_hover_text("Seitenleiste ein-/ausblenden")
-            .clicked()
+        use crate::toolbar_profiles::ToolbarItem;
+        if app.toolbar_shows(ToolbarItem::Sidebar)
+            && icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
+                .on_hover_text("Seitenleiste ein-/ausblenden")
+                .clicked()
         {
             app.settings.show_sidebar = !app.settings.show_sidebar;
             app.settings_changed();
         }
-        let undo = ui
-            .add_enabled_ui(app.tab.history.can_undo(), |ui| {
-                icon_button(ui, Icon::Undo, false)
-            })
-            .inner
-            .on_hover_text(with_key(app, "Rückgängig", crate::shortcuts::Action::Undo));
-        if undo.clicked() {
-            app.undo();
-        }
-        let redo = ui
-            .add_enabled_ui(app.tab.history.can_redo(), |ui| {
-                icon_button(ui, Icon::Redo, false)
-            })
-            .inner
-            .on_hover_text(with_key(app, "Wiederholen", crate::shortcuts::Action::Redo));
-        if redo.clicked() {
-            app.redo();
+        if app.toolbar_shows(ToolbarItem::UndoRedo) {
+            let undo = ui
+                .add_enabled_ui(app.tab.history.can_undo(), |ui| {
+                    icon_button(ui, Icon::Undo, false)
+                })
+                .inner
+                .on_hover_text(with_key(app, "Rückgängig", crate::shortcuts::Action::Undo));
+            if undo.clicked() {
+                app.undo();
+            }
+            let redo = ui
+                .add_enabled_ui(app.tab.history.can_redo(), |ui| {
+                    icon_button(ui, Icon::Redo, false)
+                })
+                .inner
+                .on_hover_text(with_key(app, "Wiederholen", crate::shortcuts::Action::Redo));
+            if redo.clicked() {
+                app.redo();
+            }
         }
         divider(ui);
 
         // Werkzeuge: erneutes Tippen auf das aktive Werkzeug öffnet seine Einstellungen.
         for pen in PenKind::ALL {
+            if !app.toolbar_shows(ToolbarItem::Pen(pen)) {
+                continue;
+            }
             let selected = app.settings.tool == Tool::Pen && app.settings.active_pen == pen;
             let style = app
                 .settings
@@ -131,29 +138,8 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 scribble_controls(app, ui);
             });
         }
-        let texting = app.settings.tool == Tool::Text;
-        let resp = icon_button(ui, Icon::Text, texting).on_hover_text(
-            "Text – auf die Seite tippen und schreiben; nochmal tippen für die Größe",
-        );
-        if resp.clicked() && !texting {
-            app.set_tool(Tool::Text);
-            egui::Popup::close_all(ui.ctx());
-        } else if texting {
-            popover(&resp, |ui| {
-                ui.strong("Text");
-                let mut size = app.settings.text_size;
-                if ui
-                    .add(
-                        egui::Slider::new(&mut size, 8.0..=72.0)
-                            .suffix(" pt")
-                            .max_decimals(0)
-                            .text("Größe"),
-                    )
-                    .changed()
-                {
-                    app.set_text_size(size);
-                }
-            });
+        if app.toolbar_shows(ToolbarItem::Text) || app.settings.tool == Tool::Text {
+            text_button(app, ui);
         }
         let lasso = app.settings.tool == Tool::Lasso;
         let resp = icon_button(ui, Icon::Lasso, lasso).on_hover_text(
@@ -165,22 +151,28 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         } else if lasso {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
-        if icon_button(ui, Icon::Ruler, app.ruler_visible())
-            .on_hover_text(
-                "Lineal – in der Mitte ziehen zum Verschieben, Knopf zum Drehen; \
-                 an der Kante zeichnen ergibt gerade Linien",
-            )
-            .clicked()
+        if (app.toolbar_shows(ToolbarItem::Ruler) || app.ruler_visible())
+            && icon_button(ui, Icon::Ruler, app.ruler_visible())
+                .on_hover_text(
+                    "Lineal – in der Mitte ziehen zum Verschieben, Knopf zum Drehen; \
+                     an der Kante zeichnen ergibt gerade Linien",
+                )
+                .clicked()
         {
             app.toggle_ruler();
         }
-        laser_button(app, ui);
-        let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
-        if shelf.clicked() {
-            app.ensure_stickers();
+        if app.toolbar_shows(ToolbarItem::Laser) || app.settings.tool == Tool::Laser {
+            laser_button(app, ui);
         }
-        popover(&shelf, |ui| sticker_shelf(app, ui));
-        if icon_button(ui, Icon::Snip, false)
+        if app.toolbar_shows(ToolbarItem::Sticker) {
+            let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
+            if shelf.clicked() {
+                app.ensure_stickers();
+            }
+            popover(&shelf, |ui| sticker_shelf(app, ui));
+        }
+        if app.toolbar_shows(ToolbarItem::Snip)
+            && icon_button(ui, Icon::Snip, false)
             .on_hover_text(with_key(
                 app,
                 "Bildschirmausschnitt mit dem Snipping Tool – das Bild wird beim Zurückkehren eingefügt",
@@ -212,7 +204,8 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 app.focus_mode = false;
             }
-            if icon_button(ui, Icon::Present, false)
+            if app.toolbar_shows(ToolbarItem::Present)
+                && icon_button(ui, Icon::Present, false)
                 .on_hover_text(format!(
                     "{} – Vollbild, Laserpointer, Esc beendet",
                     with_key(app, "Präsentieren", crate::shortcuts::Action::Present)
@@ -236,23 +229,53 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.timer_widget(ui);
                 ui.add_space(6.0);
             }
-            let zoom = ui
-                .add(
-                    egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false),
-                )
-                .on_hover_text(with_key(
-                    app,
-                    "Auf Seitenbreite einpassen",
-                    crate::shortcuts::Action::FitWidth,
-                ));
-            if zoom.clicked() {
-                app.tab.needs_fit = true;
+            if app.toolbar_shows(ToolbarItem::Zoom) {
+                let zoom = ui
+                    .add(
+                        egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0))
+                            .frame(false),
+                    )
+                    .on_hover_text(with_key(
+                        app,
+                        "Auf Seitenbreite einpassen",
+                        crate::shortcuts::Action::FitWidth,
+                    ));
+                if zoom.clicked() {
+                    app.tab.needs_fit = true;
+                }
             }
             if has_pdf && app.search_open {
                 search_controls(app, ui);
             }
         });
     });
+}
+
+/// Text-Werkzeug; erneutes Tippen öffnet die Größe.
+fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let texting = app.settings.tool == Tool::Text;
+    let resp = icon_button(ui, Icon::Text, texting)
+        .on_hover_text("Text – auf die Seite tippen und schreiben; nochmal tippen für die Größe");
+    if resp.clicked() && !texting {
+        app.set_tool(Tool::Text);
+        egui::Popup::close_all(ui.ctx());
+    } else if texting {
+        popover(&resp, |ui| {
+            ui.strong("Text");
+            let mut size = app.settings.text_size;
+            if ui
+                .add(
+                    egui::Slider::new(&mut size, 8.0..=72.0)
+                        .suffix(" pt")
+                        .max_decimals(0)
+                        .text("Größe"),
+                )
+                .changed()
+            {
+                app.set_text_size(size);
+            }
+        });
+    }
 }
 
 /// Aktuelle Farbe (öffnet den Farbwähler) und Favoriten.
