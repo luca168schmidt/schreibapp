@@ -29,6 +29,8 @@ pub struct PenExtra {
     pub tip: TipShape,
     /// Gerade-Linie-Stift: jeder Strich wird eine gerade Linie.
     pub straight: bool,
+    /// Kurven-Stift: jeder Strich wird eine anpassbare Kurve (Spline).
+    pub curve: bool,
     /// Füllung erkannter geschlossener Formen.
     pub fill: ink_core::fill::FillPattern,
     /// Deckkraft der Füllung `0..=1`.
@@ -42,6 +44,7 @@ impl Default for PenExtra {
             smoothing: 0.4,
             tip: TipShape::Round,
             straight: false,
+            curve: false,
             fill: ink_core::fill::FillPattern::None,
             fill_opacity: 0.35,
         }

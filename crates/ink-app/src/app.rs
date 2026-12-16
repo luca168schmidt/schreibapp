@@ -1,6 +1,7 @@
 //! Hauptfenster der Schreibapp.
 
 mod barrel;
+mod curve_edit;
 mod files;
 mod gestures;
 mod guide;
@@ -1639,6 +1640,10 @@ impl SchreibApp {
                 active.stroke.points = ink_core::shapes::straighten(&active.stroke.points, 2.0);
             }
         }
+        // Kurven-Stift: Strich wird eine anpassbare Kurve (keine Geste).
+        let snapped = snapped
+            || (self.settings.pen_extra(active.stroke.style.pen).curve
+                && crate::pen_lines::make_curve(&mut active.stroke, self.units_per_screen_pt()));
 
         // Durchstreichen-Geste: überdeckte Striche löschen, die Geste selbst verwerfen.
         if !snapped

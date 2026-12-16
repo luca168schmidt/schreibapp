@@ -165,6 +165,11 @@ pub struct Stroke {
     /// Gruppe und Link (ältere Dateien: leer; ältere Programme ignorieren das Feld).
     #[serde(default, skip_serializing_if = "crate::document::ItemExtra::is_empty")]
     pub extra: crate::document::ItemExtra,
+    /// Stützpunkte einer Kurve (Spline), über die sie nachträglich angepasst
+    /// werden kann; `points` ist die abgetastete Kurve. Fehlt bei gewöhnlichen
+    /// Strichen und in älteren Dateien.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curve: Option<Vec<Point>>,
 }
 
 impl Stroke {
@@ -175,6 +180,7 @@ impl Stroke {
             style,
             points: Vec::new(),
             extra: crate::document::ItemExtra::default(),
+            curve: None,
         }
     }
 

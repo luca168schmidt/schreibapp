@@ -50,6 +50,10 @@ enum DragKind {
     },
     /// „Platz einfügen“: nur senkrecht verschieben.
     Space,
+    /// Stützpunkt einer Kurve verschieben.
+    CurvePoint {
+        index: usize,
+    },
 }
 
 enum LassoState {
@@ -181,6 +185,23 @@ impl SchreibApp {
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
+
+        if let Some(index) = self.hit_curve_handle(canvas, slots, screen)
+            && let Some(slot) = self.tab.selection.as_ref().and_then(|s| slots.get(s.page))
+        {
+            let pt = self.tab.camera.page_point(canvas, slot, screen);
+            let originals = self.selected_originals();
+            self.lasso = Some(LassoInput {
+                source,
+                pointer_id,
+                state: LassoState::Dragging {
+                    kind: DragKind::CurvePoint { index },
+                    start: pt,
+                    originals,
+                },
+            });
+            return;
+        }
 
         if self.crop_mode {
             if let Some(edges) = self.hit_crop_handle(canvas, slots, screen)
@@ -423,6 +444,10 @@ impl SchreibApp {
                     self.apply_crop(edges, pt);
                     return;
                 }
+                if let DragKind::CurvePoint { index } = *kind {
+                    self.apply_live(|orig| super::curve_edit::moved(orig, index, pt));
+                    return;
+                }
                 let t = match *kind {
                     DragKind::Move => Affine::translate(pt - *start),
                     DragKind::Space => Affine::translate(Point::new(0.0, pt.y - start.y)),
@@ -450,7 +475,7 @@ impl SchreibApp {
                         }
                         Affine::rotate_about(center, a)
                     }
-                    DragKind::Crop { .. } => Affine::IDENTITY,
+                    DragKind::Crop { .. } | DragKind::CurvePoint { .. } => Affine::IDENTITY,
                 };
                 self.apply_drag(&t);
             }
@@ -1192,6 +1217,7 @@ impl SchreibApp {
             }
             return;
         };
+        self.curve_overlay(painter, canvas, slots);
         painter.rect_filled(r, 4.0, accent.gamma_multiply(0.06));
         let border = [
             r.left_top(),

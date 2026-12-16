@@ -12,7 +12,11 @@ impl SchreibApp {
             page.visible_items()
                 .filter(|it| sel.ids.contains(&it.id()))
                 .filter_map(ink_core::document::Item::as_stroke)
-                .filter(|s| s.style.fill.is_none() && s.style.pen != ink_core::PenKind::Highlighter)
+                .filter(|s| {
+                    s.style.fill.is_none()
+                        && s.curve.is_none()
+                        && s.style.pen != ink_core::PenKind::Highlighter
+                })
                 .nth(1)
                 .is_some()
         })

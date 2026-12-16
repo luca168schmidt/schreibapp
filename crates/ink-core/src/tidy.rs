@@ -214,7 +214,9 @@ pub fn tidy_items(page: &Page, ids: &HashSet<ItemId>) -> (Transaction, HashSet<I
             match item {
                 // Formen (gefüllt) und Textmarker gehören nicht zur Schrift.
                 Item::Stroke(s)
-                    if s.style.fill.is_none() && s.style.pen != crate::PenKind::Highlighter =>
+                    if s.style.fill.is_none()
+                        && s.curve.is_none()
+                        && s.style.pen != crate::PenKind::Highlighter =>
                 {
                     found.push((li, at, s));
                 }

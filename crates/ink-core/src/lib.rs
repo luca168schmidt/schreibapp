@@ -7,6 +7,7 @@ pub mod asset;
 pub mod calc;
 pub mod circuit;
 pub mod color;
+pub mod curve;
 pub mod document;
 pub mod edit;
 pub mod erase_session;

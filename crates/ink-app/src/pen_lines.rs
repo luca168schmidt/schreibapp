@@ -69,6 +69,14 @@ pub(crate) fn line_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
         .checkbox(&mut extra.straight, "Gerade Linie")
         .on_hover_text("Jeder Strich wird automatisch eine gerade Linie")
         .changed();
+    let extra = app.settings.active_extra_mut();
+    changed |= ui
+        .checkbox(&mut extra.curve, "Kurve")
+        .on_hover_text(
+            "Jeder Strich wird eine glatte Kurve; mit dem Lasso ausgewählt lässt sie sich \
+             über ihre Punkte anpassen",
+        )
+        .changed();
     changed |= ui
         .checkbox(&mut app.settings.writing_guide, "Hilfslinie beim Schreiben")
         .on_hover_text("Zeigt beim Schreiben die Grundlinie der aktuellen Zeile")
@@ -298,10 +306,40 @@ pub(crate) fn tidy_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Kurven-Stift: macht aus dem fertigen Strich eine Kurve durch wenige
+/// Stützpunkte (Abweichung etwa 2 Bildschirmpunkte). `false` bei zu kurzen Strichen.
+pub(crate) fn make_curve(stroke: &mut ink_core::Stroke, unit: f32) -> bool {
+    let raw: Vec<ink_core::Point> = stroke.points.iter().map(StrokePoint::pos).collect();
+    let ctrl = ink_core::curve::controls_from(&raw, 2.0 * unit);
+    if ctrl.len() < 2 {
+        return false;
+    }
+    ink_core::curve::apply(stroke, ctrl);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ink_core::Point;
+
+    #[test]
+    fn curve_pen_turns_strokes_into_editable_curves() {
+        let mut s = ink_core::Stroke::new(StrokeStyle::default());
+        for i in 0..=100 {
+            let x = i as f32;
+            s.push(StrokePoint::new(x, (x / 20.0).sin() * 15.0, 0.5), 0.0);
+        }
+        assert!(make_curve(&mut s, 1.0));
+        let ctrl = s.curve.clone().unwrap();
+        assert!(ctrl.len() >= 3 && ctrl.len() <= ink_core::curve::MAX_CONTROLS);
+        // Anfang und Ende bleiben.
+        assert_eq!(s.points[0].pos(), Point::new(0.0, 0.0));
+        let mut dot = ink_core::Stroke::new(StrokeStyle::default());
+        dot.push(StrokePoint::new(1.0, 1.0, 0.5), 0.0);
+        assert!(!make_curve(&mut dot, 1.0));
+        assert!(dot.curve.is_none());
+    }
 
     #[test]
     fn only_closed_shapes_get_a_fill() {

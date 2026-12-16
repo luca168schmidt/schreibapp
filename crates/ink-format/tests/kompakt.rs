@@ -81,6 +81,7 @@ fn line_style_survives_save_and_old_strokes_stay_solid() {
             assert_eq!(s.style.dash, LineDash::Solid);
             assert_eq!(s.style.ends, LineEnds::None);
             assert!(s.style.fill.is_none());
+            assert!(s.curve.is_none());
         }
     }
     let mut doc = sample::handwriting(1, 4, 20);
@@ -94,6 +95,11 @@ fn line_style_survives_save_and_old_strokes_stay_solid() {
                     color: ink_core::Rgba::with_alpha(10, 20, 30, 90),
                     pattern: ink_core::fill::FillPattern::CrossHatch,
                 });
+                s.curve = Some(vec![
+                    ink_core::Point::new(1.0, 2.0),
+                    ink_core::Point::new(30.0, 5.0),
+                    ink_core::Point::new(60.0, -4.0),
+                ]);
                 n += 1;
             }
         }
