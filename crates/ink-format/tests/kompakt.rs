@@ -119,7 +119,10 @@ fn old_files_have_no_markups_and_markups_survive_saving() {
     let doc = ink_format::load(&fixture("format-v3.snote")).unwrap();
     // Alte Datei: nur das Lesezeichen (Seitentitel), keine Markierungen.
     let list = annot::collect(&doc);
-    assert!(list.iter().all(|a| !matches!(a.kind, AnnotationKind::Markup(_))));
+    assert!(
+        list.iter()
+            .all(|a| !matches!(a.kind, AnnotationKind::Markup(_)))
+    );
     assert!(list.iter().any(|a| a.kind == AnnotationKind::Bookmark));
 
     let mut doc = sample::handwriting(1, 5, 30);
