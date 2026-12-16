@@ -131,6 +131,12 @@ pub enum ServiceEvent {
         query: String,
         hits: Vec<(AssetId, SearchHit)>,
     },
+    /// Zeichen einer PDF-Seite mit Boxen (Textauswahl).
+    PageText {
+        asset: AssetId,
+        page: u32,
+        result: std::result::Result<Vec<crate::text::PageChar>, String>,
+    },
     /// Vorschaubild der ersten Seite einer Notiz (Bibliothek).
     Thumbnail {
         file: PathBuf,
@@ -170,6 +176,10 @@ enum Cmd {
         file: PathBuf,
         cache: Option<PathBuf>,
         width: u32,
+    },
+    PageText {
+        asset: Asset,
+        page: u32,
     },
 }
 
@@ -249,6 +259,11 @@ impl PdfService {
     /// vor, wird es nur gelesen; sonst gerendert und dort als PNG abgelegt.
     pub fn thumbnail(&self, file: PathBuf, cache: Option<PathBuf>, width: u32) -> Result<()> {
         self.send(Cmd::Thumbnail { file, cache, width })
+    }
+
+    /// Zeichen einer PDF-Seite anfordern (Antwort: `ServiceEvent::PageText`).
+    pub fn page_text(&self, asset: Asset, page: u32) -> Result<()> {
+        self.send(Cmd::PageText { asset, page })
     }
 
     /// Alle angekommenen Ergebnisse abholen.
@@ -355,6 +370,17 @@ fn handle(engine: &mut Engine, cmd: Cmd, emit: &dyn Fn(ServiceEvent)) {
             let result =
                 thumbnail(engine, &file, cache.as_deref(), width).map_err(|e| e.to_string());
             emit(ServiceEvent::Thumbnail { file, result });
+        }
+        Cmd::PageText { asset, page } => {
+            let result = engine
+                .open(&asset)
+                .and_then(|_| engine.page_chars(&asset.id, page))
+                .map_err(|e| e.to_string());
+            emit(ServiceEvent::PageText {
+                asset: asset.id,
+                page,
+                result,
+            });
         }
         Cmd::Search { assets, query } => {
             let mut hits = Vec::new();

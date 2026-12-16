@@ -175,6 +175,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.toggle_ruler();
         }
         laser_button(app, ui);
+        pdf_text_button(app, ui);
         let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
         if shelf.clicked() {
             app.ensure_stickers();
@@ -194,7 +195,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
         let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
-        if selecting || !matches!(app.settings.tool, Tool::Eraser | Tool::Laser) {
+        if selecting || !matches!(app.settings.tool, Tool::Eraser | Tool::Laser | Tool::PdfText) {
             color_row(app, ui);
         }
         if selecting {
@@ -494,6 +495,29 @@ fn laser_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
         && !on
     {
         app.set_tool(Tool::Laser);
+        egui::Popup::close_all(ui.ctx());
+    }
+}
+
+/// Werkzeug „PDF-Text“ (nur bei Dokumenten mit PDF-Seiten sichtbar).
+fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let on = app.settings.tool == Tool::PdfText;
+    if !on
+        && !app
+            .tab
+            .doc
+            .pages
+            .iter()
+            .any(|p| p.background.pdf().is_some())
+    {
+        return;
+    }
+    if icon_button(ui, Icon::PdfText, on)
+        .on_hover_text("PDF-Text – Text auswählen, kopieren, markieren, unter- oder durchstreichen")
+        .clicked()
+        && !on
+    {
+        app.set_tool(Tool::PdfText);
         egui::Popup::close_all(ui.ctx());
     }
 }

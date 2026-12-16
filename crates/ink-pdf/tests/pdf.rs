@@ -548,3 +548,32 @@ fn export_keeps_jpegs_unchanged_and_shrinks_only_on_request() {
     let out = asset(small);
     assert_eq!(e.open(&out).unwrap().page_count(), 1);
 }
+
+#[test]
+fn page_chars_select_text_like_the_search() {
+    let Some(mut e) = engine() else { return };
+    let a = asset(ink_pdf::sample_pdf(&["Hallo Schreibapp"], true).unwrap());
+    e.open(&a).unwrap();
+    let a0 = asset(ink_pdf::sample_pdf(&["Hallo Schreibapp"], false).unwrap());
+    e.open(&a0).unwrap();
+    let chars = e.page_chars(&a0.id, 0).unwrap();
+    assert!(chars.len() >= 16, "{}", chars.len());
+    // Boxen liegen wie die Suchtreffer (App-Koordinaten).
+    let hit = e.search(&a0.id, "schreibapp").unwrap()[0].rects[0];
+    let s_idx = chars.iter().position(|c| c.ch == 'S').unwrap();
+    let s = chars[s_idx].rect;
+    assert!(
+        (s[0] - hit[0]).abs() < 3.0 && s[1] < hit[3] && s[3] > hit[1],
+        "{s:?} {hit:?}"
+    );
+    // Von „S“ bis zum letzten Buchstaben ziehen ergibt das Wort und eine Zeile.
+    let (mx, my) = ((s[0] + s[2]) * 0.5, (s[1] + s[3]) * 0.5);
+    let start = ink_pdf::text::char_at(&chars, mx, my, 4.0).unwrap();
+    let end = ink_pdf::text::char_at(&chars, hit[2] + 30.0, my, 40.0).unwrap();
+    let range = ink_pdf::text::ordered(end, start);
+    assert_eq!(ink_pdf::text::text_of(&chars, range.clone()), "Schreibapp");
+    assert_eq!(ink_pdf::text::line_rects(&chars, range).len(), 1);
+    // Gedrehte Seite liefert ebenfalls Zeichen (Boxen auf der gedrehten Seite).
+    let rot = e.page_chars(&a.id, 0).unwrap();
+    assert!(rot.iter().any(|c| c.ch == 'H' && c.has_box()));
+}

@@ -9,6 +9,7 @@ mod lasso;
 mod learn;
 mod menus;
 mod palette;
+mod pdf_text;
 mod pipette;
 mod ruler;
 mod settings_ui;
@@ -354,6 +355,8 @@ pub struct SchreibApp {
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
     laser: laser::Laser,
+    /// Textauswahl im PDF (Werkzeug „PDF-Text“).
+    pub(crate) pdf_text: pdf_text::PdfTextState,
     /// Präsentationsmodus aktiv.
     presentation: Option<laser::Presentation>,
     /// Dialog „Element einfügen“ (offen mit der gewählten Vorlage).
@@ -492,6 +495,7 @@ impl SchreibApp {
             stickers: stickers::StickerShelf::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
+            pdf_text: pdf_text::PdfTextState::default(),
             presentation: None,
             eraser_hover: None,
             mesh_counter: Counter::default(),
@@ -1860,6 +1864,16 @@ impl SchreibApp {
                         self.text_down(canvas_rect, slots, screen);
                         continue;
                     }
+                    if !s.eraser && self.settings.tool == Tool::PdfText {
+                        self.pdf_text_down(
+                            canvas_rect,
+                            slots,
+                            screen,
+                            InputSource::NativePen,
+                            s.pointer_id,
+                        );
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Lasso {
                         self.lasso_down(
                             canvas_rect,
@@ -1900,6 +1914,14 @@ impl SchreibApp {
                             self.ruler_move(canvas_rect, screen);
                         } else {
                             self.ruler_up();
+                        }
+                        continue;
+                    }
+                    if self.pdf_text_dragging(InputSource::NativePen, s.pointer_id) {
+                        if s.phase == PenPhase::Move {
+                            self.pdf_text_move(canvas_rect, slots, screen);
+                        } else {
+                            self.pdf_text_up();
                         }
                         continue;
                     }
@@ -2086,6 +2108,10 @@ impl SchreibApp {
                             self.text_down(canvas_rect, slots, pos);
                             continue;
                         }
+                        if self.settings.tool == Tool::PdfText {
+                            self.pdf_text_down(canvas_rect, slots, pos, InputSource::Pointer, 0);
+                            continue;
+                        }
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
                         {
                             if self.wants_erase(false) {
@@ -2122,11 +2148,17 @@ impl SchreibApp {
                         self.ruler_up();
                     } else if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
+                    } else if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_up();
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_move(canvas_rect, pos);
+                        continue;
+                    }
+                    if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_move(canvas_rect, slots, pos);
                         continue;
                     }
                     if self.ruler_dragging(InputSource::Pointer, 0) {
@@ -2167,6 +2199,9 @@ impl SchreibApp {
                 egui::Event::PointerGone => {
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
+                    }
+                    if self.pdf_text_dragging(InputSource::Pointer, 0) {
+                        self.pdf_text_up();
                     }
                     if self
                         .lasso
@@ -2458,6 +2493,7 @@ impl SchreibApp {
         self.lasso_overlay(&painter, canvas_rect, &slots);
         self.link_badges(&painter, canvas_rect, &slots);
         self.text_overlay(&ctx, canvas_rect, &slots);
+        self.pdf_text_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {
