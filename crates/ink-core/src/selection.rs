@@ -327,6 +327,71 @@ pub fn recolor_items(
     map_items(page, ids, |it| it.recolored(color))
 }
 
+/// Ändert die Strichstärke der ausgewählten Striche um `factor` (Text und
+/// Bilder bleiben unverändert).
+#[must_use]
+pub fn scale_stroke_widths(
+    page: &Page,
+    ids: &HashSet<ItemId>,
+    factor: f32,
+) -> (Transaction, HashSet<ItemId>) {
+    if !factor.is_finite() || factor <= 0.0 {
+        return (Transaction::default(), ids.clone());
+    }
+    map_items(page, ids, |it| match it {
+        Item::Stroke(s) => {
+            let mut s = s.clone();
+            s.style.width = (s.style.width * factor).clamp(0.05, 500.0);
+            Item::Stroke(s)
+        }
+        _ => it.clone(),
+    })
+}
+
+/// Holt die Auswahl nach vorn (`to_front`, ans Ende der Ebene, wird zuletzt
+/// gezeichnet) oder nach hinten (an den Anfang). Die Reihenfolge innerhalb der
+/// Auswahl bleibt erhalten; IDs bleiben gleich. Ein Undo-Schritt.
+#[must_use]
+pub fn reorder_items(page: &Page, ids: &HashSet<ItemId>, to_front: bool) -> Transaction {
+    let mut changes = Vec::new();
+    for layer in &page.layers {
+        let (picked, rest): (Vec<Item>, Vec<Item>) = layer
+            .items
+            .iter()
+            .cloned()
+            .partition(|it| ids.contains(&it.id()));
+        if picked.is_empty() {
+            continue;
+        }
+        let new: Vec<Item> = if to_front {
+            rest.into_iter().chain(picked).collect()
+        } else {
+            picked.into_iter().chain(rest).collect()
+        };
+        if new == layer.items {
+            continue;
+        }
+        changes.extend(
+            crate::edit::replace_layer(page.id, layer.id, layer.items.clone(), new).changes,
+        );
+    }
+    Transaction::new(changes)
+}
+
+/// Oberstes sichtbares Element unter `pt` (Striche mit Toleranz `tol`, Text
+/// und Bilder über ihr Rechteck).
+#[must_use]
+pub fn item_at(page: &Page, pt: Point, tol: f32) -> Option<ItemId> {
+    let items: Vec<&Item> = page.visible_items().collect();
+    items.into_iter().rev().find_map(|item| {
+        let hit = match item {
+            Item::Stroke(s) => crate::eraser::touches(s, pt, tol),
+            Item::Text(_) | Item::Image(_) => item.bounds().contains(pt),
+        };
+        hit.then(|| item.id())
+    })
+}
+
 /// Fügt Kopien von `items` (neue IDs, um `offset` verschoben) oben auf der Seite
 /// ein. Liefert die Transaktion und die IDs der eingefügten Elemente.
 #[must_use]
@@ -392,6 +457,57 @@ mod tests {
             Point::new(x1, y1),
             Point::new(x0, y1),
         ]
+    }
+
+    #[test]
+    fn z_order_front_and_back_is_undoable() {
+        let a = stroke(&[(0.0, 0.0), (10.0, 0.0)]);
+        let b = stroke(&[(0.0, 5.0), (10.0, 5.0)]);
+        let c = stroke(&[(0.0, 9.0), (10.0, 9.0)]);
+        let (ia, ib, ic) = (a.id(), b.id(), c.id());
+        let mut doc = doc_with(vec![a, b, c]);
+        let mut history = History::default();
+        let order = |doc: &Document| -> Vec<ItemId> {
+            doc.pages[0].visible_items().map(Item::id).collect()
+        };
+        let sel: HashSet<ItemId> = [ia].into_iter().collect();
+        let tx = reorder_items(&doc.pages[0], &sel, true);
+        assert!(history.execute(&mut doc, tx).is_ok());
+        assert_eq!(order(&doc), vec![ib, ic, ia]);
+        let sel: HashSet<ItemId> = [ic, ia].into_iter().collect();
+        let tx = reorder_items(&doc.pages[0], &sel, false);
+        assert!(history.execute(&mut doc, tx).is_ok());
+        assert_eq!(order(&doc), vec![ic, ia, ib]);
+        // Schon ganz hinten: keine Änderung, kein Undo-Schritt.
+        assert!(reorder_items(&doc.pages[0], &sel, false).changes.is_empty());
+        assert!(history.undo(&mut doc).is_some_and(|r| r.is_ok()));
+        assert_eq!(order(&doc), vec![ib, ic, ia]);
+        assert!(history.undo(&mut doc).is_some_and(|r| r.is_ok()));
+        assert_eq!(order(&doc), vec![ia, ib, ic]);
+    }
+
+    #[test]
+    fn stroke_width_scaling_and_item_hit() {
+        let a = stroke(&[(0.0, 0.0), (100.0, 0.0)]);
+        let ia = a.id();
+        let w0 = match &a {
+            Item::Stroke(s) => s.style.width,
+            _ => unreachable!(),
+        };
+        let mut doc = doc_with(vec![a]);
+        let sel: HashSet<ItemId> = [ia].into_iter().collect();
+        let (tx, after) = scale_stroke_widths(&doc.pages[0], &sel, 2.0);
+        let mut history = History::default();
+        assert!(history.execute(&mut doc, tx).is_ok());
+        assert_eq!(after.len(), 1);
+        let w1 = match doc.pages[0].visible_items().next() {
+            Some(Item::Stroke(s)) => s.style.width,
+            _ => unreachable!(),
+        };
+        assert!((w1 - 2.0 * w0).abs() < 1e-5);
+        let id = doc.pages[0].visible_items().next().map(Item::id);
+        assert_eq!(item_at(&doc.pages[0], Point::new(50.0, 1.0), 3.0), id);
+        assert_eq!(item_at(&doc.pages[0], Point::new(50.0, 30.0), 3.0), None);
     }
 
     #[test]

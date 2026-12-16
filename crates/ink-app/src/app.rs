@@ -18,6 +18,7 @@ mod templates_ui;
 pub(crate) mod text;
 mod timer;
 mod touch;
+mod touch_menu;
 
 use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::{PreviewMode, Settings, Tool};
@@ -1738,7 +1739,8 @@ impl SchreibApp {
         let capture = (!ctx.any_popup_open()
             && self.template_dialog.is_none()
             && self.settings_dialog.is_none()
-            && self.palette.is_none())
+            && self.palette.is_none()
+            && self.touch.menu.is_none())
         .then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
@@ -1983,7 +1985,7 @@ impl SchreibApp {
         response: &egui::Response,
     ) {
         // Klicks, die ein Popup schließen, sollen nicht schreiben.
-        let blocked = ctx.any_popup_open();
+        let blocked = ctx.any_popup_open() || self.touch.menu.is_some();
         let events = ctx.input(|i| i.events.clone());
         for ev in events {
             match ev {
@@ -2405,6 +2407,8 @@ impl SchreibApp {
             self.perf_overlay(&ctx, &painter, canvas_rect);
         }
         self.eraser_preview(&ctx, canvas_rect);
+        self.touch_hold_overlay(&ctx, &painter);
+        self.touch_menu_ui(&ctx, canvas_rect);
     }
 
     /// Leistungsanzeige: FPS, Frame-Zeiten, Eingabe-Latenz und Speicher.

@@ -16,7 +16,6 @@ pub(crate) const SLOP: f32 = 10.0;
 /// Längste Dauer eines Zwei-/Drei-Finger-Tipps (erster Kontakt bis letztes Abheben).
 pub(crate) const MULTI_TAP_SECS: f64 = 0.25;
 /// Ab hier zeigt sich der wachsende Ring beim Halten (kein Flackern beim Scrollen).
-#[allow(dead_code)]
 pub(crate) const RING_DELAY_SECS: f64 = 0.12;
 /// Zeitfenster für die Geschwindigkeit beim Loslassen (s).
 const VELOCITY_WINDOW: f64 = 0.08;
@@ -144,7 +143,6 @@ impl Gestures {
     }
 
     /// Fortschritt des Haltens 0…1 und Ort (für den wachsenden Ring).
-    #[allow(dead_code)]
     pub(crate) fn hold_progress(&self, now: f64) -> Option<(Pos2, f32)> {
         if !self.holding() {
             return None;

@@ -638,6 +638,71 @@ impl SchreibApp {
         true
     }
 
+    /// Strichstärke der Auswahl ändern (Faktor; Text und Bilder bleiben).
+    pub(crate) fn scale_selection_width(&mut self, factor: f32) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let (tx, ids) = selection::scale_stroke_widths(page, &sel.ids, factor);
+        self.execute_with_selection(tx, sel.page, ids, "Strichstärke");
+    }
+
+    /// Auswahl in den Vordergrund (`true`) oder Hintergrund holen.
+    pub(crate) fn reorder_selection(&mut self, to_front: bool) {
+        self.lasso_up();
+        let Some(sel) = &self.tab.selection else {
+            return;
+        };
+        let Some(page) = self.tab.doc.pages.get(sel.page) else {
+            return;
+        };
+        let tx = selection::reorder_items(page, &sel.ids, to_front);
+        let (page_idx, ids) = (sel.page, sel.ids.clone());
+        self.execute_with_selection(
+            tx,
+            page_idx,
+            ids,
+            if to_front {
+                "Vordergrund"
+            } else {
+                "Hintergrund"
+            },
+        );
+    }
+
+    /// Wählt das oberste Element unter `screen` aus (`true`, falls getroffen).
+    pub(super) fn select_item_at(
+        &mut self,
+        canvas: Rect,
+        slots: &[PageSlot],
+        screen: Pos2,
+    ) -> bool {
+        let Some((page_idx, pt)) = self.tab.camera.hit_page(canvas, slots, screen) else {
+            return false;
+        };
+        let tol = 8.0 * self.units_per_screen_pt();
+        let Some(id) = self
+            .tab
+            .doc
+            .pages
+            .get(page_idx)
+            .and_then(|p| selection::item_at(p, pt, tol))
+        else {
+            return false;
+        };
+        self.lasso_up();
+        self.crop_mode = false;
+        self.tab.selection = Some(Selection {
+            page: page_idx,
+            ids: [id].into_iter().collect(),
+        });
+        true
+    }
+
     /// Klebeband über die Auswahl legen (oberstes Element); das Band wird ausgewählt.
     pub(crate) fn tape_selection(&mut self) {
         let Some((page_idx, r)) = self.selection_page_rect() else {

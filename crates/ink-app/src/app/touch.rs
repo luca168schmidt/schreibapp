@@ -55,6 +55,10 @@ pub(super) struct TouchState {
     pub(super) gestures: Gestures,
     pub(super) kinetic: Kinetic,
     pub(super) target: TouchTarget,
+    /// Offenes Kontextmenü (langer Druck).
+    pub(super) menu: Option<super::touch_menu::TouchMenu>,
+    /// Der nächste Ein-Finger-Tipp schließt nur das Menü (hebt nichts auf).
+    swallow_tap: bool,
     /// Finger, die nicht zur Geste gehören (Lineal, außerhalb der Seite).
     ignored: Vec<u64>,
     last_time: Option<f64>,
@@ -118,7 +122,7 @@ impl SchreibApp {
 
     fn touch_action(
         &mut self,
-        _ctx: &egui::Context,
+        ctx: &egui::Context,
         canvas_rect: Rect,
         slots: &[PageSlot],
         action: Action,
@@ -126,6 +130,8 @@ impl SchreibApp {
         match action {
             Action::Down(pos) => {
                 self.touch.kinetic.stop();
+                self.touch.swallow_tap = self.touch.menu.is_some();
+                self.close_touch_menu();
                 self.touch.target = TouchTarget::View;
                 let on_selection = self.has_selection()
                     && touch_hits_selection(self.selection_screen_rect(canvas_rect, slots), pos);
@@ -165,7 +171,8 @@ impl SchreibApp {
             }
             Action::Tap { fingers: 1, pos } => {
                 // Antippen außerhalb hebt die Auswahl auf.
-                if self.has_selection()
+                if !std::mem::take(&mut self.touch.swallow_tap)
+                    && self.has_selection()
                     && !touch_hits_selection(self.selection_screen_rect(canvas_rect, slots), pos)
                 {
                     self.lasso_up();
@@ -194,7 +201,7 @@ impl SchreibApp {
                     self.touch.target = TouchTarget::View;
                 }
             }
-            Action::LongPress(_) => {}
+            Action::LongPress(pos) => self.open_touch_menu(ctx, canvas_rect, slots, pos),
         }
     }
 
