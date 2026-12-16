@@ -630,8 +630,17 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
         None => r.on_hover_text(text),
     };
     if hover(
-        ui.add_enabled(ok, egui::Button::new("PDF importieren …")),
-        "In eine leere Notiz oder nach der aktuellen Seite einfügen",
+        ui.add_enabled(ok, egui::Button::new("PDF öffnen …")),
+        "Die PDF an ihrem Ort bearbeiten; Speichern schreibt die Notizen in diese PDF",
+    )
+    .clicked()
+    {
+        app.open_pdf_dialog();
+        *close = true;
+    }
+    if hover(
+        ui.add_enabled(ok, egui::Button::new("PDF-Seiten einfügen …")),
+        "Seiten einer PDF in dieses Dokument nach der aktuellen Seite einfügen",
     )
     .clicked()
     {

@@ -41,7 +41,7 @@ fn commands() -> Vec<(Cmd, &'static str, &'static str)> {
         (Cmd::Pipette, "Pipette", "farbe übernehmen"),
         (Cmd::Settings, "Einstellungen …", "optionen design akzent dunkel hell"),
         (Cmd::Library, "Bibliothek", "notizen ordner übersicht"),
-        (Cmd::PdfImport, "PDF importieren …", "öffnen datei"),
+        (Cmd::PdfImport, "PDF öffnen …", "importieren datei bearbeiten"),
     ]);
     v
 }
@@ -95,7 +95,7 @@ impl SchreibApp {
             Cmd::Pipette => self.start_color_pick(),
             Cmd::Settings => self.open_settings(),
             Cmd::Library => self.open_library(),
-            Cmd::PdfImport => self.import_pdf_dialog(),
+            Cmd::PdfImport => self.open_pdf_dialog(),
         }
     }
 

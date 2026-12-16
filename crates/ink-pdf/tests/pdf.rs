@@ -408,7 +408,9 @@ fn pdf_with_notes_is_visible_and_reloads_editable() {
 
     // Wieder öffnen: Striche sind bearbeitbar, Hintergrund ist das Original
     // (ohne eingebrannte Striche, sonst würden sie doppelt gezeichnet).
-    let re = e.load_pdf_document(saved.clone(), "Übung", "Übung.pdf").unwrap();
+    let re = e
+        .load_pdf_document(saved.clone(), "Übung", "Übung.pdf")
+        .unwrap();
     assert!(re.embedded);
     assert_eq!(re.doc.pages[0].item_count(), 1);
     assert_eq!(re.doc.pages[0].id, doc.pages[0].id);

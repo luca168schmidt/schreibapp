@@ -1,0 +1,553 @@
+//! Speichern am Ursprungsort: Öffnen von Notizen und PDFs aus beliebigen
+//! Ordnern, „Speichern unter“, Entwürfe für neue Dokumente und die
+//! Rückfragen, wenn Speichern nicht klappt.
+
+use super::SchreibApp;
+use crate::docfile::{self, FileKind, SaveError, SaveJob, Stamp};
+use ink_core::Document;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// Wartezeit, bevor eine gesperrte Datei erneut gespeichert wird.
+const LOCKED_RETRY: Duration = Duration::from_secs(15);
+/// Wartezeit nach sonstigen Fehlern.
+const ERROR_RETRY: Duration = Duration::from_secs(30);
+
+/// Ob und wann der Tab wieder automatisch gespeichert wird.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SaveBlock {
+    #[default]
+    None,
+    /// Wartet auf eine Entscheidung (Konflikt, keine Rechte, Datei fehlt).
+    Paused,
+    /// Datei gesperrt: frühestens dann erneut versuchen.
+    RetryAt(Instant),
+}
+
+/// Rückfrage nach fehlgeschlagenem Speichern.
+pub(crate) struct SaveProblem {
+    key: u64,
+    file: PathBuf,
+    error: SaveError,
+}
+
+#[derive(Clone, Copy)]
+enum ProblemChoice {
+    Overwrite,
+    SaveAs,
+    Recreate,
+    Later,
+}
+
+#[derive(Clone, Copy)]
+enum DraftChoice {
+    SaveAs,
+    Discard,
+    Cancel,
+}
+
+fn display_name(p: &Path) -> String {
+    p.file_name().map_or_else(
+        || p.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+fn key_of(p: &Path) -> String {
+    p.to_string_lossy().into_owned()
+}
+
+impl SchreibApp {
+    /// Ordner für Entwürfe (neue Dokumente, die noch keinen Ort haben).
+    pub(crate) fn drafts_dir(&self) -> PathBuf {
+        let r = &self.storage.recovery_dir;
+        r.parent()
+            .map_or_else(|| r.join("entwuerfe"), |p| p.join("entwuerfe"))
+    }
+
+    pub(crate) fn is_draft_path(&self, p: &Path) -> bool {
+        p.starts_with(self.drafts_dir())
+    }
+
+    /// Dateidialog, der im zuletzt benutzten Ordner startet.
+    pub(crate) fn file_dialog(&self) -> rfd::FileDialog {
+        let start = self
+            .settings
+            .last_dir
+            .clone()
+            .filter(|d| d.is_dir())
+            .or_else(|| self.library_root());
+        match start {
+            Some(dir) => rfd::FileDialog::new().set_directory(dir),
+            None => rfd::FileDialog::new(),
+        }
+    }
+
+    /// Merkt sich den Ordner einer im Dialog gewählten Datei.
+    pub(crate) fn remember_dir(&mut self, picked: &Path) {
+        let dir = if picked.is_dir() {
+            Some(picked)
+        } else {
+            picked.parent()
+        };
+        if let Some(dir) = dir
+            && self.settings.last_dir.as_deref() != Some(dir)
+        {
+            self.settings.last_dir = Some(dir.to_path_buf());
+            self.settings_changed();
+        }
+    }
+
+    /// Öffnet eine Notiz oder PDF als Tab. Gespeichert wird später genau dorthin.
+    pub(crate) fn open_file(&mut self, path: &Path) {
+        if let Some(i) = self.tab_index_of(path) {
+            self.activate(i);
+            return;
+        }
+        let kind = docfile::kind_of(path);
+        if kind == FileKind::Pdf
+            && let Some(why) = self.pdf.unavailable.clone()
+        {
+            self.set_status(why, true);
+            return;
+        }
+        match docfile::load(path, None) {
+            Ok((doc, marker, embedded)) => {
+                let now = docfile::stamp(path);
+                let known = self.settings.file_stamps.get(&key_of(path)).copied();
+                // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
+                // Stand als die Datei: dann vor dem Überschreiben fragen.
+                let changed_outside = kind == FileKind::Pdf
+                    && embedded
+                    && matches!((known, now), (Some(k), Some(n)) if k != n);
+                self.add_tab(doc, path.to_path_buf(), marker);
+                self.tab.disk = if changed_outside { known } else { now };
+                self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
+                self.tab.draft = self.is_draft_path(path);
+                if !self.tab.draft {
+                    self.settings.mark_opened(path);
+                    self.settings_changed();
+                }
+                if changed_outside {
+                    self.set_status(
+                        format!(
+                            "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
+                             Vor dem Überschreiben fragt die App nach.",
+                            display_name(path)
+                        ),
+                        false,
+                    );
+                } else if self.tab.foreign_pdf {
+                    self.set_status(
+                        "PDF geöffnet – Notizen werden beim Speichern direkt in diese PDF geschrieben",
+                        false,
+                    );
+                }
+            }
+            Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
+        }
+    }
+
+    /// „Öffnen …“: Notizen und PDFs aus beliebigen Ordnern.
+    pub(crate) fn open_dialog(&mut self) {
+        let dialog = self
+            .file_dialog()
+            .add_filter("Notizen und PDFs", &[ink_format::EXTENSION, "pdf"])
+            .add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION])
+            .add_filter("PDF", &["pdf"]);
+        if let Some(path) = dialog.pick_file() {
+            self.remember_dir(&path);
+            self.open_file(&path);
+        }
+    }
+
+    /// „PDF öffnen …“: die PDF wird an ihrem Ort bearbeitet.
+    pub(crate) fn open_pdf_dialog(&mut self) {
+        if let Some(path) = self.file_dialog().add_filter("PDF", &["pdf"]).pick_file() {
+            self.remember_dir(&path);
+            self.open_file(&path);
+        }
+    }
+
+    /// Neues Dokument ohne Ort: Entwurf (mit Autosave und Absturzschutz);
+    /// den Ort wählt man beim ersten Speichern.
+    pub(crate) fn new_draft(&mut self) {
+        let dir = self.drafts_dir();
+        let name = crate::library::new_note_name();
+        if self.create_note(Document::new(name.clone()), &dir, &name) {
+            self.tab.draft = true;
+            self.set_status(
+                "Neue Notiz – beim ersten Speichern (Strg+S) wählst du den Ort",
+                false,
+            );
+        }
+    }
+
+    /// Speicherauftrag für den aktiven Tab.
+    pub(super) fn save_job(&self, file: PathBuf, seq: u64) -> SaveJob {
+        self.save_job_for(&self.tab, file, seq)
+    }
+
+    pub(super) fn save_job_for(&self, tab: &super::DocTab, file: PathBuf, seq: u64) -> SaveJob {
+        let backup_dir = self
+            .settings
+            .backups
+            .then(|| self.library_root().map(|r| crate::library::backup_dir(&r)))
+            .flatten()
+            .filter(|_| !tab.draft);
+        SaveJob {
+            doc: tab.doc.clone(),
+            file,
+            seq,
+            backup_dir,
+            expect: tab.disk,
+            keep_original: tab.foreign_pdf && self.settings.keep_pdf_original,
+        }
+    }
+
+    /// Speichert sofort (im Hintergrund). Mit `ask` an einem neuen Ort
+    /// („Speichern unter“); das Dokument wird danach dort weitergeführt.
+    /// Entwürfe fragen immer nach dem Ort.
+    pub(crate) fn save(&mut self, ask: bool) -> bool {
+        if self.tab.is_placeholder() {
+            return false;
+        }
+        if (ask || self.tab.draft) && !self.save_as_dialog() {
+            return false;
+        }
+        self.tab.save_block = SaveBlock::None;
+        self.save_now();
+        true
+    }
+
+    /// Fragt nach Ort und Format (Notiz oder PDF) und stellt den Tab dorthin um.
+    fn save_as_dialog(&mut self) -> bool {
+        let current = self.tab.path.clone();
+        let kind = current.as_deref().map_or(FileKind::Note, docfile::kind_of);
+        let note = ("Schreibapp-Notiz", ink_format::EXTENSION);
+        let pdf = ("PDF mit Notizen", "pdf");
+        let (first, second) = match kind {
+            FileKind::Pdf => (pdf, note),
+            FileKind::Note => (note, pdf),
+        };
+        let start = if self.tab.draft {
+            self.library_root()
+        } else {
+            current
+                .as_deref()
+                .and_then(Path::parent)
+                .map(Path::to_path_buf)
+        };
+        let mut dialog = rfd::FileDialog::new()
+            .add_filter(first.0, &[first.1])
+            .add_filter(second.0, &[second.1])
+            .set_file_name(format!("{}.{}", self.tab.title(), first.1));
+        if let Some(dir) = start
+            .filter(|d| d.is_dir())
+            .or_else(|| self.settings.last_dir.clone().filter(|d| d.is_dir()))
+        {
+            dialog = dialog.set_directory(dir);
+        }
+        let Some(mut p) = dialog.save_file() else {
+            return false;
+        };
+        if p.extension().is_none() {
+            p.set_extension(first.1);
+        }
+        self.remember_dir(&p);
+        if self
+            .tab_index_of(&p)
+            .is_some_and(|i| Some(i) != self.active_tab)
+        {
+            self.set_status(
+                "Diese Datei ist bereits in einem anderen Tab geöffnet",
+                true,
+            );
+            return false;
+        }
+        if current.as_ref() != Some(&p) {
+            // Eine bestehende Datei hat der Dialog schon zum Überschreiben bestätigt.
+            self.tab.disk = docfile::stamp(&p);
+            self.tab.foreign_pdf = docfile::kind_of(&p) == FileKind::Pdf
+                && p.exists()
+                && !self.settings.file_stamps.contains_key(&key_of(&p));
+            if self.tab.draft {
+                self.tab.old_draft = current;
+                self.tab.draft = false;
+            }
+            self.tab.path = Some(p.clone());
+            self.tab.doc.title = self.tab.title();
+            self.settings.mark_opened(&p);
+            self.settings_changed();
+            self.remember_tabs();
+        }
+        true
+    }
+
+    /// Ergebnis eines Speicherauftrags.
+    pub(super) fn on_saved(
+        &mut self,
+        key: u64,
+        seq: u64,
+        file: &Path,
+        result: Result<Stamp, SaveError>,
+    ) {
+        let idx = self.tab_index_by_key(key);
+        match result {
+            Ok(stamp) => {
+                tracing::debug!(?file, seq, "gespeichert");
+                if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
+                    t.saving = false;
+                    if t.path.as_deref() == Some(file) {
+                        t.disk = Some(stamp);
+                        t.foreign_pdf = false;
+                        t.save_block = SaveBlock::None;
+                        if let Some(old) = t.old_draft.take() {
+                            let _ = std::fs::remove_file(old);
+                        }
+                    }
+                }
+                if !self.is_draft_path(file) {
+                    self.settings.remember_stamp(file, stamp);
+                    self.settings_changed();
+                }
+                self.library.refresh();
+            }
+            Err(error) => {
+                let name = display_name(file);
+                let block = match &error {
+                    SaveError::Locked(_) => SaveBlock::RetryAt(Instant::now() + LOCKED_RETRY),
+                    SaveError::Other(_) => SaveBlock::RetryAt(Instant::now() + ERROR_RETRY),
+                    _ => SaveBlock::Paused,
+                };
+                if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
+                    t.saving = false;
+                    t.dirty = true;
+                    t.save_block = block;
+                }
+                match &error {
+                    SaveError::Locked(_) => self.set_status(
+                        format!(
+                            "„{name}“ ist in einem anderen Programm geöffnet. Deine Änderungen sind \
+                             sicher; neuer Versuch in {} s.",
+                            LOCKED_RETRY.as_secs()
+                        ),
+                        true,
+                    ),
+                    SaveError::Other(e) => self.set_status(
+                        format!("Speichern von „{name}“ fehlgeschlagen: {e}"),
+                        true,
+                    ),
+                    _ => {
+                        self.set_status(format!("„{name}“ nicht gespeichert: {error}"), true);
+                        self.save_problem = Some(SaveProblem {
+                            key,
+                            file: file.to_path_buf(),
+                            error,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    fn tab_index_by_key(&self, key: u64) -> Option<usize> {
+        (0..self.tabs.len()).find(|&i| {
+            self.tab_ref(i)
+                .and_then(|t| t.journal.as_ref())
+                .is_some_and(|j| j.key == key)
+        })
+    }
+
+    /// Schließen eines Tabs: Entwürfe mit Inhalt fragen vorher nach.
+    pub(crate) fn close_tab(&mut self, i: usize) {
+        let Some(t) = self.tab_ref(i) else {
+            return;
+        };
+        if t.draft {
+            let empty = t.doc.pages.len() == 1 && t.doc.pages.iter().all(|p| p.item_count() == 0);
+            let key = t.journal.as_ref().map(|j| j.key);
+            let path = t.path.clone();
+            if !empty && let Some(k) = key {
+                self.draft_close = Some(k);
+                return;
+            }
+            self.close_tab_now(i, true);
+            if let Some(p) = path {
+                let _ = std::fs::remove_file(p);
+            }
+            return;
+        }
+        self.close_tab_now(i, false);
+    }
+
+    /// Dialoge zu Speicherproblemen und zum Schließen von Entwürfen.
+    pub(crate) fn file_dialogs_ui(&mut self, ctx: &egui::Context) {
+        self.save_problem_ui(ctx);
+        self.draft_close_ui(ctx);
+    }
+
+    fn save_problem_ui(&mut self, ctx: &egui::Context) {
+        let Some(p) = &self.save_problem else {
+            return;
+        };
+        let name = display_name(&p.file);
+        let folder_exists = p.file.parent().is_some_and(Path::is_dir);
+        let (title, text) = match &p.error {
+            SaveError::Conflict => (
+                "Datei wurde extern geändert",
+                format!(
+                    "„{name}“ wurde geändert, seit du sie hier geöffnet hast (z. B. in einem \
+                     anderen Programm oder per OneDrive). Überschreiben ersetzt diese Änderungen."
+                ),
+            ),
+            SaveError::Missing => (
+                "Datei nicht gefunden",
+                format!(
+                    "„{name}“ wurde verschoben oder gelöscht ({}). Wähle einen neuen Speicherort.",
+                    p.file.display()
+                ),
+            ),
+            SaveError::ReadOnly(e) => (
+                "Keine Schreibrechte",
+                format!(
+                    "In {} darf nicht gespeichert werden ({e}). Speichere an einem anderen Ort.",
+                    p.file
+                        .parent()
+                        .map_or_else(String::new, |d| d.display().to_string())
+                ),
+            ),
+            SaveError::Locked(e) | SaveError::Other(e) => ("Speichern fehlgeschlagen", e.clone()),
+        };
+        let conflict = matches!(p.error, SaveError::Conflict);
+        let missing = matches!(p.error, SaveError::Missing);
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("speicher-problem")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading(title);
+            ui.label(text);
+            ui.weak("Nichts geht verloren: Die Änderungen bleiben offen und im Absturzschutz.");
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Speichern unter …").clicked() {
+                    choice = Some(ProblemChoice::SaveAs);
+                }
+                if conflict && ui.button("Überschreiben").clicked() {
+                    choice = Some(ProblemChoice::Overwrite);
+                }
+                if missing && folder_exists && ui.button("Am alten Ort neu anlegen").clicked() {
+                    choice = Some(ProblemChoice::Recreate);
+                }
+                if ui.button("Später").clicked() {
+                    choice = Some(ProblemChoice::Later);
+                }
+            });
+        });
+        let Some(choice) = choice else {
+            return;
+        };
+        let Some(p) = self.save_problem.take() else {
+            return;
+        };
+        let Some(i) = self.tab_index_by_key(p.key) else {
+            return;
+        };
+        self.activate(i);
+        match choice {
+            ProblemChoice::Overwrite | ProblemChoice::Recreate => {
+                self.tab.disk = None;
+                self.tab.save_block = SaveBlock::None;
+                self.save_now();
+            }
+            ProblemChoice::SaveAs => {
+                if self.save_as_dialog() {
+                    self.tab.save_block = SaveBlock::None;
+                    self.save_now();
+                }
+            }
+            ProblemChoice::Later => self.set_status(
+                "Nicht gespeichert – Strg+S versucht es erneut, Strg+Umschalt+S speichert woanders",
+                false,
+            ),
+        }
+    }
+
+    fn draft_close_ui(&mut self, ctx: &egui::Context) {
+        let Some(key) = self.draft_close else {
+            return;
+        };
+        let Some(i) = self.tab_index_by_key(key) else {
+            self.draft_close = None;
+            return;
+        };
+        let name = self
+            .tab_ref(i)
+            .map(super::DocTab::title)
+            .unwrap_or_default();
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("entwurf-schliessen")).show(ctx, |ui| {
+            ui.set_width(400.0);
+            ui.heading("Neue Notiz speichern?");
+            ui.label(format!("„{name}“ hat noch keinen Speicherort."));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Speichern unter …").clicked() {
+                    choice = Some(DraftChoice::SaveAs);
+                }
+                if ui.button("Verwerfen").clicked() {
+                    choice = Some(DraftChoice::Discard);
+                }
+                if ui.button("Abbrechen").clicked() {
+                    choice = Some(DraftChoice::Cancel);
+                }
+            });
+        });
+        let Some(choice) = choice else {
+            return;
+        };
+        self.draft_close = None;
+        match choice {
+            DraftChoice::SaveAs => {
+                self.activate(i);
+                self.save(true);
+            }
+            DraftChoice::Discard => {
+                let path = self.tab_ref(i).and_then(|t| t.path.clone());
+                self.close_tab_now(i, true);
+                if let Some(p) = path {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            DraftChoice::Cancel => {}
+        }
+    }
+
+    /// Notfall beim Beenden: Konnte nicht an den Ursprungsort gespeichert
+    /// werden, landet eine Kopie im Standardordner.
+    pub(super) fn rescue_copy(&self, job: SaveJob) -> Option<PathBuf> {
+        let root = self.library_root()?;
+        let stem = job
+            .file
+            .file_stem()
+            .map_or_else(|| "Notiz".into(), |s| s.to_string_lossy().into_owned());
+        let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M");
+        let ext = job
+            .file
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or(ink_format::EXTENSION)
+            .to_owned();
+        let target = crate::library::unique_path(&root, &format!("{stem} (Kopie {stamp})"), &ext);
+        let mut engine = None;
+        let job = SaveJob {
+            file: target.clone(),
+            expect: None,
+            keep_original: false,
+            backup_dir: None,
+            ..job
+        };
+        docfile::write(&job, None, None, &mut engine)
+            .ok()
+            .map(|_| target)
+    }
+}

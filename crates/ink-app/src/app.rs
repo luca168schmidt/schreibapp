@@ -1,5 +1,6 @@
 //! Hauptfenster der Schreibapp.
 
+mod files;
 mod insert;
 mod laser;
 mod lasso;
@@ -131,6 +132,15 @@ pub(crate) struct DocTab {
     saving: bool,
     /// Lasso-Auswahl.
     selection: Option<lasso::Selection>,
+    /// Dateistand beim Öffnen bzw. letzten Speichern (erkennt fremde Änderungen).
+    disk: Option<crate::docfile::Stamp>,
+    /// PDF ohne Schreibapp-Notizen: vor dem ersten Überschreiben Original sichern.
+    foreign_pdf: bool,
+    /// Neues Dokument ohne gewählten Ort (liegt im Entwurfsordner).
+    draft: bool,
+    /// Entwurfsdatei, die nach dem ersten erfolgreichen Speichern gelöscht wird.
+    old_draft: Option<PathBuf>,
+    save_block: files::SaveBlock,
 }
 
 impl DocTab {
@@ -152,6 +162,11 @@ impl DocTab {
             journal: None,
             last_change: Instant::now(),
             saving: false,
+            disk: None,
+            foreign_pdf: false,
+            draft: false,
+            old_draft: None,
+            save_block: files::SaveBlock::None,
         }
     }
 
@@ -164,7 +179,7 @@ impl DocTab {
         self.path.is_none()
     }
 
-    fn title(&self) -> String {
+    pub(crate) fn title(&self) -> String {
         self.path
             .as_deref()
             .and_then(|p| p.file_stem())
@@ -289,6 +304,10 @@ pub struct SchreibApp {
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
     pub(crate) page_filter: Option<ink_core::document::PageMark>,
+    /// Rückfrage nach fehlgeschlagenem Speichern.
+    save_problem: Option<files::SaveProblem>,
+    /// Rückfrage beim Schließen eines Entwurfs (Journal-Schlüssel des Tabs).
+    draft_close: Option<u64>,
     /// Eingabepuffer für den Seitentitel im Seitenmenü (und ob er gerade bearbeitet wird).
     pub(crate) title_buf: String,
     pub(crate) title_editing: bool,
@@ -414,6 +433,8 @@ impl SchreibApp {
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
+            save_problem: None,
+            draft_close: None,
             title_buf: String::new(),
             title_editing: false,
             palette: None,
@@ -457,18 +478,8 @@ impl SchreibApp {
         }
         app.restore_session();
         if let Some(path) = open_path {
-            let is_pdf = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-            if is_pdf {
-                if let Some(root) = app.library_root() {
-                    let dir = app.library_folder(&root);
-                    app.import_pdf_as_note(&path, &dir);
-                }
-            } else {
-                app.open_file(&path);
-            }
+            // Notiz oder PDF („Öffnen mit“): wird an ihrem Ort bearbeitet.
+            app.open_file(&path);
         }
         app
     }
@@ -518,21 +529,16 @@ impl SchreibApp {
     /// „PDF importieren“ in der Werkzeugleiste: in eine leere Notiz bzw. nach
     /// der aktuellen Seite (ein Undo-Schritt). Ohne offene Notiz entsteht eine neue.
     pub(crate) fn import_pdf_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .add_filter("PDF", &["pdf"])
-            .pick_file()
-        else {
+        let Some(path) = self.file_dialog().add_filter("PDF", &["pdf"]).pick_file() else {
             return;
         };
+        self.remember_dir(&path);
         self.import_pdf(&path);
     }
 
     pub(crate) fn import_pdf(&mut self, path: &Path) {
         if self.tab.is_placeholder() || self.show_library {
-            if let Some(root) = self.library_root() {
-                let dir = self.library_folder(&root);
-                self.import_pdf_as_note(path, &dir);
-            }
+            self.open_file(path);
             return;
         }
         let bytes = match std::fs::read(path) {
@@ -577,34 +583,6 @@ impl SchreibApp {
         self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
     }
 
-    /// Legt aus einer PDF eine neue Notiz im Ordner `dir` an und öffnet sie.
-    pub(crate) fn import_pdf_as_note(&mut self, pdf: &Path, dir: &Path) {
-        let bytes = match std::fs::read(pdf) {
-            Ok(b) => b,
-            Err(e) => {
-                self.set_status(format!("PDF konnte nicht gelesen werden: {e}"), true);
-                return;
-            }
-        };
-        let name = file_name_of(pdf, "Import.pdf");
-        let stem = pdf
-            .file_stem()
-            .and_then(|n| n.to_str())
-            .and_then(crate::library::sanitize_name)
-            .unwrap_or_else(|| "Import".to_owned());
-        let mut doc = Document::new(stem.clone());
-        match crate::pdf_view::pages_for_pdf(&mut doc, &name, bytes) {
-            Ok(pages) => {
-                let n = pages.len();
-                doc.pages = pages;
-                if self.create_note(doc, dir, &stem) {
-                    self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
-                }
-            }
-            Err(e) => self.set_status(format!("PDF-Import fehlgeschlagen: {e}"), true),
-        }
-    }
-
     /// Export als PDF oder PNG im Hintergrund.
     pub(crate) fn export_dialog(&mut self, kind: ink_pdf::ExportKind) {
         let (ext, filter) = match kind {
@@ -618,13 +596,15 @@ impl SchreibApp {
             }
             ink_pdf::ExportKind::Pdf(_) => String::new(),
         };
-        let Some(mut path) = rfd::FileDialog::new()
+        let Some(mut path) = self
+            .file_dialog()
             .add_filter(filter, &[ext])
             .set_file_name(format!("{}{suffix}.{ext}", self.tab.doc.title))
             .save_file()
         else {
             return;
         };
+        self.remember_dir(&path);
         if path.extension().is_none() {
             path.set_extension(ext);
         }
@@ -670,78 +650,9 @@ impl SchreibApp {
         true
     }
 
-    /// Öffnet eine Notiz als Tab (oder wechselt zu ihr, wenn sie schon offen ist).
-    pub(crate) fn open_file(&mut self, path: &Path) {
-        if let Some(i) = self.tab_index_of(path) {
-            self.activate(i);
-            return;
-        }
-        match ink_format::load_marked(path) {
-            Ok((doc, marker)) => {
-                self.add_tab(doc, path.to_path_buf(), marker);
-                self.settings.mark_opened(path);
-                self.settings_changed();
-            }
-            Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
-        }
-    }
-
-    pub(crate) fn open_dialog(&mut self) {
-        let mut dialog =
-            rfd::FileDialog::new().add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION]);
-        if let Some(root) = self.library_root() {
-            dialog = dialog.set_directory(root);
-        }
-        if let Some(path) = dialog.pick_file() {
-            self.open_file(&path);
-        }
-    }
-
-    /// Speichert sofort (im Hintergrund). Mit `ask` an einem neuen Ort
-    /// („Speichern unter“); die Notiz wird danach dort weitergeführt.
-    pub(crate) fn save(&mut self, ask: bool) -> bool {
-        if self.tab.is_placeholder() {
-            return false;
-        }
-        if ask {
-            let file_name = format!("{}.{}", self.tab.title(), ink_format::EXTENSION);
-            let mut dialog = rfd::FileDialog::new()
-                .add_filter("Schreibapp-Notiz", &[ink_format::EXTENSION])
-                .set_file_name(file_name);
-            if let Some(dir) = self.tab.path.as_deref().and_then(Path::parent) {
-                dialog = dialog.set_directory(dir);
-            }
-            let Some(mut p) = dialog.save_file() else {
-                return false;
-            };
-            if p.extension().is_none() {
-                p.set_extension(ink_format::EXTENSION);
-            }
-            if self
-                .tab_index_of(&p)
-                .is_some_and(|i| Some(i) != self.active_tab)
-            {
-                self.set_status(
-                    "Diese Notiz ist bereits in einem anderen Tab geöffnet",
-                    true,
-                );
-                return false;
-            }
-            self.tab.path = Some(p);
-            self.remember_tabs();
-        }
-        self.save_now();
-        true
-    }
-
     pub(crate) fn request(&mut self, _ctx: &egui::Context, action: PendingAction) {
         match action {
-            PendingAction::New => {
-                if let Some(root) = self.library_root() {
-                    let dir = self.current_dir(&root);
-                    self.new_note(&dir);
-                }
-            }
+            PendingAction::New => self.new_draft(),
             PendingAction::Open => self.open_dialog(),
         }
     }
@@ -855,17 +766,6 @@ impl SchreibApp {
             .unwrap_or_else(|| root.to_path_buf())
     }
 
-    /// Ordner für „Neu“: der Ordner der offenen Notiz, sonst der Bibliotheksordner.
-    fn current_dir(&self, root: &Path) -> PathBuf {
-        if !self.show_library
-            && let Some(dir) = self.tab.path.as_deref().and_then(Path::parent)
-            && dir.starts_with(root)
-        {
-            return dir.to_path_buf();
-        }
-        self.library_folder(root)
-    }
-
     fn tab_ref(&self, i: usize) -> Option<&DocTab> {
         if Some(i) == self.active_tab {
             Some(&self.tab)
@@ -889,8 +789,13 @@ impl SchreibApp {
     /// Titel, ungespeichert?, aktiv? – für die Tab-Leiste.
     pub(crate) fn tab_info(&self, i: usize) -> Option<(String, bool, bool)> {
         let t = self.tab_ref(i)?;
+        let title = if t.draft {
+            format!("{} (neu)", t.title())
+        } else {
+            t.title()
+        };
         Some((
-            t.title(),
+            title,
             t.dirty || t.saving,
             Some(i) == self.active_tab && !self.show_library,
         ))
@@ -973,16 +878,22 @@ impl SchreibApp {
         }
     }
 
-    /// Schließt den Tab `i` (vorher wird gespeichert).
-    pub(crate) fn close_tab(&mut self, i: usize) {
+    /// Schließt den Tab `i` (vorher wird gespeichert, außer bei `discard`).
+    fn close_tab_now(&mut self, i: usize, discard: bool) {
         if i >= self.tabs.len() {
             return;
         }
         if Some(i) == self.active_tab {
-            self.leave_tab();
+            if discard {
+                self.commit_stroke();
+                self.end_erase();
+                self.tab.dirty = false;
+            } else {
+                self.leave_tab();
+            }
             let key = self.tab.journal.as_ref().map(|j| j.key);
             if let Some(k) = key {
-                self.storage.close(k);
+                self.storage.close(k, discard);
             }
             self.tab = DocTab::placeholder();
             self.tabs.remove(i);
@@ -1000,7 +911,7 @@ impl SchreibApp {
             if let Some(Some(t)) = self.tabs.get(i)
                 && let Some(j) = &t.journal
             {
-                self.storage.close(j.key);
+                self.storage.close(j.key, discard);
             }
             self.tabs.remove(i);
             if let Some(a) = self.active_tab
@@ -1141,17 +1052,16 @@ impl SchreibApp {
         }
         self.finish_background_preview();
         self.pump_journal();
+        if self.tab.save_block == files::SaveBlock::Paused {
+            return;
+        }
         let (Some(path), Some(j)) = (self.tab.path.clone(), &self.tab.journal) else {
             return;
         };
+        let (key, seq) = (j.key, j.seq);
         self.tab.doc.title = self.tab.title();
-        let backups = self
-            .settings
-            .backups
-            .then(|| self.library_root().map(|r| crate::library::backup_dir(&r)))
-            .flatten();
-        self.storage
-            .save(j.key, self.tab.doc.clone(), path, j.seq, backups);
+        let job = self.save_job(path, seq);
+        self.storage.save(key, job);
         self.tab.saving = true;
         self.tab.dirty = false;
     }
@@ -1161,6 +1071,17 @@ impl SchreibApp {
         self.pump_journal();
         if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() {
             return;
+        }
+        match self.tab.save_block {
+            files::SaveBlock::Paused => return,
+            files::SaveBlock::RetryAt(t) => {
+                let now = Instant::now();
+                if now < t {
+                    ctx.request_repaint_after(t - now);
+                    return;
+                }
+            }
+            files::SaveBlock::None => {}
         }
         let busy = self.active.is_some()
             || self.erasing.is_some()
@@ -1187,30 +1108,7 @@ impl SchreibApp {
                     seq,
                     file,
                     result,
-                } => {
-                    let idx = (0..self.tabs.len()).find(|&i| {
-                        self.tab_ref(i)
-                            .and_then(|t| t.journal.as_ref())
-                            .is_some_and(|j| j.key == key)
-                    });
-                    let failed = result.as_ref().err().cloned();
-                    if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
-                        t.saving = false;
-                        if failed.is_some() {
-                            t.dirty = true;
-                        }
-                    }
-                    match failed {
-                        Some(e) => self.set_status(
-                            format!("Speichern fehlgeschlagen ({}): {e}", file.display()),
-                            true,
-                        ),
-                        None => {
-                            tracing::debug!(?file, seq, "gespeichert");
-                            self.library.refresh();
-                        }
-                    }
-                }
+                } => self.on_saved(key, seq, &file, result),
                 crate::storage::StorageEvent::Error(e) => self.set_status(e, true),
             }
         }
@@ -1236,7 +1134,8 @@ impl SchreibApp {
             crate::storage::leftovers(&self.storage.recovery_dir, &self.storage.session);
         for l in leftovers {
             let title = l.contents.header.title.clone();
-            match ink_format::journal::recover(&l.contents) {
+            let load = |p: &Path| crate::docfile::load(p, None).map(|(d, m, _)| (d, m));
+            match ink_format::journal::recover_with(&l.contents, &load) {
                 Ok(r) if r.pending.is_empty() => self.storage.discard(l.path),
                 Ok(r) => {
                     let file = l.contents.header.file.clone();
@@ -1248,7 +1147,17 @@ impl SchreibApp {
                             self.tab.history.clear();
                             self.tab.meshes.clear();
                         }
-                        None => self.add_tab(r.doc, file.clone(), r.marker),
+                        None => {
+                            self.add_tab(r.doc, file.clone(), r.marker);
+                            self.tab.disk = crate::docfile::stamp(&file);
+                            self.tab.draft = self.is_draft_path(&file);
+                            self.tab.foreign_pdf = crate::docfile::kind_of(&file)
+                                == crate::docfile::FileKind::Pdf
+                                && !self
+                                    .settings
+                                    .file_stamps
+                                    .contains_key(&file.to_string_lossy().into_owned());
+                        }
                     }
                     if let Some(j) = &mut self.tab.journal {
                         // Assets aus dem alten Journal stehen noch in keiner Datei.
@@ -1320,29 +1229,34 @@ impl SchreibApp {
     fn shutdown(&mut self) {
         self.leave_tab();
         self.remember_tabs();
-        let backups = self
-            .settings
-            .backups
-            .then(|| self.library_root().map(|r| crate::library::backup_dir(&r)))
-            .flatten();
         for i in 0..self.tabs.len() {
             let Some(t) = self.tab_mut(i) else { continue };
+            t.doc.title = t.title();
+            let Some(t) = self.tab_ref(i) else { continue };
             let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
                 continue;
             };
-            let key = j.key;
+            let (key, seq) = (j.key, j.seq);
             if t.dirty || t.saving {
-                t.doc.title = t.title();
-                let doc = t.doc.clone();
-                let seq = j.seq;
-                if let Err(e) =
+                let paused = t.save_block == files::SaveBlock::Paused;
+                let job = self.save_job_for(t, path.clone(), seq);
+                let result = if paused {
+                    Err(crate::docfile::SaveError::Conflict)
+                } else {
                     self.storage
-                        .save_blocking(key, doc, path.clone(), seq, backups.clone())
-                {
+                        .save_blocking(key, self.save_job_for(t, path.clone(), seq))
+                };
+                if let Err(e) = result {
                     tracing::error!(?path, "Speichern beim Beenden fehlgeschlagen: {e}");
+                    match self.rescue_copy(job) {
+                        Some(copy) => tracing::warn!(?copy, "Kopie gesichert"),
+                        None => {
+                            tracing::error!("Auch die Notfallkopie schlug fehl; das Journal bleibt")
+                        }
+                    }
                 }
             }
-            self.storage.close(key);
+            self.storage.close(key, false);
         }
         self.storage.shutdown();
         self.flush_settings(true);
@@ -2718,6 +2632,7 @@ impl eframe::App for SchreibApp {
         }
 
         self.handle_storage_events();
+        self.file_dialogs_ui(&ctx);
         if !ctx.input(|i| i.pointer.any_down()) {
             self.finish_background_preview();
         }
@@ -2765,7 +2680,7 @@ impl eframe::App for SchreibApp {
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase)
             {
-                Some(e) if e == "pdf" => self.import_pdf(&path),
+                Some(e) if e == "pdf" => self.open_file(&path),
                 Some(e) if e == ink_format::EXTENSION => self.open_file(&path),
                 Some(e) if crate::images::EXTENSIONS.contains(&e.as_str()) => {
                     self.insert_image_file(&path, drop_pos);

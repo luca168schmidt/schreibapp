@@ -100,6 +100,37 @@ impl SchreibApp {
                     }
                     ui.add_space(10.0);
 
+                    ui.label(egui::RichText::new("Speichern").strong());
+                    let root = self
+                        .library_root()
+                        .map_or_else(|| "–".to_owned(), |r| r.display().to_string());
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(format!("Standardordner für neue Notizen: {root}"));
+                        if ui.link("ändern …").clicked()
+                            && let Some(dir) = self.file_dialog().pick_folder()
+                        {
+                            self.settings.library_dir = Some(dir.clone());
+                            self.settings.library_folder = None;
+                            self.remember_dir(&dir);
+                            self.library.refresh();
+                            self.settings_changed();
+                        }
+                    });
+                    ui.weak(
+                        "Geöffnete Notizen und PDFs werden immer dort gespeichert, wo sie herkommen.",
+                    );
+                    if ui
+                        .checkbox(
+                            &mut self.settings.keep_pdf_original,
+                            "Vor dem ersten Speichern in eine fremde PDF eine Kopie „Name.original.pdf“ \
+                             daneben anlegen",
+                        )
+                        .changed()
+                    {
+                        self.settings_changed();
+                    }
+                    ui.add_space(10.0);
+
                     ui.label(egui::RichText::new("Stift").strong());
                     pen_options(self, ui);
                     ui.add_space(10.0);

@@ -17,12 +17,14 @@ const PT_PER_PX: f32 = 0.75;
 impl SchreibApp {
     /// „Bild einfügen …“ im Menü.
     pub(crate) fn insert_image_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
+        let Some(path) = self
+            .file_dialog()
             .add_filter("Bilder", &images::EXTENSIONS)
             .pick_file()
         else {
             return;
         };
+        self.remember_dir(&path);
         self.insert_image_file(&path, None);
     }
 

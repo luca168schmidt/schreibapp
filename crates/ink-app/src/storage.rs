@@ -10,6 +10,7 @@
 //! deren Sperre frei ist, stammen von einem Absturz und werden beim Start
 //! wiederhergestellt; Journale einer noch laufenden zweiten App bleiben unberührt.
 
+use crate::docfile::{SaveError, SaveJob, Stamp};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use ink_core::Document;
 use ink_format::SaveMarker;
@@ -38,11 +39,8 @@ enum Cmd {
     },
     Save {
         key: u64,
-        doc: Box<Document>,
-        file: PathBuf,
-        seq: u64,
-        backup_dir: Option<PathBuf>,
-        reply: Option<Sender<Result<(), String>>>,
+        job: Box<SaveJob>,
+        reply: Option<Sender<Result<Stamp, SaveError>>>,
     },
     Retarget {
         key: u64,
@@ -51,6 +49,8 @@ enum Cmd {
     },
     Close {
         key: u64,
+        /// Journal auch mit ungespeicherten Einträgen löschen (verworfener Entwurf).
+        discard: bool,
     },
     Discard {
         path: PathBuf,
@@ -64,7 +64,7 @@ pub(crate) enum StorageEvent {
         key: u64,
         seq: u64,
         file: PathBuf,
-        result: Result<(), String>,
+        result: Result<Stamp, SaveError>,
     },
     Error(String),
 }
@@ -164,45 +164,25 @@ impl Storage {
     }
 
     /// Speichert im Hintergrund; das Ergebnis kommt als [`StorageEvent::Saved`].
-    pub(crate) fn save(
-        &self,
-        key: u64,
-        doc: Document,
-        file: PathBuf,
-        seq: u64,
-        backup_dir: Option<PathBuf>,
-    ) {
+    pub(crate) fn save(&self, key: u64, job: SaveJob) {
         self.send(Cmd::Save {
             key,
-            doc: Box::new(doc),
-            file,
-            seq,
-            backup_dir,
+            job: Box::new(job),
             reply: None,
         });
     }
 
     /// Speichert und wartet auf das Ergebnis (beim Beenden).
-    pub(crate) fn save_blocking(
-        &self,
-        key: u64,
-        doc: Document,
-        file: PathBuf,
-        seq: u64,
-        backup_dir: Option<PathBuf>,
-    ) -> Result<(), String> {
+    pub(crate) fn save_blocking(&self, key: u64, job: SaveJob) -> Result<Stamp, SaveError> {
         let (reply, answer) = crossbeam_channel::bounded(1);
         self.send(Cmd::Save {
             key,
-            doc: Box::new(doc),
-            file,
-            seq,
-            backup_dir,
+            job: Box::new(job),
             reply: Some(reply),
         });
         answer
             .recv()
-            .unwrap_or_else(|_| Err("Speicher-Thread beendet".into()))
+            .unwrap_or_else(|_| Err(SaveError::Other("Speicher-Thread beendet".into())))
     }
 
     /// Die Notiz liegt jetzt unter einem anderen Pfad (umbenannt/verschoben).
@@ -215,8 +195,8 @@ impl Storage {
     }
 
     /// Schließt das Journal. Es wird nur gelöscht, wenn alles gespeichert ist.
-    pub(crate) fn close(&self, key: u64) {
-        self.send(Cmd::Close { key });
+    pub(crate) fn close(&self, key: u64, discard: bool) {
+        self.send(Cmd::Close { key, discard });
     }
 
     /// Löscht ein übernommenes Journal einer früheren Sitzung.
@@ -258,6 +238,11 @@ fn worker(
     notify: &(dyn Fn() + Send),
 ) {
     let mut open: HashMap<u64, OpenJournal> = HashMap::new();
+    // PDF-Bibliothek erst beim ersten PDF-Speichern laden.
+    let mut engine: Option<ink_pdf::Engine> = None;
+    // Zuletzt selbst geschriebener Stand je Datei: ein Speichern, das noch den
+    // Stand vor einem eigenen, gerade erledigten Speichern erwartet, ist kein Konflikt.
+    let mut own: HashMap<PathBuf, Stamp> = HashMap::new();
     let report = |e: StorageEvent| {
         let _ = events.send(e);
         notify();
@@ -311,15 +296,13 @@ fn worker(
                 j.unsynced = true;
                 j.entries.push(entry);
             }
-            Cmd::Save {
-                key,
-                doc,
-                file,
-                seq,
-                backup_dir,
-                reply,
-            } => {
-                let result = save(session, open.get_mut(&key), &doc, &file, seq, backup_dir);
+            Cmd::Save { key, job, reply } => {
+                let mine = own.get(&job.file).copied();
+                let result = save(session, open.get_mut(&key), &job, mine, &mut engine);
+                if let Ok(s) = &result {
+                    own.insert(job.file.clone(), *s);
+                }
+                let (seq, file) = (job.seq, job.file);
                 if let Some(r) = reply {
                     let _ = r.send(result.clone());
                 }
@@ -337,10 +320,10 @@ fn worker(
                     rewrite(j);
                 }
             }
-            Cmd::Close { key } => {
+            Cmd::Close { key, discard } => {
                 if let Some(mut j) = open.remove(&key) {
                     let path = j.writer.as_ref().map(|w| w.path().to_path_buf());
-                    if j.entries.is_empty() {
+                    if j.entries.is_empty() || discard {
                         drop(j.writer.take());
                         if let Some(p) = path {
                             let _ = std::fs::remove_file(p);
@@ -384,17 +367,14 @@ fn rewrite(j: &mut OpenJournal) {
 fn save(
     session: &str,
     journal: Option<&mut OpenJournal>,
-    doc: &Document,
-    file: &Path,
-    seq: u64,
-    backup_dir: Option<PathBuf>,
-) -> Result<(), String> {
-    if let Some(dir) = file.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
+    job: &SaveJob,
+    own: Option<Stamp>,
+    engine: &mut Option<ink_pdf::Engine>,
+) -> Result<Stamp, SaveError> {
+    let (doc, file, seq) = (&job.doc, job.file.as_path(), job.seq);
     let mut journal = journal;
     // Backup der bisherigen Fassung, bevor sie überschrieben wird.
-    if let Some(bdir) = backup_dir {
+    if let Some(bdir) = job.backup_dir.clone() {
         let due = journal
             .as_ref()
             .is_none_or(|j| j.last_backup.is_none_or(|t| t.elapsed() >= BACKUP_INTERVAL));
@@ -413,7 +393,7 @@ fn save(
         session: session.to_owned(),
         seq,
     };
-    ink_format::save_marked(doc, file, Some(&marker)).map_err(|e| e.to_string())?;
+    let stamp = crate::docfile::write(job, Some(&marker), own, engine)?;
     if let Some(j) = journal {
         j.entries.retain(|e| e.seq() > seq);
         j.header.base = Some(marker);
@@ -421,7 +401,7 @@ fn save(
         j.header.title.clone_from(&doc.title);
         rewrite(j);
     }
-    Ok(())
+    Ok(stamp)
 }
 
 /// Kopiert `file` nach `<backup_dir>/<name>/<name> <Zeitstempel>.snote` und
@@ -435,7 +415,11 @@ pub(crate) fn backup(file: &Path, backup_dir: &Path) -> std::io::Result<()> {
     let dir = backup_dir.join(&stem);
     std::fs::create_dir_all(&dir)?;
     let stamp = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
-    let target = dir.join(format!("{stem} {stamp}.{}", ink_format::EXTENSION));
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or(ink_format::EXTENSION);
+    let target = dir.join(format!("{stem} {stamp}.{ext}"));
     std::fs::copy(file, &target)?;
     prune_backups(&dir, BACKUPS_KEEP)
 }
@@ -448,7 +432,7 @@ pub(crate) fn prune_backups(dir: &Path, keep: usize) -> std::io::Result<()> {
         .filter(|p| {
             p.extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| e == ink_format::EXTENSION)
+                .is_some_and(|e| e == ink_format::EXTENSION || e.eq_ignore_ascii_case("pdf"))
         })
         .collect();
     files.sort();
@@ -599,7 +583,17 @@ mod tests {
             }
             if x == 1 {
                 storage
-                    .save_blocking(key, doc.clone(), file.clone(), seq, None)
+                    .save_blocking(
+                        key,
+                        SaveJob {
+                            doc: doc.clone(),
+                            file: file.clone(),
+                            seq,
+                            backup_dir: None,
+                            expect: None,
+                            keep_original: false,
+                        },
+                    )
                     .unwrap();
             }
         }
@@ -624,4 +618,37 @@ mod tests {
         }
         assert_eq!(got.pages, doc.pages);
     }
+
+    /// „Speichern unter“: danach gilt der neue Ort, auch für das Absturz-Journal.
+    #[test]
+    fn save_as_moves_target_and_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let rdir = dir.path().join("recovery");
+        let a = dir.path().join("Uni").join("Signale.snote");
+        std::fs::create_dir_all(a.parent().unwrap()).unwrap();
+        let b = dir.path().join("Kopie für Lerngruppe.snote");
+        let doc = Document::new("Signale");
+        ink_format::save(&doc, &a).unwrap();
+        let mut storage = Storage::start(rdir.clone(), Box::new(|| {}));
+        let key = storage.open(&doc, &a, None);
+        let job = |file: &Path, expect| SaveJob {
+            doc: doc.clone(),
+            file: file.to_path_buf(),
+            seq: 0,
+            backup_dir: None,
+            expect,
+            keep_original: false,
+        };
+        let opened = crate::docfile::stamp(&a);
+        storage.save_blocking(key, job(&a, opened)).unwrap();
+        // Ein zweiter Auftrag, der noch den Stand vom Öffnen erwartet (lief
+        // parallel), ist kein Konflikt: der neuere Stand stammt von der App selbst.
+        assert!(storage.save_blocking(key, job(&a, opened)).is_ok());
+        storage.save_blocking(key, job(&b, None)).unwrap();
+        assert!(a.exists() && b.exists());
+        storage.shutdown();
+        let found = leftovers(&rdir, "andere-sitzung");
+        assert!(found.iter().all(|l| l.contents.header.file == b));
+    }
+
 }

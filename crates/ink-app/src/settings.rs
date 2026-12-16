@@ -86,6 +86,13 @@ pub struct Settings {
     pub library_sort: LibrarySort,
     /// Zuletzt geöffnet: Pfad → Unix-Sekunden (für die Sortierung).
     pub opened_at: std::collections::BTreeMap<String, u64>,
+    /// Vor dem ersten Überschreiben einer fremden PDF `Name.original.pdf` anlegen.
+    pub keep_pdf_original: bool,
+    /// Zuletzt in einem Dateidialog benutzter Ordner.
+    pub last_dir: Option<PathBuf>,
+    /// Dateistand nach dem letzten eigenen Speichern: Pfad → Stand. Weicht die
+    /// Datei beim Öffnen davon ab, hat ein anderes Programm sie geändert.
+    pub file_stamps: std::collections::BTreeMap<String, crate::docfile::Stamp>,
     /// Ordnerfarben in der Bibliothek: Pfad → Farbe.
     pub folder_colors: std::collections::BTreeMap<String, Rgba>,
     /// Schlagwörter je Notiz/Ordner: Pfad → Tags.
@@ -244,6 +251,9 @@ impl Default for Settings {
             animations: true,
             library_sort: LibrarySort::default(),
             opened_at: std::collections::BTreeMap::new(),
+            keep_pdf_original: true,
+            last_dir: None,
+            file_stamps: std::collections::BTreeMap::new(),
             folder_colors: std::collections::BTreeMap::new(),
             tags: std::collections::BTreeMap::new(),
             perf_overlay: false,
@@ -308,6 +318,24 @@ impl Settings {
         changed
     }
 
+    /// Merkt den Dateistand nach eigenem Speichern (höchstens 300 Einträge).
+    pub fn remember_stamp(&mut self, path: &Path, stamp: crate::docfile::Stamp) {
+        self.file_stamps
+            .insert(path.to_string_lossy().into_owned(), stamp);
+        if self.file_stamps.len() > 300 {
+            let keep: std::collections::BTreeSet<&String> = self.opened_at.keys().collect();
+            let extra: Vec<String> = self
+                .file_stamps
+                .keys()
+                .filter(|k| !keep.contains(k))
+                .cloned()
+                .collect();
+            for k in extra {
+                self.file_stamps.remove(&k);
+            }
+        }
+    }
+
     /// Merkt, dass eine Notiz gerade geöffnet wurde (höchstens 300 Einträge).
     pub fn mark_opened(&mut self, path: &Path) {
         let now = std::time::SystemTime::now()
@@ -336,6 +364,8 @@ impl Settings {
         s.open_tabs.clear();
         s.active_tab = None;
         s.opened_at.clear();
+        s.last_dir = None;
+        s.file_stamps.clear();
         s.folder_colors.clear();
         s.tags.clear();
         s
@@ -360,6 +390,7 @@ impl Settings {
             }
         }
         rekey(&mut self.opened_at, old, new);
+        rekey(&mut self.file_stamps, old, new);
         rekey(&mut self.folder_colors, old, new);
         rekey(&mut self.tags, old, new);
     }
@@ -384,6 +415,8 @@ impl Settings {
         new.open_tabs = std::mem::take(&mut self.open_tabs);
         new.active_tab = self.active_tab;
         new.opened_at = std::mem::take(&mut self.opened_at);
+        new.last_dir = self.last_dir.take();
+        new.file_stamps = std::mem::take(&mut self.file_stamps);
         new.folder_colors = std::mem::take(&mut self.folder_colors);
         new.tags = std::mem::take(&mut self.tags);
         new.sanitize();

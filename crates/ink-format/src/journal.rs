@@ -238,7 +238,13 @@ pub enum RecoverError {
     Load(PathBuf, FormatError),
     #[error("Die Notiz {0} wurde inzwischen anderweitig geändert")]
     FileChanged(PathBuf),
+    #[error("Datei {0} konnte nicht geladen werden: {1}")]
+    LoadOther(PathBuf, String),
 }
+
+/// Lädt die Grundlage für [`recover_with`] (z. B. eine PDF mit eingebetteter Notiz).
+pub type Loader<'a> =
+    &'a dyn Fn(&std::path::Path) -> std::result::Result<(Document, Option<SaveMarker>), String>;
 
 /// Ergebnis der Wiederherstellung: gespeicherter Stand (mit allen Assets aus
 /// dem Journal) und die noch fehlenden Änderungen in Reihenfolge.
@@ -253,8 +259,25 @@ pub struct Recovery {
 /// Bereitet die Wiederherstellung vor (siehe Moduldokumentation).
 pub fn recover(journal: &JournalContents) -> std::result::Result<Recovery, RecoverError> {
     let file = &journal.header.file;
-    let (mut doc, marker) =
-        crate::load_marked(file).map_err(|e| RecoverError::Load(file.clone(), e))?;
+    let loaded = crate::load_marked(file).map_err(|e| RecoverError::Load(file.clone(), e))?;
+    replay(journal, loaded)
+}
+
+/// Wie [`recover`], aber die Datei lädt `load` (für andere Dateiarten als `.snote`).
+pub fn recover_with(
+    journal: &JournalContents,
+    load: Loader<'_>,
+) -> std::result::Result<Recovery, RecoverError> {
+    let file = &journal.header.file;
+    let loaded = load(file).map_err(|e| RecoverError::LoadOther(file.clone(), e))?;
+    replay(journal, loaded)
+}
+
+fn replay(
+    journal: &JournalContents,
+    (mut doc, marker): (Document, Option<SaveMarker>),
+) -> std::result::Result<Recovery, RecoverError> {
+    let file = &journal.header.file;
     let skip = match &marker {
         Some(m) if m.session == journal.header.session => m.seq,
         m if m.as_ref() == journal.header.base.as_ref() => 0,

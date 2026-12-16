@@ -5,6 +5,7 @@
 
 mod app;
 mod canvas;
+mod docfile;
 mod images;
 mod latency;
 mod library;

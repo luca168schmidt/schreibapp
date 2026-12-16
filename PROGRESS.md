@@ -72,7 +72,13 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 - M15.2 Seiten zwischen Dokumenten kopieren (Seitenmenü „Seite kopieren“ → anderen Tab öffnen → „Kopierte Seite einfügen“; auch im Rechtsklick der Seitenleiste und für mehrere ausgewählte Seiten; Bilder und PDF-Hintergründe werden mitkopiert).
 - M15.3 Seitentitel und Inhaltsverzeichnis (Seitenmenü: Titel-Feld neben „Seite x von n“; Seitenleiste zeigt den Titel unter der Miniatur; Knopf „Inhalt“ in der Seitenleiste springt zu Seiten mit Titel; rückgängig machbar, im Format v3 als optionales Feld).
 
+## Speichern am Ursprungsort (16.12. morgens)
+
+- Notizen und PDFs werden dort gespeichert, wo sie herkommen; PDFs bekommen die Notizen sichtbar hinein und bleiben in der App bearbeitbar (Details und Entscheidungen in DECISIONS.md, letzter Abschnitt).
+- Testen: siehe Zusammenfassung im Thread bzw. README.
+
 ## Offen
+- PDF-Größe: Striche werden als Kreis + Viereck je Punkt geschrieben; bei viel Handschrift werden PDFs groß. Besser: ein Umriss je Strich.
 - M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.
 - M15 Rest: Ebenen, interne Links, Papiervorlage aus Bild/PDF, Split-View, Handschrift ausrichten.
 - M16 PDFs, M17 Audio, M18 Erkennung (siehe docs/PLAN.md, Abschnitt 11).

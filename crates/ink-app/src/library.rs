@@ -468,7 +468,6 @@ enum Action {
     Enter(PathBuf),
     NewNote,
     NewFolder(String),
-    ImportPdf,
     Rename(PathBuf, String),
     Move(PathBuf, PathBuf),
     Trash(PathBuf),
@@ -540,15 +539,17 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         });
                     }
                     if ui
-                        .add_enabled(app.pdf.available(), egui::Button::new("PDF importieren"))
-                        .on_hover_text("Legt aus der PDF eine neue Notiz in diesem Ordner an")
+                        .add_enabled(app.pdf.available(), egui::Button::new("PDF öffnen …"))
+                        .on_hover_text(
+                            "Die PDF an ihrem Ort bearbeiten; Speichern schreibt die Notizen in diese PDF",
+                        )
                         .clicked()
                     {
-                        action = Some(Action::ImportPdf);
+                        app.open_pdf_dialog();
                     }
                     if ui
                         .button("Öffnen …")
-                        .on_hover_text("Notiz von woanders öffnen")
+                        .on_hover_text("Notiz oder PDF aus einem beliebigen Ordner öffnen")
                         .clicked()
                     {
                         app.open_dialog();
@@ -616,6 +617,37 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         });
                 }
             });
+            if dir == root {
+                let recent = recent_files(app, 8);
+                if !recent.is_empty() {
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.weak("Zuletzt geöffnet:");
+                        for p in recent {
+                            let name = p.file_name().map_or_else(String::new, |n| {
+                                n.to_string_lossy().into_owned()
+                            });
+                            let outside = !p.starts_with(&root);
+                            let label = if outside {
+                                let folder = p
+                                    .parent()
+                                    .and_then(Path::file_name)
+                                    .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+                                format!("{name}  ·  {folder}")
+                            } else {
+                                name
+                            };
+                            if ui
+                                .button(label)
+                                .on_hover_text(p.display().to_string())
+                                .clicked()
+                            {
+                                action = Some(Action::Open(p));
+                            }
+                        }
+                    });
+                }
+            }
             ui.add_space(10.0);
             if let Some(e) = &app.library.error {
                 ui.colored_label(ui.visuals().error_fg_color, e);
@@ -989,6 +1021,18 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
     }
 }
 
+/// Zuletzt geöffnete, noch vorhandene Dateien (auch außerhalb des
+/// Speicherordners, z. B. PDFs aus dem Uni-Ordner), neueste zuerst.
+fn recent_files(app: &SchreibApp, n: usize) -> Vec<PathBuf> {
+    let mut v: Vec<(&String, &u64)> = app.settings.opened_at.iter().collect();
+    v.sort_by_key(|(_, t)| std::cmp::Reverse(**t));
+    v.into_iter()
+        .map(|(k, _)| PathBuf::from(k))
+        .filter(|p| !app.is_draft_path(p) && p.is_file())
+        .take(n)
+        .collect()
+}
+
 fn choose_library(app: &mut SchreibApp) {
     let mut dialog = rfd::FileDialog::new();
     if let Some(root) = app.library_root() {
@@ -1042,15 +1086,6 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
             Some(n) => std::fs::create_dir(unique_path(dir, &n, "")),
             None => Err(std::io::Error::other("Ungültiger Name")),
         },
-        Action::ImportPdf => {
-            if let Some(pdf) = rfd::FileDialog::new()
-                .add_filter("PDF", &["pdf"])
-                .pick_file()
-            {
-                app.import_pdf_as_note(&pdf, dir);
-            }
-            Ok(())
-        }
         Action::Rename(path, name) => rename(&path, &name).map(|new| app.path_moved(&path, &new)),
         Action::Move(path, to) => move_into(&path, &to).map(|new| app.path_moved(&path, &new)),
         Action::Trash(path) => {
