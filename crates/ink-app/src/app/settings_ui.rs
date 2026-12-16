@@ -176,10 +176,25 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
             );
         }
     });
-    ui.checkbox(
-        &mut app.settings.show_diagnostics,
-        "Stift-Diagnose anzeigen",
-    );
+    let mut changed = false;
+    changed |= ui
+        .checkbox(
+            &mut app.settings.pen_hover_preview,
+            "Stift-Vorschau beim Schweben (Punkt in Strichbreite und Farbe)",
+        )
+        .changed();
+    changed |= ui
+        .checkbox(
+            &mut app.settings.perf_overlay,
+            "Leistungsanzeige (FPS, Frame-Zeit, Latenz, Speicher)",
+        )
+        .changed();
+    changed |= ui
+        .checkbox(&mut app.settings.show_diagnostics, "Stift-Diagnose anzeigen")
+        .changed();
+    if changed {
+        app.settings_changed();
+    }
     if before
         != (
             app.settings.preview,

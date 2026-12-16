@@ -74,6 +74,8 @@ pub struct Settings {
     pub floating_toolbar: bool,
     /// Kurze Übergänge bei Menüs, Tabs und Werkzeugwahl.
     pub animations: bool,
+    /// Leistungsanzeige (FPS, Frame-Zeit, Latenz, Speicher) über der Seite.
+    pub perf_overlay: bool,
     /// Textmarker-Striche automatisch gerade ziehen.
     pub highlighter_straight: bool,
     /// Beim Schweben einen Punkt in Strichbreite und Farbe zeigen.
@@ -198,6 +200,7 @@ impl Default for Settings {
             accent: Rgba::rgb(0x2F, 0x6F, 0xED),
             floating_toolbar: true,
             animations: true,
+            perf_overlay: false,
             highlighter_straight: false,
             pen_hover_preview: true,
             recent_colors: Vec::new(),

@@ -187,6 +187,15 @@ pub(crate) struct DebugInfo {
     pub(crate) erase_max: Duration,
     /// Radierer-Vorschau läuft gerade über den Systemzeiger.
     pub(crate) native_cursor: bool,
+    /// Frame-Zeitpunkte der letzten Sekunde (für FPS und Frame-Zeiten).
+    pub(crate) frames: VecDeque<(Instant, f32)>,
+    /// Alter des neuesten Stiftpunkts beim Zeichnen (Eingabe → Frame), ms.
+    pub(crate) input_age_ms: Option<f32>,
+    /// Beginn des laufenden Frames und Rechenzeit des vorigen (ms).
+    pub(crate) frame_start: Option<Instant>,
+    pub(crate) last_cpu_ms: f32,
+    /// Zuletzt gemessener Arbeitsspeicher (Bytes) und Zeitpunkt der Messung.
+    pub(crate) memory: Option<(u64, Instant)>,
 }
 
 impl DebugInfo {
@@ -195,8 +204,21 @@ impl DebugInfo {
         self.erase_max = self.erase_max.max(d);
     }
 
+    /// Merkt die Frame-Zeit (für die Leistungsanzeige).
+    fn record_frame(&mut self, now: Instant, ms: f32) {
+        self.frames.push_back((now, ms));
+        while self
+            .frames
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_secs(1))
+        {
+            self.frames.pop_front();
+        }
+    }
+
     fn record(&mut self, s: PenSample) {
         let now = Instant::now();
+        self.input_age_ms = Some(now.duration_since(s.received).as_secs_f32() * 1000.0);
         self.last_sample = Some(s);
         self.sample_times.push_back(now);
         while self
@@ -2154,7 +2176,49 @@ impl SchreibApp {
         self.text_overlay(&ctx, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
+        if self.settings.perf_overlay {
+            self.perf_overlay(&ctx, &painter, canvas_rect);
+        }
         self.eraser_preview(&ctx, canvas_rect);
+    }
+
+    /// Leistungsanzeige: FPS, Frame-Zeiten, Eingabe-Latenz und Speicher.
+    fn perf_overlay(&mut self, ctx: &egui::Context, painter: &egui::Painter, canvas_rect: Rect) {
+        let now = Instant::now();
+        if let Some(start) = self.debug.frame_start {
+            self.debug.last_cpu_ms = now.duration_since(start).as_secs_f32() * 1000.0;
+        }
+        if self
+            .debug
+            .memory
+            .is_none_or(|(_, t)| now.duration_since(t) > Duration::from_secs(1))
+            && let Some(b) = ink_input::memory::process_memory_bytes()
+        {
+            self.debug.memory = Some((b, now));
+        }
+        let frames = &self.debug.frames;
+        let fps = frames.len();
+        let avg = if frames.is_empty() {
+            0.0
+        } else {
+            frames.iter().map(|(_, ms)| ms).sum::<f32>() / frames.len() as f32
+        };
+        let max = frames.iter().map(|(_, ms)| *ms).fold(0.0, f32::max);
+        let mut text = format!("{fps} FPS · Rechenzeit/Frame Ø {avg:.1} ms, max {max:.1} ms");
+        if let Some(age) = self.debug.input_age_ms {
+            text.push_str(&format!(" · Eingabe→Frame {age:.1} ms"));
+        }
+        if let Some((b, _)) = self.debug.memory {
+            text.push_str(&format!(" · Speicher {:.0} MB", b as f64 / 1_048_576.0));
+        }
+        let font = egui::FontId::monospace(12.0);
+        let galley = painter.layout_no_wrap(text, font, Color32::WHITE);
+        let pos = canvas_rect.right_bottom() - galley.size() - egui::vec2(16.0, 16.0);
+        let bg = egui::Rect::from_min_size(pos, galley.size()).expand2(egui::vec2(10.0, 6.0));
+        painter.rect_filled(bg, 10.0, Color32::from_black_alpha(170));
+        painter.galley(pos, galley, Color32::WHITE);
+        // Anzeige aktuell halten, auch ohne Eingabe.
+        ctx.request_repaint_after(Duration::from_millis(250));
     }
 
     /// Stift-Vorschau beim Schweben: Punkt in Strichbreite und Farbe an der
@@ -2487,8 +2551,11 @@ impl eframe::App for SchreibApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
+        self.debug.frame_start = Some(now);
         if let Some(prev) = self.debug.last_frame.replace(now) {
             self.debug.frame_ms = now.duration_since(prev).as_secs_f32() * 1000.0;
+            let cpu = self.debug.last_cpu_ms;
+            self.debug.record_frame(now, cpu);
         }
 
         self.handle_storage_events();

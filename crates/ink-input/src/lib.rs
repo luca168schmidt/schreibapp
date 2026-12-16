@@ -17,6 +17,7 @@
 //! [`AttachError::Unsupported`]; die App nutzt dann die Ereignisse von egui.
 
 pub mod convert;
+pub mod memory;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod windows;
