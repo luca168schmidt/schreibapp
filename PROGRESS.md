@@ -1,5 +1,45 @@
 # Fortschritt (autonomer Nachtauftrag, 16.12.2026)
 
+## Morgen-Zusammenfassung
+
+**Kurz:** Teil 1 (Design) ist fertig, von Teil 2 sind die Meilensteine M9 bis M13 komplett und M14 begonnen
+(Schaltzeichen). Jede Funktion ist einzeln committet und auf `main` gepusht; nach jedem Commit liefen
+`cargo build --release`, `cargo test` (alle Crates) und `cargo clippy` (Linux und Windows-Ziel, `-D warnings`) grün.
+Schreiben und Radieren wurden nicht angefasst (nur der Radierer bekam einen Filter, eine Abfrage je getroffenem Strich).
+
+**Wichtig vor dem Testen auf dem Surface:**
+1. Die Remote-Control-Sitzung auf dem Surface habe ich gleich zu Beginn gestoppt, weil sie denselben Auftrag
+   parallel bearbeiten wollte (siehe DECISIONS.md). Falls sie in `Dokumente\Schreibapp` schon lokale Commits
+   gemacht hat, klappt `git merge --ff-only origin/main` dort nicht. Dann: `git status` / `git log` prüfen und
+   im Zweifel `git reset --hard origin/main` (nur wenn dort nichts Eigenes liegt).
+2. Seit M8 ist nichts mehr auf dem Surface gebaut. Bauen wie gehabt: `git merge --ff-only origin/main`,
+   `cargo build --release`, Exe in `target\release\schreibapp.exe` (läuft die alte App noch, alte Exe umbenennen).
+3. Commit ac08bc7 (Einstellungen exportieren) hatte einen Clippy-Fehler nur im Testcode, weil meine Prüfkette
+   damals einen Fehler nicht als Abbruch erkannt hat; f63f3a8 behebt ihn direkt danach. Seitdem prüft ein
+   Skript hart auf Fehler. `main` war bei jedem Commit baubar.
+
+**So testest du (Kurzfassung, Details je Punkt unten unter „Fertig“):**
+- Design: App starten → helles, ruhigeres Design, schwebende Werkzeugleiste; ⋯ → Einstellungen →
+  Hell/Dunkel, Akzentfarbe, schwebende Leiste, Animationen.
+- Stifte: Farben/Stifte wechseln → „Zuletzt verwendet“ im Farb-Popover; Stift über der Seite schweben lassen →
+  Vorschau-Punkt; Textmarker-Popover → „Automatisch gerade“.
+- ⋯ → Fokusmodus (F11), ⋯ → Befehl suchen (Strg+K), ⋯ → Prüfungs-Timer, ⋯ → Lernen (Haftnotiz, Klebeband).
+- ⋯ → „Koordinaten, Funktion, Tabelle, Logik …“: Reiter Koordinaten (kartesisch/polar/log, Re/Im),
+  Funktion (z. B. `sin(x)`, `1/x`, `tan(x)`), Logik (z. B. `Y = A·B + !C`, drei Darstellungen),
+  Schaltzeichen, Rechnung (z. B. `2·sin(pi/6) + sqrt(16)`).
+- Radierer-Popover → Erfasst; Lasso-Symbol zweimal → Rechteck/Filter; Farb-„+“ → Pipette.
+- Lasso-Auswahl → Klebeband-Symbol → zum Aufdecken antippen.
+- Menü „Seite“ → Markieren; Seitenleiste → Filter.
+- ⋯ → Exportieren: Seitenbereich, JPG, Drucken.
+- Bibliothek: Rechtsklick auf Kachel → Farbe/Tags/Ältere Versionen; „Als ZIP sichern …“.
+
+**Nicht geschafft / bewusst zurückgestellt** (Gründe in „Fehlgeschlagen / übersprungen“):
+M14 Rest (gefüllte Formen, einrastende Verbinder), M15 (Ebenen, Inhaltsverzeichnis, Links, Split-View),
+M16 (PDF-Bearbeitung), M17 Audio, M18 Handschrifterkennung/OCR.
+
+**Nächste Schritte (Vorschlag):** auf dem Surface bauen und testen, Feedback zu Design und Bedienung
+sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeichnis).
+
 ## Fertig
 - Teil 1: Design modernisiert (siehe DECISIONS.md).
 - M9.1 Zuletzt verwendete Farben und Stifte (Farb-Popover „Zuletzt verwendet“, Stift-Popover „Zuletzt benutzt“).
@@ -26,9 +66,21 @@
 - M13.3 Ordnerfarben und Tags (Rechtsklick auf Kachel; Tag-Filter neben „Sortieren“).
 - M13.4 Drucken (⋯ → Exportieren → Drucken …: öffnet PDF im Standardprogramm, dort Strg+P).
 - M13.5 Versionsverlauf (Bibliothek → Rechtsklick auf Notiz → Ältere Versionen …, „Als Kopie öffnen“).
+- M14.1 Schaltzeichen (Element einfügen → Schaltzeichen: 22 Bauteile, Bezeichnung, senkrecht, Raster).
 
 ## Offen
-- Teil 2: Meilensteine in docs/PLAN.md (Abschnitt 11), Umsetzung läuft.
+- M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.
+- M15 Seiten und Dokumente, M16 PDFs, M17 Audio, M18 Erkennung (siehe docs/PLAN.md, Abschnitt 11).
 
 ## Fehlgeschlagen / übersprungen
-- (noch nichts)
+- Nichts ist fehlgeschlagen oder zurückgesetzt worden.
+- Gefüllte Formen (M14): Striche können nicht gefüllt werden; dafür braucht es ein neues Element im Dateiformat
+  (v4) und einen eigenen Füll-Renderer – zu groß für die Nacht ohne Test auf dem Surface. Zurückgestellt.
+- Audio (M17): braucht Mikrofon-Zugriff und eine Audio-Bibliothek (cpal) sowie Tests mit echter Hardware –
+  nachts nicht sinnvoll prüfbar. Zurückgestellt.
+- Erkennung (M18): lokale Handschrift-/Formel-Erkennung bräuchte ein ONNX-Modell (ort/tract) plus Modelldatei
+  von mehreren MB; ein passendes freies, offline nutzbares Modell für deutsche Handschrift habe ich nicht
+  verifizieren können. Nur geplant, nicht umgesetzt.
+- Bekannte Kleinigkeiten: Beim Bearbeiten einer Haftnotiz mit dem Text-Werkzeug fehlt währenddessen der
+  farbige Hintergrund (erscheint nach dem Bestätigen wieder). Die Werkzeugleiste ist bei Lasso-Auswahl unter
+  ca. 1200 px Breite sehr voll.
