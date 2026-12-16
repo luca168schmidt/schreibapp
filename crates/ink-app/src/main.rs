@@ -6,7 +6,9 @@
 mod app;
 mod canvas;
 mod docfile;
+mod filelock;
 mod images;
+mod instance;
 mod latency;
 mod library;
 mod pages_ui;
@@ -28,7 +30,24 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let open_path = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let open_paths = instance::paths_from_args(std::env::args_os());
+    // Nur eine Instanz: läuft die App schon, bekommt sie die Dateien und wir enden.
+    let instance = match library::recovery_dir()
+        .as_deref()
+        .and_then(std::path::Path::parent)
+    {
+        Some(dir) if std::env::var_os("SCHREIBAPP_MEHRFACH").is_none() => {
+            match instance::start(dir, &open_paths) {
+                instance::Start::Forwarded => {
+                    tracing::info!("An die laufende Schreibapp übergeben");
+                    return Ok(());
+                }
+                instance::Start::Primary(i) => Some(i),
+                instance::Start::Standalone => None,
+            }
+        }
+        _ => None,
+    };
 
     let mut wgpu_options = egui_wgpu::WgpuConfiguration::default();
     // Geringe Latenz: kein Warten auf VSync, höchstens ein Frame in der Warteschlange.
@@ -57,7 +76,7 @@ fn main() -> anyhow::Result<()> {
     eframe::run_native(
         "Schreibapp",
         options,
-        Box::new(move |cc| Ok(Box::new(app::SchreibApp::new(cc, open_path)))),
+        Box::new(move |cc| Ok(Box::new(app::SchreibApp::new(cc, open_paths, instance)))),
     )
     .map_err(|e| anyhow::anyhow!("Fenster konnte nicht gestartet werden: {e}"))
 }

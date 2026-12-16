@@ -223,8 +223,9 @@ pub(crate) fn rename(path: &Path, new_name: &str) -> std::io::Result<PathBuf> {
             format!("„{name}“ gibt es hier schon"),
         ));
     }
-    std::fs::rename(path, &target)?;
-    Ok(target)
+    crate::filelock::relocate(path, || {
+        std::fs::rename(path, &target).map(|()| target.clone())
+    })
 }
 
 /// Verschiebt in einen anderen Ordner (bei Namensgleichheit mit „(2)“ usw.).
@@ -248,8 +249,9 @@ pub(crate) fn move_into(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
         )
     };
     let target = unique_path(dir, stem, ext);
-    std::fs::rename(path, &target)?;
-    Ok(target)
+    crate::filelock::relocate(path, || {
+        std::fs::rename(path, &target).map(|()| target.clone())
+    })
 }
 
 /// Legt Notiz oder Ordner in den Papierkorb der Bibliothek (nichts wird endgültig gelöscht).

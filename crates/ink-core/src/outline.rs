@@ -166,7 +166,11 @@ pub fn compact_shapes(stroke: &Stroke, tol: f32) -> Vec<Shape> {
     }
     // Richtungen und Normalen der Segmente.
     let dirs: Vec<Point> = (0..n - 1)
-        .map(|k| (q[k + 1] - q[k]).normalized().unwrap_or(Point::new(1.0, 0.0)))
+        .map(|k| {
+            (q[k + 1] - q[k])
+                .normalized()
+                .unwrap_or(Point::new(1.0, 0.0))
+        })
         .collect();
     let cos_max = MITER_MAX_DEG.to_radians().cos();
     // Seitenversatz an Punkt k für Segment `seg` (gemittelt an flachen Knicken).
@@ -300,12 +304,20 @@ mod tests {
             let t = i as f32 * 0.05;
             let x = 20.0 + t * 8.0 + (t * 3.0).sin() * 6.0;
             let y = 50.0 + (t * 4.5).cos() * 10.0 + if i == 100 { 6.0 } else { 0.0 };
-            s.push(StrokePoint::new(x, y, 0.3 + 0.4 * (t * 2.0).sin().abs()), 0.0);
+            s.push(
+                StrokePoint::new(x, y, 0.3 + 0.4 * (t * 2.0).sin().abs()),
+                0.0,
+            );
         }
         let full = stroke_shapes(&s);
         let tol = 0.15;
         let compact = compact_shapes(&s, tol);
-        assert!(compact.len() * 3 < full.len(), "{} vs {}", compact.len(), full.len());
+        assert!(
+            compact.len() * 3 < full.len(),
+            "{} vs {}",
+            compact.len(),
+            full.len()
+        );
         for sh in &compact {
             if let Shape::Quad(q) = sh {
                 assert!(signed_area(q) >= 0.0);
@@ -337,5 +349,4 @@ mod tests {
         s.push(StrokePoint::new(5.0, 5.0, 0.5), 0.0);
         assert!(matches!(compact_shapes(&s, 0.15)[..], [Shape::Disc { .. }]));
     }
-
 }

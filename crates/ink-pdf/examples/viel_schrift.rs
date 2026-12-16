@@ -21,7 +21,11 @@ fn letter(x: f32, y: f32, seed: usize) -> Stroke {
         let t = i as f32 / POINTS_PER_STROKE as f32 * 6.0;
         let wob = ((seed * 31 + i * 7) % 13) as f32 * 0.05;
         s.push(
-            StrokePoint::new(x + t * 1.5 + (t * 2.0).sin() * 2.0, y + (t * 3.0).cos() * 4.0 + wob, 0.5),
+            StrokePoint::new(
+                x + t * 1.5 + (t * 2.0).sin() * 2.0,
+                y + (t * 3.0).cos() * 4.0 + wob,
+                0.5,
+            ),
             0.0,
         );
     }
@@ -33,9 +37,11 @@ fn page() -> Page {
     for k in 0..STROKES_PER_PAGE {
         let col = k % 40;
         let row = k / 40;
-        p.active_layer_mut()
-            .items
-            .push(Item::Stroke(letter(40.0 + col as f32 * 13.0, 60.0 + row as f32 * 36.0, k)));
+        p.active_layer_mut().items.push(Item::Stroke(letter(
+            40.0 + col as f32 * 13.0,
+            60.0 + row as f32 * 36.0,
+            k,
+        )));
     }
     p
 }
@@ -51,7 +57,13 @@ fn strokes(p: &Page) -> Vec<&Stroke> {
 fn main() {
     let mut doc = Document::new("Viel Schrift");
     doc.pages = (0..PAGES).map(|_| page()).collect();
-    let real: usize = doc.pages.iter().flat_map(|p| p.visible_items()).filter_map(Item::as_stroke).map(|s| s.points.len()).sum();
+    let real: usize = doc
+        .pages
+        .iter()
+        .flat_map(|p| p.visible_items())
+        .filter_map(Item::as_stroke)
+        .map(|s| s.points.len())
+        .sum();
     println!("tatsächliche Punkte: {real}");
     println!(
         "{PAGES} Seiten × {STROKES_PER_PAGE} Striche × {POINTS_PER_STROKE} Punkte = {} Punkte",
@@ -79,7 +91,9 @@ fn main() {
     println!("Neuer Strich, schlechtester:    {worst:7.2} ms");
 
     // Radieren quer über die volle Seite (Punkt-Radierer, 3 Ereignisse pro Frame).
-    let path: Vec<Point> = (0..240).map(|i| Point::new(30.0 + i as f32 * 2.2, 200.0 + (i as f32 * 0.2).sin() * 60.0)).collect();
+    let path: Vec<Point> = (0..240)
+        .map(|i| Point::new(30.0 + i as f32 * 2.2, 200.0 + (i as f32 * 0.2).sin() * 60.0))
+        .collect();
     let mut session = EraseStroke::begin(&p, path[0], 6.0, EraserMode::Partial);
     let mut worst = 0.0_f64;
     for chunk in path.chunks(3) {
@@ -102,7 +116,11 @@ fn main() {
     println!("Dokument kopieren (UI-Thread):  {:7.2} ms", ms(t));
     let t = Instant::now();
     let bytes = ink_format::to_bytes(&copy, None).unwrap();
-    println!("Als .snote schreiben:           {:7.2} ms, {:.1} MB", ms(t), bytes.len() as f64 / 1e6);
+    println!(
+        "Als .snote schreiben:           {:7.2} ms, {:.1} MB",
+        ms(t),
+        bytes.len() as f64 / 1e6
+    );
     let t = Instant::now();
     let back = ink_format::read_marked_from(std::io::Cursor::new(&bytes)).unwrap();
     println!(".snote laden:                   {:7.2} ms", ms(t));
@@ -119,5 +137,9 @@ fn main() {
     }
     let t = Instant::now();
     let pdf = e.pdf_with_notes(&doc, None).unwrap();
-    println!("Als PDF mit Notizen schreiben:  {:7.2} ms, {:.1} MB", ms(t), pdf.len() as f64 / 1e6);
+    println!(
+        "Als PDF mit Notizen schreiben:  {:7.2} ms, {:.1} MB",
+        ms(t),
+        pdf.len() as f64 / 1e6
+    );
 }

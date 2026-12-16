@@ -129,7 +129,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
         let _ = std::fs::remove_file(&tmp);
         return Err(folder_error(&e));
     }
-    if let Err(e) = std::fs::rename(&tmp, path) {
+    if let Err(e) = crate::filelock::while_released(path, || std::fs::rename(&tmp, path)) {
         let _ = std::fs::remove_file(&tmp);
         return Err(replace_error(path, &e));
     }

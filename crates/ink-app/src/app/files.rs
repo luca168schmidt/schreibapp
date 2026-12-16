@@ -53,6 +53,44 @@ fn display_name(p: &Path) -> String {
     )
 }
 
+/// Index des Tabs, der `wanted` schon zeigt (Pfade normalisiert verglichen:
+/// Groß-/Kleinschreibung, Kurzpfade, `..`, OneDrive-Verknüpfungen).
+pub(crate) fn find_open(paths: &[Option<&Path>], wanted: &Path) -> Option<usize> {
+    let key = crate::filelock::path_key(wanted);
+    paths
+        .iter()
+        .position(|p| p.is_some_and(|p| p == wanted || crate::filelock::path_key(p) == key))
+}
+
+/// Freier Name „Name (Kopie).ext“, „Name (Kopie 2).ext“ … in `dir`.
+fn copy_name(dir: &Path, file: &Path) -> PathBuf {
+    let stem = file
+        .file_stem()
+        .map_or_else(|| "Dokument".into(), |s| s.to_string_lossy().into_owned());
+    let ext = file.extension().map_or_else(
+        || ink_format::EXTENSION.into(),
+        |s| s.to_string_lossy().into_owned(),
+    );
+    (1..)
+        .map(|n| {
+            let suffix = if n == 1 {
+                " (Kopie)".to_owned()
+            } else {
+                format!(" (Kopie {n})")
+            };
+            dir.join(format!("{stem}{suffix}.{ext}"))
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{stem}.{ext}")))
+}
+
+#[derive(Clone, Copy)]
+enum LockChoice {
+    ReadOnly,
+    Copy,
+    Cancel,
+}
+
 fn key_of(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
@@ -104,13 +142,31 @@ impl SchreibApp {
             self.activate(i);
             return;
         }
-        let kind = docfile::kind_of(path);
-        if kind == FileKind::Pdf
+        if docfile::kind_of(path) == FileKind::Pdf
             && let Some(why) = self.pdf.unavailable.clone()
         {
             self.set_status(why, true);
             return;
         }
+        match crate::filelock::acquire(path) {
+            Ok(()) => {}
+            Err(crate::filelock::LockError::InUse(_)) => {
+                self.lock_prompt = Some(path.to_path_buf());
+                return;
+            }
+            Err(e) => {
+                self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true);
+                return;
+            }
+        }
+        if !self.load_into_tab(path) {
+            crate::filelock::release(path);
+        }
+    }
+
+    /// Lädt die Datei in einen neuen Tab. `false`, wenn das nicht ging.
+    fn load_into_tab(&mut self, path: &Path) -> bool {
+        let kind = docfile::kind_of(path);
         match docfile::load(path, None) {
             Ok((doc, marker, embedded)) => {
                 let now = docfile::stamp(path);
@@ -143,8 +199,109 @@ impl SchreibApp {
                         false,
                     );
                 }
+                true
             }
-            Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
+            Err(e) => {
+                self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true);
+                false
+            }
+        }
+    }
+
+    /// Datei ist anderswo zum Schreiben gesperrt: nur lesen, nie dorthin speichern.
+    fn open_read_only(&mut self, path: &Path) {
+        if self.load_into_tab(path) {
+            crate::filelock::release(path);
+            self.tab.read_only = true;
+            self.set_status(
+                "Schreibgeschützt geöffnet – Strg+S speichert unter einem neuen Namen",
+                false,
+            );
+        }
+    }
+
+    /// Datei ist anderswo gesperrt: Kopie als Entwurf öffnen (Strg+S fragt nach dem Ort).
+    fn open_copy(&mut self, path: &Path) {
+        let dir = self.drafts_dir();
+        let copied = std::fs::create_dir_all(&dir).and_then(|()| {
+            // Lesen statt CopyFile: klappt auch, solange der andere Schreiber Lesen erlaubt.
+            let target = copy_name(&dir, path);
+            std::fs::read(path)
+                .and_then(|bytes| std::fs::write(&target, bytes))
+                .map(|()| target)
+        });
+        match copied {
+            Ok(target) => self.open_file(&target),
+            Err(e) => self.set_status(format!("Kopie fehlgeschlagen: {e}"), true),
+        }
+    }
+
+    fn lock_prompt_ui(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.lock_prompt.clone() else {
+            return;
+        };
+        let name = display_name(&path);
+        let mut choice = None;
+        egui::Modal::new(egui::Id::unique("datei-gesperrt")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.heading("Datei wird gerade woanders bearbeitet");
+            ui.label(format!(
+                "„{name}“ ist in einem anderen Programm (oder einem zweiten Schreibapp-Fenster) \
+                 zum Schreiben geöffnet. Damit keine Änderungen verloren gehen, kann die App \
+                 sie nicht gleichzeitig bearbeiten."
+            ));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button("Schreibgeschützt öffnen").clicked() {
+                    choice = Some(LockChoice::ReadOnly);
+                }
+                if ui.button("Als Kopie öffnen").clicked() {
+                    choice = Some(LockChoice::Copy);
+                }
+                if ui.button("Abbrechen").clicked() {
+                    choice = Some(LockChoice::Cancel);
+                }
+            });
+        });
+        let Some(choice) = choice else {
+            return;
+        };
+        self.lock_prompt = None;
+        match choice {
+            LockChoice::ReadOnly => self.open_read_only(&path),
+            LockChoice::Copy => self.open_copy(&path),
+            LockChoice::Cancel => {}
+        }
+    }
+
+    /// Öffnet Dateien aus dem Explorer (Startparameter, Übergabe eines zweiten
+    /// Starts, Ziehen ins Fenster). Schon offene Dateien werden nur angezeigt.
+    pub(crate) fn open_paths(&mut self, paths: &[PathBuf]) {
+        for p in paths {
+            let ext = p
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(str::to_ascii_lowercase);
+            match ext.as_deref() {
+                Some("pdf") => {}
+                Some(e) if e == ink_format::EXTENSION => {}
+                _ => {
+                    self.set_status(
+                        format!(
+                            "„{}“: nur PDFs und Notizen (.snote) können geöffnet werden",
+                            display_name(p)
+                        ),
+                        true,
+                    );
+                    continue;
+                }
+            }
+            if !p.is_file() {
+                self.set_status(format!("„{}“ gibt es nicht", p.display()), true);
+                continue;
+            }
+            self.remember_dir(p);
+            self.open_file(p);
         }
     }
 
@@ -212,7 +369,7 @@ impl SchreibApp {
         if self.tab.is_placeholder() {
             return false;
         }
-        if (ask || self.tab.draft) && !self.save_as_dialog() {
+        if (ask || self.tab.draft || self.tab.read_only) && !self.save_as_dialog() {
             return false;
         }
         self.tab.save_block = SaveBlock::None;
@@ -265,7 +422,18 @@ impl SchreibApp {
             );
             return false;
         }
+        if current.as_ref() != Some(&p)
+            && p.exists()
+            && let Err(e) = crate::filelock::acquire(&p)
+        {
+            self.set_status(format!("Dort kann nicht gespeichert werden: {e}"), true);
+            return false;
+        }
         if current.as_ref() != Some(&p) {
+            if let Some(old) = &current {
+                crate::filelock::release(old);
+            }
+            self.tab.read_only = false;
             // Eine bestehende Datei hat der Dialog schon zum Überschreiben bestätigt.
             self.tab.disk = docfile::stamp(&p);
             self.tab.foreign_pdf = docfile::kind_of(&p) == FileKind::Pdf
@@ -299,10 +467,14 @@ impl SchreibApp {
                 if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
                     t.saving = false;
                     if t.path.as_deref() == Some(file) {
+                        if let Err(e) = crate::filelock::acquire(file) {
+                            tracing::warn!(?file, "Datei nicht gesperrt: {e}");
+                        }
                         t.disk = Some(stamp);
                         t.foreign_pdf = false;
                         t.save_block = SaveBlock::None;
                         if let Some(old) = t.old_draft.take() {
+                            crate::filelock::release(&old);
                             let _ = std::fs::remove_file(old);
                         }
                     }
@@ -385,6 +557,7 @@ impl SchreibApp {
     pub(crate) fn file_dialogs_ui(&mut self, ctx: &egui::Context) {
         self.save_problem_ui(ctx);
         self.draft_close_ui(ctx);
+        self.lock_prompt_ui(ctx);
     }
 
     fn save_problem_ui(&mut self, ctx: &egui::Context) {
@@ -549,5 +722,45 @@ impl SchreibApp {
         docfile::write(&job, None, None, &mut engine)
             .ok()
             .map(|_| target)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_file_twice_finds_the_open_tab() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("OneDrive - Uni").join("Übungen");
+        std::fs::create_dir_all(dir.join("x")).unwrap();
+        let a = dir.join("Blatt 1.pdf");
+        let b = dir.join("Blatt 2.snote");
+        std::fs::write(&a, b"%PDF").unwrap();
+        std::fs::write(&b, b"x").unwrap();
+        let open = [None, Some(b.as_path()), Some(a.as_path())];
+        assert_eq!(find_open(&open, &a), Some(2));
+        let detour = dir.join("x").join("..").join("Blatt 1.pdf");
+        assert_eq!(find_open(&open, &detour), Some(2));
+        if cfg!(windows) {
+            let upper = PathBuf::from(a.to_string_lossy().to_uppercase());
+            assert_eq!(find_open(&open, &upper), Some(2));
+        }
+        assert_eq!(find_open(&open, &dir.join("Blatt 3.pdf")), None);
+    }
+
+    #[test]
+    fn copies_get_free_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("Skript.pdf");
+        assert_eq!(
+            copy_name(tmp.path(), &src),
+            tmp.path().join("Skript (Kopie).pdf")
+        );
+        std::fs::write(tmp.path().join("Skript (Kopie).pdf"), b"").unwrap();
+        assert_eq!(
+            copy_name(tmp.path(), &src),
+            tmp.path().join("Skript (Kopie 2).pdf")
+        );
     }
 }

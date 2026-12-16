@@ -650,5 +650,4 @@ mod tests {
         let found = leftovers(&rdir, "andere-sitzung");
         assert!(found.iter().all(|l| l.contents.header.file == b));
     }
-
 }

@@ -141,6 +141,9 @@ pub(crate) struct DocTab {
     /// Entwurfsdatei, die nach dem ersten erfolgreichen Speichern gelöscht wird.
     old_draft: Option<PathBuf>,
     save_block: files::SaveBlock,
+    /// Schreibgeschützt geöffnet (Datei von einem anderen Programm gesperrt):
+    /// kein Autosave, Strg+S fragt nach einem neuen Ort.
+    read_only: bool,
 }
 
 impl DocTab {
@@ -167,6 +170,7 @@ impl DocTab {
             draft: false,
             old_draft: None,
             save_block: files::SaveBlock::None,
+            read_only: false,
         }
     }
 
@@ -320,6 +324,10 @@ pub struct SchreibApp {
     save_problem: Option<files::SaveProblem>,
     /// Rückfrage beim Schließen eines Entwurfs (Journal-Schlüssel des Tabs).
     draft_close: Option<u64>,
+    /// Datei ist in einem anderen Programm zum Schreiben geöffnet: Rückfrage.
+    lock_prompt: Option<PathBuf>,
+    /// Erste Instanz: nimmt Dateien späterer Starts entgegen.
+    instance: Option<crate::instance::Instance>,
     /// Eingabepuffer für den Seitentitel im Seitenmenü (und ob er gerade bearbeitet wird).
     pub(crate) title_buf: String,
     pub(crate) title_editing: bool,
@@ -370,7 +378,11 @@ pub struct SchreibApp {
 }
 
 impl SchreibApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, open_path: Option<PathBuf>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        open_paths: Vec<PathBuf>,
+        instance: Option<crate::instance::Instance>,
+    ) -> Self {
         let renderer_ok = match cc.wgpu_render_state.as_ref() {
             Some(rs) => {
                 CanvasRenderer::register(rs);
@@ -447,6 +459,8 @@ impl SchreibApp {
             page_filter: None,
             save_problem: None,
             draft_close: None,
+            lock_prompt: None,
+            instance: None,
             title_buf: String::new(),
             title_editing: false,
             palette: None,
@@ -489,10 +503,13 @@ impl SchreibApp {
             app.set_status(msg, false);
         }
         app.restore_session();
-        if let Some(path) = open_path {
-            // Notiz oder PDF („Öffnen mit“): wird an ihrem Ort bearbeitet.
-            app.open_file(&path);
+        // Notiz oder PDF aus dem Explorer (Doppelklick, „Öffnen mit“, aufs
+        // Programmsymbol gezogen): wird an ihrem Ort bearbeitet.
+        app.open_paths(&open_paths);
+        if let Some(i) = &instance {
+            i.set_context(&cc.egui_ctx);
         }
+        app.instance = instance;
         app
     }
 
@@ -803,6 +820,8 @@ impl SchreibApp {
         let t = self.tab_ref(i)?;
         let title = if t.draft {
             format!("{} (neu)", t.title())
+        } else if t.read_only {
+            format!("{} (schreibgeschützt)", t.title())
         } else {
             t.title()
         };
@@ -814,17 +833,18 @@ impl SchreibApp {
     }
 
     fn tab_index_of(&self, path: &Path) -> Option<usize> {
-        let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let wanted = canon(path);
-        (0..self.tabs.len()).find(|&i| {
-            self.tab_ref(i)
-                .and_then(|t| t.path.as_deref())
-                .is_some_and(|p| p == path || canon(p) == wanted)
-        })
+        let paths: Vec<Option<&Path>> = (0..self.tabs.len())
+            .map(|i| self.tab_ref(i).and_then(|t| t.path.as_deref()))
+            .collect();
+        files::find_open(&paths, path)
     }
 
     /// Öffnet ein Dokument als neuen Tab (hinter dem aktiven) und zeigt ihn.
     fn add_tab(&mut self, doc: Document, path: PathBuf, marker: Option<ink_format::SaveMarker>) {
+        // Sperre für andere Schreiber (open_file hat sie meist schon geholt).
+        if let Err(e) = crate::filelock::acquire(&path) {
+            tracing::warn!(?path, "Datei nicht gesperrt: {e}");
+        }
         let mut tab = DocTab::new(doc, Some(path.clone()));
         let key = self.storage.open(&tab.doc, &path, marker);
         tab.journal = Some(JournalLink {
@@ -894,6 +914,9 @@ impl SchreibApp {
     fn close_tab_now(&mut self, i: usize, discard: bool) {
         if i >= self.tabs.len() {
             return;
+        }
+        if let Some(p) = self.tab_ref(i).and_then(|t| t.path.clone()) {
+            crate::filelock::release(&p);
         }
         if Some(i) == self.active_tab {
             if discard {
@@ -1064,7 +1087,7 @@ impl SchreibApp {
         }
         self.finish_background_preview();
         self.pump_journal();
-        if self.tab.save_block == files::SaveBlock::Paused {
+        if self.tab.save_block == files::SaveBlock::Paused || self.tab.read_only {
             return;
         }
         let (Some(path), Some(j)) = (self.tab.path.clone(), &self.tab.journal) else {
@@ -1081,7 +1104,7 @@ impl SchreibApp {
     /// Autosave: nach kurzer Pause ohne Eingabe, bei Dauerschreiben spätestens alle 30 s.
     fn autosave(&mut self, ctx: &egui::Context) {
         self.pump_journal();
-        if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() {
+        if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() || self.tab.read_only {
             return;
         }
         match self.tab.save_block {
@@ -1251,7 +1274,7 @@ impl SchreibApp {
             };
             let (key, seq) = (j.key, j.seq);
             if t.dirty || t.saving {
-                let paused = t.save_block == files::SaveBlock::Paused;
+                let paused = t.save_block == files::SaveBlock::Paused || t.read_only;
                 let job = self.save_job_for(t, path.clone(), seq);
                 let result = if paused {
                     Err(crate::docfile::SaveError::Conflict)
@@ -2687,14 +2710,24 @@ impl eframe::App for SchreibApp {
                 .filter(|p| !p.as_os_str().is_empty())
                 .collect()
         });
+        // Von einem zweiten Start übergebene Dateien (Single-Instance).
+        let handed: Vec<Vec<PathBuf>> = self
+            .instance
+            .as_ref()
+            .map(crate::instance::Instance::poll)
+            .unwrap_or_default();
+        for paths in handed {
+            self.open_paths(&paths);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
         for path in dropped {
             match path
                 .extension()
                 .and_then(|e| e.to_str())
                 .map(str::to_ascii_lowercase)
             {
-                Some(e) if e == "pdf" => self.open_file(&path),
-                Some(e) if e == ink_format::EXTENSION => self.open_file(&path),
+                Some(e) if e == "pdf" || e == ink_format::EXTENSION => self.open_paths(&[path]),
                 Some(e) if crate::images::EXTENSIONS.contains(&e.as_str()) => {
                     self.insert_image_file(&path, drop_pos);
                 }

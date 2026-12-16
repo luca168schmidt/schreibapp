@@ -63,3 +63,10 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 
 - PDF-Export und „PDF mit Notizen“ schreiben pro Strich einen vereinfachten Umriss (Toleranz 0,1 pt, bei 600 dpi optisch geprüft). Die App selbst zeichnet weiter mit voller Auflösung, die Notiz in der PDF bleibt verlustfrei.
 - PDFs werden beim Schreiben seltener automatisch gespeichert (8 s Leerlauf, max. 120 s), weil jedes Speichern die ganze PDF neu schreibt. Das Journal schützt bis dahin vor Datenverlust.
+
+## Keine Doppelbearbeitung (16.12., Lucas Vorgabe)
+
+- Gleiche Datei: Vergleich über `canonicalize` (löst Kurzpfade, `..`, Verknüpfungen auf), unter Windows ohne `\\?\` und ohne Groß-/Kleinschreibung. Schon offen → zum Tab wechseln.
+- Single-Instance: exklusive Sperre auf `instanz.lock` im lokalen Datenordner (`File::try_lock`, hängt am Handle → nach Absturz sofort frei). Übergabe über `127.0.0.1` mit zufälligem Token aus `instanz.json`; kein Netz nach außen. Zweiter Start ruft `AllowSetForegroundWindow`, damit die laufende App nach vorn kommen darf. Notausgang zum Testen: `SCHREIBAPP_MEHRFACH=1`.
+- Dateisperre: Lese-Handle mit Share-Modus `FILE_SHARE_READ` pro offenem Tab. Andere Programme dürfen lesen (Edge zeigt die PDF), aber nicht schreiben. Keine Sperrdateien. Für das eigene atomare Ersetzen und für Umbenennen/Verschieben in der Bibliothek wird die Sperre kurz gelöst und danach erneuert.
+- Fremde Schreibsperre: Rückfrage „Schreibgeschützt öffnen“ (kein Autosave, Strg+S = Speichern unter) oder „Als Kopie öffnen“ (Entwurf, Strg+S fragt nach dem Ort).
