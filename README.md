@@ -3,8 +3,9 @@
 Handschrift-Notiz-App in Rust für Stifteingabe (Surface Pen, Wacom, Touch-Displays mit Stift),
 inspiriert von GoodNotes. Alle Daten bleiben lokal.
 
-> Stand: **Meilenstein 3** – Radierer (punktuell/ganzer Strich), Durchstreichen-Löschen; dazu aus M1/M2:
-> GPU-Schreibfläche, Stifteingabe mit Druck/Neigung/Radierer-Rückseite, Stifttypen, Farben, Glättung, Rückgängig/Wiederholen. Den vollständigen Plan findest du in [docs/PLAN.md](docs/PLAN.md).
+> Stand: **Meilenstein 8** – alle geplanten Funktionen von Schreiben, Radieren, Seiten und Vorlagen über
+> PDF, Bibliothek und Autosave bis zu Formen, Lasso, Bildern, Text, Lineal, Laserpointer, Präsentation,
+> Hell/Dunkel, Tastenkürzeln und Stickern. Plan und alle Entscheidungen: [docs/PLAN.md](docs/PLAN.md).
 
 ## Funktionen (aktueller Stand)
 
@@ -39,7 +40,14 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Lasso: verschieben, skalieren, drehen, umfärben, kopieren, ausschneiden, einfügen, duplizieren, löschen | ✅ |
 | Bilder: einfügen (Menü, Ziehen, Strg+V), verschieben/skalieren/drehen, verlustfrei zuschneiden, im Export | ✅ |
 | Textfelder: Größe, Farbe, Umbruch; per Lasso verschieben/skalieren/drehen; als echter Text im PDF | ✅ |
-| Koordinatensysteme, Vorlagen, Komfort | Meilenstein 8 |
+| Koordinatensystem, Tabelle, Zahlenstrahl einfügen (mit Vorschau, danach frei bearbeitbar) | ✅ |
+| Lineal: verschieben, drehen (15°-Raster), Striche an der Kante werden exakt gerade | ✅ |
+| Laserpointer (verblassende Leuchtspur, wird nicht gespeichert) | ✅ |
+| Präsentationsmodus: Vollbild, ganze Seite, Blättern mit Pfeilen/Leertaste | ✅ |
+| Hell/Dunkel/Wie Windows, Einstellungen-Dialog | ✅ |
+| Frei belegbare Tastenkürzel | ✅ |
+| Sticker: Auswahl speichern und wieder einfügen | ✅ |
+| Ebenen | zurückgestellt (Format kann es schon) |
 
 ## Bedienung
 
@@ -49,6 +57,9 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Ansicht verschieben | Mausrad / Touchpad / ein Finger |
 | Zoomen | Strg + Mausrad, Pinch-Geste, Buttons „−“/„+“ |
 | Seitenbreite einpassen | Strg+0 |
+| Werkzeuge Stift / Radierer / Lasso / Text / Lineal | P / E / L / T / R |
+| Präsentieren an/aus, darin blättern | F5; Pfeiltasten, Bild↑/↓, Leertaste; Esc beendet |
+| Seitenleiste ein/aus | Strg+B |
 | Neue Notiz / Öffnen / Sofort speichern / Speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
 | Tab schließen / nächster / vorheriger Tab | Strg+W / Strg+Tab / Strg+Umschalt+Tab |
 | Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
@@ -57,13 +68,17 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
 | Radieren | Stift umdrehen (Radierer-Rückseite) oder Werkzeug „Radierer“ |
 | Striche löschen per Geste | Schnell hin und her über das Geschriebene kritzeln |
+| Gerade Linie | Lineal einblenden und an seiner Kante entlang schreiben, oder Strich zeichnen und kurz halten |
 
-Einstellungen (Stifte, Favoriten, Presets, Glättung) liegen unter Windows in
+Alle Kürzel außer Kopieren/Ausschneiden/Einfügen/Entf/Strg+D/Strg+Tab lassen sich unter
+⋯ → Einstellungen … → Tastenkürzel ändern (Taste antippen, neue Kombination drücken).
+
+Einstellungen (Stifte, Favoriten, Presets, Glättung, Erscheinungsbild, Tastenkürzel) liegen unter Windows in
 `%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.
 
 Notizen liegen standardmäßig in `Dokumente\Schreibapp-Notizen` (änderbar in der Bibliothek) und
 werden automatisch gespeichert. Absturz-Journale liegen unter
-`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\`, Backups und Papierkorb unter
+`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\`, Backups, Papierkorb und Sticker unter
 `<Speicherordner>\.schreibapp\`.
 
 Eine `.snote`- oder `.pdf`-Datei kann auch direkt beim Start übergeben werden:
