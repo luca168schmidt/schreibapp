@@ -29,6 +29,7 @@ pub mod tip;
 pub mod stroke;
 pub mod templates;
 pub mod tessellate;
+pub mod tidy;
 pub mod writing_guide;
 
 pub use color::Rgba;

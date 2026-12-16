@@ -255,6 +255,49 @@ fn fill_button(
     resp
 }
 
+/// Knopf „Handschrift aufräumen“ in der Auswahlleiste (nur bei Schrift in der
+/// Auswahl). Gezeichnet im Stil der Symbolknöpfe: krumme Zeile über gerader Linie.
+pub(crate) fn tidy_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if !app.selection_has_writing() {
+        return;
+    }
+    let size = theme::ICON_BUTTON;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let p = theme::pal(ui);
+    let painter = ui.painter();
+    if resp.hovered() {
+        let radius = f32::from(theme::RADIUS_M).min(size * 0.35);
+        painter.rect_filled(rect, radius, p.hover_tint);
+    }
+    let c = rect.center();
+    let s = size / 40.0;
+    let stroke = egui::Stroke::new(1.6 * s, p.ink);
+    // Krumme Schriftzeile …
+    let wave: Vec<egui::Pos2> = (0..=16)
+        .map(|i| {
+            let t = i as f32 / 16.0;
+            let x = c.x - 11.0 * s + 22.0 * s * t;
+            let y = c.y - 5.0 * s + (t * std::f32::consts::TAU * 1.5).sin() * 2.5 * s - t * 3.0 * s;
+            egui::pos2(x, y)
+        })
+        .collect();
+    painter.add(egui::Shape::line(wave, stroke));
+    // … wird zur geraden Zeile.
+    painter.line_segment(
+        [
+            egui::pos2(c.x - 11.0 * s, c.y + 7.0 * s),
+            egui::pos2(c.x + 11.0 * s, c.y + 7.0 * s),
+        ],
+        egui::Stroke::new(1.6 * s, theme::accent()),
+    );
+    if resp
+        .on_hover_text("Handschrift aufräumen: gerade ausrichten und gleichmäßiger machen (Rückgängig stellt das Original her)")
+        .clicked()
+    {
+        app.tidy_selection();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

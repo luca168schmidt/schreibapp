@@ -859,7 +859,7 @@ impl SchreibApp {
         }
     }
 
-    fn execute_with_selection(
+    pub(super) fn execute_with_selection(
         &mut self,
         tx: Transaction,
         page: usize,

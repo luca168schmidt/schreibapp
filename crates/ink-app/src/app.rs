@@ -18,6 +18,7 @@ mod stickers;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
+mod tidy;
 mod timer;
 mod touch;
 mod touch_menu;
