@@ -7,6 +7,7 @@
 use crate::engine::{Engine, geom_of};
 use crate::geom::PageGeom;
 use crate::{PdfError, Result};
+use ink_core::asset::AssetKind;
 use ink_core::document::{Document, ImageItem, Item, Page, TextItem};
 use ink_core::geom::{Point, Rect};
 use ink_core::outline::{Shape, circle_beziers, compact_shapes};
@@ -19,7 +20,13 @@ use pdfium_render::prelude::*;
 pub struct ExportOptions {
     /// Zu exportierende Seiten (Indizes); `None` = alle.
     pub pages: Option<Vec<usize>>,
+    /// Große Bilder für den Export auf ~150 dpi verkleinern (Fotos als JPEG).
+    /// Gilt nur für diesen Export, nie für die Arbeitsdatei.
+    pub shrink_images: bool,
 }
+
+/// Zielauflösung beim Verkleinern von Bildern im Export.
+const SHRINK_DPI: f32 = 150.0;
 
 /// Erlaubte Abweichung des PDF-Umrisses vom Strich in Punkt.
 const OUTLINE_TOLERANCE: f32 = 0.1;
@@ -28,8 +35,10 @@ fn color(c: Rgba) -> PdfColor {
     PdfColor::new(c.r, c.g, c.b, c.a)
 }
 
+/// Koordinaten auf 1/100 pt (3,5 µm) runden: weit unter jeder Druck- oder
+/// Bildschirmauflösung, aber deutlich kürzere Zahlen im PDF-Inhalt.
 fn pts(v: f32) -> PdfPoints {
-    PdfPoints::new(v)
+    PdfPoints::new((v * 100.0).round() / 100.0)
 }
 
 impl Engine {
@@ -39,7 +48,9 @@ impl Engine {
             Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
             None => (0..doc.pages.len()).collect(),
         };
-        Ok(self.build_export(doc, &indices)?.save_to_bytes()?)
+        Ok(self
+            .build_export(doc, &indices, opts.shrink_images)?
+            .save_to_bytes()?)
     }
 
     /// Baut die Export-PDF der Seiten `indices` (noch nicht gespeichert).
@@ -47,6 +58,7 @@ impl Engine {
         &mut self,
         doc: &Document,
         indices: &[usize],
+        shrink_images: bool,
     ) -> Result<PdfDocument<'static>> {
         let indices: Vec<usize> = indices
             .iter()
@@ -100,7 +112,7 @@ impl Engine {
                 let (w, h) = page.size.dimensions();
                 PageGeom::unrotated(w, h)
             };
-            write_page(&out, &mut target, doc, page, font, &geom)?;
+            write_page(&out, &mut target, doc, page, font, &geom, shrink_images)?;
             target.regenerate_content()?;
         }
         Ok(out)
@@ -168,6 +180,7 @@ impl Engine {
             doc,
             &ExportOptions {
                 pages: Some(vec![page_index]),
+                shrink_images: false,
             },
         )?;
         let pdf = self
@@ -191,6 +204,7 @@ pub(crate) fn write_page<'a>(
     page: &Page,
     font: Option<PdfFontToken>,
     geom: &PageGeom,
+    shrink_images: bool,
 ) -> Result<()> {
     let tpl = page.background.template();
     let (w, h) = page.size.dimensions();
@@ -227,7 +241,7 @@ pub(crate) fn write_page<'a>(
     for layer in page.layers.iter().filter(|l| l.visible) {
         for item in &layer.items {
             if let Item::Image(img) = item {
-                write_image(out, target, doc, img, geom)?;
+                write_image(out, target, doc, img, geom, shrink_images)?;
             }
         }
     }
@@ -309,12 +323,33 @@ fn write_image<'a>(
     doc: &Document,
     img: &ImageItem,
     geom: &PageGeom,
+    shrink: bool,
 ) -> Result<()> {
     let Some(asset) = doc.assets.get(&img.asset) else {
         // Fehlende Bilddaten überspringen statt den ganzen Export abzubrechen.
         tracing::warn!(asset = %img.asset, "Bild fehlt im Dokument");
         return Ok(());
     };
+    let to_pdf = |x: f32, y: f32| {
+        let q = img.placement.apply(Point::new(x, y));
+        geom.app_to_pdf(q.x, q.y)
+    };
+    let o = to_pdf(0.0, 1.0);
+    let ex = to_pdf(1.0, 1.0);
+    let ey = to_pdf(0.0, 0.0);
+    let place = |mut obj: PdfPageImageObject<'a>, target: &mut PdfPage<'a>| -> Result<()> {
+        obj.transform(ex.0 - o.0, ex.1 - o.1, ey.0 - o.0, ey.1 - o.1, o.0, o.1)?;
+        target.objects_mut().add_image_object(obj)?;
+        Ok(())
+    };
+    // JPEG ohne Zuschnitt: Originaldaten unverändert übernehmen (kein erneutes Kodieren).
+    if !shrink && asset.kind == AssetKind::Jpeg && img.crop == ImageItem::FULL {
+        let obj = PdfPageImageObject::new_from_jpeg_reader(
+            out,
+            std::io::Cursor::new(asset.data.to_vec()),
+        )?;
+        return place(obj, target);
+    }
     let decoded = image::load_from_memory(&asset.data)
         .map_err(|e| PdfError::Image(format!("Bild nicht lesbar: {e}")))?;
     let (w, h) = (decoded.width(), decoded.height());
@@ -324,17 +359,30 @@ fn write_image<'a>(
     let x1 = ((u1 * w as f32).ceil() as u32).clamp(x0 + 1, w);
     let y1 = ((v1 * h as f32).ceil() as u32).clamp(y0 + 1, h);
     let cropped = decoded.crop_imm(x0, y0, x1 - x0, y1 - y0);
-    let to_pdf = |x: f32, y: f32| {
-        let q = img.placement.apply(Point::new(x, y));
-        geom.app_to_pdf(q.x, q.y)
-    };
-    let o = to_pdf(0.0, 1.0);
-    let ex = to_pdf(1.0, 1.0);
-    let ey = to_pdf(0.0, 0.0);
-    let mut obj = PdfPageImageObject::new(out, &cropped)?;
-    obj.transform(ex.0 - o.0, ex.1 - o.1, ey.0 - o.0, ey.1 - o.1, o.0, o.1)?;
-    target.objects_mut().add_image_object(obj)?;
-    Ok(())
+    if shrink {
+        // Platzierte Größe in Zoll → Pixel bei SHRINK_DPI.
+        let len = |a: (f32, f32)| ((a.0 - o.0).powi(2) + (a.1 - o.1).powi(2)).sqrt();
+        let want_w = (len(ex) / 72.0 * SHRINK_DPI).ceil().max(1.0) as u32;
+        let want_h = (len(ey) / 72.0 * SHRINK_DPI).ceil().max(1.0) as u32;
+        let small =
+            if cropped.width() > want_w + want_w / 5 || cropped.height() > want_h + want_h / 5 {
+                cropped.resize_exact(want_w, want_h, image::imageops::FilterType::Triangle)
+            } else {
+                cropped
+            };
+        if !small.color().has_alpha() || small.to_rgba8().pixels().all(|p| p.0[3] == 255) {
+            let mut jpg = Vec::new();
+            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 85);
+            small
+                .to_rgb8()
+                .write_with_encoder(enc)
+                .map_err(|e| PdfError::Image(e.to_string()))?;
+            let obj = PdfPageImageObject::new_from_jpeg_reader(out, std::io::Cursor::new(jpg))?;
+            return place(obj, target);
+        }
+        return place(PdfPageImageObject::new(out, &small)?, target);
+    }
+    place(PdfPageImageObject::new(out, &cropped)?, target)
 }
 
 fn move_to(p: &mut PdfPagePathObject<'_>, geom: &PageGeom, q: Point) -> Result<()> {

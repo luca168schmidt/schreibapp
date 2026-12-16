@@ -159,14 +159,27 @@ pub(crate) struct SaveJob {
     pub keep_original: bool,
 }
 
-/// Lädt eine Notiz oder PDF. Bei PDFs: ob die Datei schon Schreibapp-Notizen enthielt.
-pub(crate) fn load(
-    path: &Path,
-    engine: Option<&ink_pdf::Engine>,
-) -> Result<(Document, Option<SaveMarker>, bool), String> {
+/// Ergebnis von [`load`].
+pub(crate) struct Loaded {
+    pub doc: Document,
+    pub marker: Option<SaveMarker>,
+    /// Bei PDFs: Die Datei enthielt schon Schreibapp-Notizen (bei Notizen immer wahr).
+    pub embedded: bool,
+    /// Bei PDFs: Die Notizen wurden von einem anderen Programm „eingebrannt“
+    /// (PDF komplett neu geschrieben) und sind nicht mehr als Striche bearbeitbar.
+    pub notes_lost: bool,
+}
+
+/// Lädt eine Notiz oder PDF.
+pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Loaded, String> {
     match kind_of(path) {
         FileKind::Note => ink_format::load_marked(path)
-            .map(|(d, m)| (d, m, true))
+            .map(|(doc, marker)| Loaded {
+                doc,
+                marker,
+                embedded: true,
+                notes_lost: false,
+            })
             .map_err(|e| e.to_string()),
         FileKind::Pdf => {
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -188,7 +201,12 @@ pub(crate) fn load(
             let l = engine
                 .load_pdf_document(bytes, &title, &name)
                 .map_err(|e| e.to_string())?;
-            Ok((l.doc, l.marker, l.embedded))
+            Ok(Loaded {
+                doc: l.doc,
+                marker: l.marker,
+                embedded: l.embedded,
+                notes_lost: l.notes_lost,
+            })
         }
     }
 }
@@ -316,7 +334,7 @@ mod tests {
             !files_in(&dir).iter().any(|n| n.contains("tmp")),
             "keine Temp-Reste"
         );
-        let (back, _, _) = load(&file, None).unwrap();
+        let back = load(&file, None).unwrap().doc;
         assert_eq!(back.pages[0].item_count(), 1);
     }
 
@@ -332,7 +350,7 @@ mod tests {
         let original = ink_pdf::sample_pdf(&["Aufgabe 1", "Aufgabe 2"], false).unwrap();
         std::fs::write(&file, &original).unwrap();
 
-        let (doc, _, embedded) = load(&file, Some(&engine)).unwrap();
+        let Loaded { doc, embedded, .. } = load(&file, Some(&engine)).unwrap();
         assert!(!embedded);
         let doc = with_stroke(doc);
         let mut engine = Some(engine);
@@ -343,7 +361,11 @@ mod tests {
         let copy = original_copy_path(&file);
         assert_eq!(std::fs::read(&copy).unwrap(), original);
         assert_ne!(std::fs::read(&file).unwrap(), original);
-        let (back, _, embedded) = load(&file, engine.as_ref()).unwrap();
+        let Loaded {
+            doc: back,
+            embedded,
+            ..
+        } = load(&file, engine.as_ref()).unwrap();
         assert!(embedded);
         assert_eq!(back.pages.len(), 2);
         assert_eq!(back.pages[0].item_count(), 1, "Striche bleiben bearbeitbar");
@@ -374,7 +396,11 @@ mod tests {
             !original_copy_path(&pdf).exists(),
             "neue Datei braucht keine Kopie"
         );
-        let (back, _, embedded) = load(&pdf, engine.as_ref()).unwrap();
+        let Loaded {
+            doc: back,
+            embedded,
+            ..
+        } = load(&pdf, engine.as_ref()).unwrap();
         assert!(embedded);
         assert_eq!(back.pages[0].item_count(), 1);
     }

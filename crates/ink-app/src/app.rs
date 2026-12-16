@@ -1180,7 +1180,7 @@ impl SchreibApp {
             crate::storage::leftovers(&self.storage.recovery_dir, &self.storage.session);
         for l in leftovers {
             let title = l.contents.header.title.clone();
-            let load = |p: &Path| crate::docfile::load(p, None).map(|(d, m, _)| (d, m));
+            let load = |p: &Path| crate::docfile::load(p, None).map(|l| (l.doc, l.marker));
             match ink_format::journal::recover_with(&l.contents, &load) {
                 Ok(r) if r.pending.is_empty() => self.storage.discard(l.path),
                 Ok(r) => {

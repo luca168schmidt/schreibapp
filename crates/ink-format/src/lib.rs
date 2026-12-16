@@ -1,4 +1,4 @@
-//! Dateiformat `.snote` (Version 3).
+//! Dateiformat `.snote` (Version 4).
 //!
 //! Ein `.snote` ist ein ZIP-Archiv:
 //!
@@ -6,7 +6,9 @@
 //! mimetype                   "application/x-schreibapp-note", unkomprimiert, erste Datei
 //! manifest.json              Formatkennung, Version, Seitenreihenfolge
 //! document.json              Titel, Seiten-Metadaten (Größe, Hintergrund, Ebenen ohne Inhalt)
-//! pages/<page-id>.msgpack    Elemente (Striche …) einer Seite als MessagePack
+//! pages/<page-id>.bin        Elemente einer Seite als MessagePack, Strichpunkte
+//!                            kompakt kodiert (ab Version 4, siehe [`points`])
+//! pages/<page-id>.msgpack    dasselbe bis Version 3 (Punkte als einzelne Felder)
 //! assets/<sha256>.pdf        eingebettete Original-PDFs, unverändert (ab Version 2)
 //! assets/<sha256>.png|jpg    eingefügte Bilder, unverändert (ab Version 3)
 //! ```
@@ -17,6 +19,9 @@
 
 pub mod archive;
 pub mod journal;
+pub mod points;
+#[doc(hidden)]
+pub mod sample;
 
 use ink_core::Document;
 use ink_core::asset::{Asset, AssetId, AssetKind, AssetTable};
@@ -41,7 +46,10 @@ pub const FORMAT_NAME: &str = "schreibapp";
 /// - 1: Seiten, Ebenen, Striche, Papiervorlagen
 /// - 2: eingebettete PDFs (`assets/`) und PDF-Seitenhintergründe
 /// - 3: Bilder (Element `image`, Assets `png`/`jpg`) und Textfelder
-pub const FORMAT_VERSION: u32 = 3;
+/// - 4: Strichpunkte spaltenweise delta-kodiert (bitgenau), stärker komprimiert;
+///   in eine PDF eingebettete Notizen verweisen auf die PDF selbst statt sie
+///   ein zweites Mal zu enthalten
+pub const FORMAT_VERSION: u32 = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FormatError {
@@ -113,6 +121,11 @@ struct AssetMeta {
     kind: AssetKind,
     #[serde(default)]
     name: String,
+    /// Ab Version 4: Die Daten stehen nicht im Archiv, sondern sind die ersten
+    /// `host_len` Bytes der Datei, in die die Notiz eingebettet ist (PDF mit
+    /// Notizen als inkrementelle Erweiterung der Original-PDF).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    host_len: Option<u64>,
 }
 
 fn asset_path(id: &AssetId, kind: AssetKind) -> String {
@@ -152,8 +165,70 @@ struct PageContent {
     layers: Vec<Vec<Item>>,
 }
 
-fn page_path(id: PageId) -> String {
+fn page_path_v3(id: PageId) -> String {
     format!("pages/{id}.msgpack")
+}
+
+fn page_path(id: PageId) -> String {
+    format!("pages/{id}.bin")
+}
+
+/// Seiteninhalt ab Version 4: wie [`PageContent`], Strichpunkte als Bytes.
+#[derive(Debug, Serialize, Deserialize)]
+struct PageContentV4 {
+    layers: Vec<Vec<ItemV4>>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ItemV4 {
+    Stroke(StrokeV4),
+    Image(ink_core::document::ImageItem),
+    Text(ink_core::document::TextItem),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct StrokeV4 {
+    id: ink_core::id::ItemId,
+    style: ink_core::stroke::StrokeStyle,
+    #[serde(with = "serde_bytes")]
+    points: Vec<u8>,
+}
+
+impl ItemV4 {
+    fn from_item(item: &Item) -> Self {
+        match item {
+            Item::Stroke(s) => Self::Stroke(StrokeV4 {
+                id: s.id,
+                style: s.style.clone(),
+                points: points::encode(&s.points),
+            }),
+            Item::Image(i) => Self::Image(i.clone()),
+            Item::Text(t) => Self::Text(t.clone()),
+        }
+    }
+
+    fn into_item(self, file: &str) -> Result<Item> {
+        Ok(match self {
+            Self::Stroke(s) => Item::Stroke(ink_core::stroke::Stroke {
+                id: s.id,
+                style: s.style,
+                points: points::decode(&s.points)
+                    .map_err(|_| FormatError::CorruptAsset(file.to_owned()))?,
+            }),
+            Self::Image(i) => Item::Image(i),
+            Self::Text(t) => Item::Text(t),
+        })
+    }
+}
+
+/// Kompression der Seiteneinträge: Deflate mit höchster Stufe (läuft im
+/// Hintergrund beim Speichern). zstd (Stufe 19) war in der Messung nur 4 %
+/// kleiner, aber zehnmal langsamer und bräuchte eine C-Bibliothek.
+fn page_options() -> SimpleFileOptions {
+    SimpleFileOptions::default()
+        .compression_method(CompressionMethod::Deflated)
+        .compression_level(Some(9))
 }
 
 /// Schreibt ein Dokument in einen beliebigen Schreiber.
@@ -166,6 +241,15 @@ pub fn write_marked<W: Write + Seek>(
     doc: &Document,
     writer: W,
     marker: Option<&SaveMarker>,
+) -> Result<W> {
+    write_full(doc, writer, marker, None)
+}
+
+fn write_full<W: Write + Seek>(
+    doc: &Document,
+    writer: W,
+    marker: Option<&SaveMarker>,
+    host: Option<&AssetId>,
 ) -> Result<W> {
     let mut zip = ZipWriter::new(writer);
     let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -197,6 +281,7 @@ pub fn write_marked<W: Write + Seek>(
                 id: a.id.clone(),
                 kind: a.kind,
                 name: a.name.clone(),
+                host_len: (Some(&a.id) == host).then_some(a.data.len() as u64),
             })
             .collect(),
         pages: doc
@@ -227,14 +312,21 @@ pub fn write_marked<W: Write + Seek>(
     })?;
 
     for page in &doc.pages {
-        let content = PageContent {
-            layers: page.layers.iter().map(|l| l.items.clone()).collect(),
+        let content = PageContentV4 {
+            layers: page
+                .layers
+                .iter()
+                .map(|l| l.items.iter().map(ItemV4::from_item).collect())
+                .collect(),
         };
-        zip.start_file(page_path(page.id), deflated)?;
+        zip.start_file(page_path(page.id), page_options())?;
         rmp_serde::encode::write_named(&mut zip, &content)?;
     }
 
     for asset in used {
+        if Some(&asset.id) == host {
+            continue;
+        }
         zip.start_file(asset_path(&asset.id, asset.kind), stored)?;
         zip.write_all(&asset.data)?;
     }
@@ -285,7 +377,7 @@ fn read_manifest<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Manifest> {
 
 /// Liest ein Dokument aus einem beliebigen Leser.
 pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
-    read_full(reader).map(|(doc, _)| doc)
+    read_full(reader, None).map(|(doc, _)| doc)
 }
 
 /// Kurzinfo einer Datei für die Bibliothek (ohne Seiteninhalte zu laden).
@@ -314,7 +406,38 @@ pub fn read_marker(path: &Path) -> Result<Option<SaveMarker>> {
     Ok(read_manifest(&mut zip)?.saved_by)
 }
 
-fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)> {
+/// Elemente einer Seite lesen: Version 4 (`.bin`) oder älter (`.msgpack`).
+fn read_page_items<R: Read + Seek>(
+    zip: &mut ZipArchive<R>,
+    id: PageId,
+    version: u32,
+) -> Result<Vec<Vec<Item>>> {
+    if version >= 4 {
+        let file = page_path(id);
+        let bytes = read_entry(zip, &file)?;
+        let content: PageContentV4 =
+            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode {
+                file: file.clone(),
+                source,
+            })?;
+        content
+            .layers
+            .into_iter()
+            .map(|items| items.into_iter().map(|i| i.into_item(&file)).collect())
+            .collect()
+    } else {
+        let file = page_path_v3(id);
+        let bytes = read_entry(zip, &file)?;
+        let content: PageContent =
+            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode { file, source })?;
+        Ok(content.layers)
+    }
+}
+
+fn read_full<R: Read + Seek>(
+    reader: R,
+    host: Option<&[u8]>,
+) -> Result<(Document, Option<SaveMarker>)> {
     let mut zip = ZipArchive::new(reader)?;
     let manifest = read_manifest(&mut zip)?;
     // Hier werden künftig Migrationen v1 → v2 → … eingehängt.
@@ -325,14 +448,8 @@ fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)
     let mut pages = Vec::with_capacity(manifest.page_order.len());
     for id in manifest.page_order {
         let pm = metas.remove(&id).ok_or(FormatError::UnknownPage(id))?;
-        let file = page_path(id);
-        let bytes = read_entry(&mut zip, &file)?;
-        let content: PageContent =
-            rmp_serde::from_slice(&bytes).map_err(|source| FormatError::Decode {
-                file: file.clone(),
-                source,
-            })?;
-        let mut items_per_layer = content.layers.into_iter();
+        let layers = read_page_items(&mut zip, id, manifest.version)?;
+        let mut items_per_layer = layers.into_iter();
         let layers = pm
             .layers
             .into_iter()
@@ -359,7 +476,16 @@ fn read_full<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)
         let Some(id) = AssetId::parse(am.id.as_str()) else {
             return Err(FormatError::CorruptAsset(am.id.to_string()));
         };
-        let data = read_entry(&mut zip, &asset_path(&id, am.kind))?;
+        let data = match am.host_len {
+            Some(len) => {
+                let len =
+                    usize::try_from(len).map_err(|_| FormatError::CorruptAsset(id.to_string()))?;
+                host.and_then(|h| h.get(..len))
+                    .ok_or_else(|| FormatError::CorruptAsset(id.to_string()))?
+                    .to_vec()
+            }
+            None => read_entry(&mut zip, &asset_path(&id, am.kind))?,
+        };
         let asset = Asset::new(am.kind, am.name, data);
         if asset.id != id {
             return Err(FormatError::CorruptAsset(id.to_string()));
@@ -387,12 +513,34 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// Liest ein Dokument samt Journal-Kennzeichnung aus beliebiger Quelle
 /// (z. B. aus einer in eine PDF eingebetteten Notiz).
 pub fn read_marked_from<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)> {
-    read_full(reader)
+    read_full(reader, None)
+}
+
+/// Wie [`read_marked_from`] für eine in `host` eingebettete Notiz, deren
+/// Hintergrund-Asset auf den Anfang von `host` verweist (siehe [`to_bytes_in_host`]).
+/// Stimmt der Anfang nicht mehr (Prüfsumme), schlägt das Laden fehl.
+pub fn read_marked_from_host<R: Read + Seek>(
+    reader: R,
+    host: &[u8],
+) -> Result<(Document, Option<SaveMarker>)> {
+    read_full(reader, Some(host))
 }
 
 /// Schreibt das Dokument (mit Kennzeichnung) in einen Puffer.
 pub fn to_bytes(doc: &Document, marker: Option<&SaveMarker>) -> Result<Vec<u8>> {
     let cursor = write_marked(doc, io::Cursor::new(Vec::new()), marker)?;
+    Ok(cursor.into_inner())
+}
+
+/// Wie [`to_bytes`] für eine Notiz, die in eine Datei eingebettet wird, die
+/// mit den Bytes des Assets `host` beginnt: Dieses Asset wird nicht
+/// gespeichert, sondern beim Laden aus der Datei selbst genommen.
+pub fn to_bytes_in_host(
+    doc: &Document,
+    marker: Option<&SaveMarker>,
+    host: &AssetId,
+) -> Result<Vec<u8>> {
+    let cursor = write_full(doc, io::Cursor::new(Vec::new()), marker, Some(host))?;
     Ok(cursor.into_inner())
 }
 
@@ -446,7 +594,7 @@ pub fn load(path: &Path) -> Result<Document> {
 /// Lädt ein Dokument samt Journal-Kennzeichnung.
 pub fn load_marked(path: &Path) -> Result<(Document, Option<SaveMarker>)> {
     let file = File::open(path)?;
-    read_full(io::BufReader::new(file))
+    read_full(io::BufReader::new(file), None)
 }
 
 #[cfg(test)]
@@ -594,7 +742,7 @@ mod tests {
         );
         let page = rmp_serde::to_vec_named(&PageContent { layers: vec![] }).unwrap();
         let asset = format!("assets/{id}.pdf");
-        let pp = page_path(pid);
+        let pp = page_path_v3(pid);
         let buf = archive_bytes(&[
             ("mimetype", MIMETYPE.as_bytes()),
             ("manifest.json", manifest.as_bytes()),
@@ -744,7 +892,7 @@ mod tests {
             ("document.json", &document),
         ]);
         match read_from(Cursor::new(buf)) {
-            Err(FormatError::Missing(name)) => assert_eq!(name, page_path(id)),
+            Err(FormatError::Missing(name)) => assert_eq!(name, page_path_v3(id)),
             other => panic!("unerwartet: {other:?}"),
         }
     }

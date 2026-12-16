@@ -10,6 +10,7 @@ mod engine;
 mod export;
 mod geom;
 mod notes_pdf;
+mod overlay;
 mod service;
 
 pub use engine::{Engine, PdfInfo, PixelRegion, SearchHit};

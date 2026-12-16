@@ -1,4 +1,4 @@
-# Dateiformat `.snote` – Version 3
+# Dateiformat `.snote` – Version 4
 
 Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm öffnen.
 
@@ -9,13 +9,15 @@ Eine `.snote`-Datei ist ein ZIP-Archiv. Es lässt sich mit jedem ZIP-Programm ö
 | `mimetype` | keine, **erste Datei** | ASCII `application/x-schreibapp-note` |
 | `manifest.json` | Deflate | Formatkennung, Version, Seitenreihenfolge |
 | `document.json` | Deflate | Titel und Seiten-Metadaten (Größe, Hintergrund, Ebenen) |
-| `pages/<page-id>.msgpack` | Deflate | Elemente einer Seite, MessagePack |
+| `pages/<page-id>.bin` | Deflate (Stufe 9) | Elemente einer Seite, MessagePack, Strichpunkte kompakt (ab Version 4) |
+| `pages/<page-id>.msgpack` | Deflate | dasselbe bis Version 3, Punkte als einzelne Felder |
 | `assets/<sha256>.pdf` | keine | eingebettete Original-PDFs, unverändert (ab Version 2) |
 | `assets/<sha256>.png` / `.jpg` | keine | eingefügte Bilder, unverändert (ab Version 3) |
 
 Versionen: **1** Seiten, Ebenen, Striche, Vorlagen. **2** zusätzlich eingebettete PDFs und
-PDF-Hintergründe. **3** Bilder und Textfelder. Ältere Dateien werden ohne Änderung gelesen;
-ältere App-Versionen lehnen neuere Dateien ab.
+PDF-Hintergründe. **3** Bilder und Textfelder. **4** Strichpunkte kompakt und verlustfrei
+(siehe unten), Verweis auf die umgebende PDF statt einer Kopie. Ältere Dateien werden ohne
+Änderung gelesen; ältere App-Versionen lehnen neuere Dateien ab.
 
 ### `manifest.json`
 
@@ -67,10 +69,34 @@ SHA-256 des Inhalts; beim Laden wird er geprüft, eine Abweichung gilt als besch
 Gespeichert werden nur Assets, auf die noch eine Seite (Hintergrund oder Bild) verweist.
 `kind`: `pdf`, `png` oder `jpeg` (Dateiendung `.jpg`).
 
+Ab Version 4 kann ein Asset-Eintrag `"host_len": n` tragen. Dann fehlt die Datei unter
+`assets/`: Die Daten sind die ersten `n` Bytes der Datei, in die die Notiz eingebettet ist
+(PDF mit Notizen, siehe unten). Auch hier wird der SHA-256 geprüft.
+
 `size.type`: `a4`, `a5`, `letter`, `custom` (mit `width`/`height` in Punkt) oder `endless`
 (Endlos-Seite; `width`/`height` in Punkt, die Höhe wächst beim Schreiben).
 
-### `pages/<page-id>.msgpack`
+### `pages/<page-id>.bin` (ab Version 4)
+
+Wie `.msgpack` (unten), nur hat ein Strich `points` als Byte-Folge (MessagePack `bin`):
+
+```text
+varint n                                  // Anzahl Punkte
+n × varint  x        Differenzen, ZigZag  // Spalte für Spalte
+n × varint  y
+n × varint  pressure
+n × varint  tilt_x
+n × varint  tilt_y
+n × varint  t_ms
+```
+
+`x`, `y`, `pressure` (`f32`) werden bitgenau auf eine monotone Ganzzahl abgebildet
+(positiv: Bits | 0x8000_0000, negativ: alle Bits invertiert); kodiert wird die Differenz
+zum vorigen Punkt (erster Punkt: zu 0), ZigZag, als LEB128-Varint. Nach dem Laden sind alle
+Werte **bitidentisch** (Toleranz 0) – Speichern und Laden verändert nichts, auch nicht
+wiederholt.
+
+### `pages/<page-id>.msgpack` (bis Version 3)
 
 MessagePack mit benannten Feldern (`rmp_serde::encode::write_named`):
 
@@ -101,6 +127,17 @@ Handschrift.
 - Koordinaten in **PDF-Punkten** (1/72 Zoll) relativ zur linken oberen Ecke der Seite, y nach unten.
 - `pressure` normiert `0..=1`, `tilt_x`/`tilt_y` in Grad `-90..=90`, `t_ms` Millisekunden seit Strichbeginn.
 - IDs sind UUID v7.
+
+## PDF mit Notizen
+
+Eine geöffnete PDF wird wieder als PDF gespeichert. Zeigt das Dokument die Seiten der
+Original-PDF 1:1, beginnt die Datei mit der Original-PDF **Byte für Byte**; dahinter folgt eine
+PDF-Erweiterung (inkrementelle Aktualisierung) mit je beschrifteter Seite einem Form-XObject
+`/SchreibappNotizen`, den geänderten Seitenobjekten (Originalinhalt in `q … Q`, nicht neu
+kodiert) und der eingebetteten Datei `schreibapp-notizen.snote`, deren PDF-Asset per
+`host_len` auf den Dateianfang verweist. Schreibt ein anderes Programm die PDF komplett neu,
+passt die Prüfsumme nicht mehr: Die Notizen bleiben sichtbar, sind aber nicht mehr als
+Striche bearbeitbar (die App meldet das).
 
 ## Speichern
 

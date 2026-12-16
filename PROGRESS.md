@@ -110,3 +110,18 @@ Messung mit `cargo run --release -p ink-pdf --example viel_schrift` (30 Seiten �
 
 - PDF-Striche: ein vereinfachter Umriss je Strich (Douglas-Peucker, Toleranz 0,1 pt, Gehrung an flachen Knicken, Kreise nur an Enden und spitzen Ecken) statt Kreis + Viereck je Punkt.
 - Autosave für PDFs: 8 s Leerlauf / spätestens 120 s (Notizen weiter 2 s / 30 s). Strg+S speichert sofort, das Journal sichert vorher.
+
+## Öffnen, Sperren, kleinere Dateien (16.12., Lucas Vorgabe)
+
+1. Keine Doppelbearbeitung (f573e71): gleiche Datei → Tab-Wechsel; Single-Instance; offene Dateien für andere Programme nur lesbar; fremd gesperrte Datei → schreibgeschützt oder als Kopie öffnen.
+2. Öffnen aus dem Explorer (a32a2d9): Startparameter (auch mehrere), Übergabe an die laufende App, Dateizuordnung als Einstellung (nur HKCU, entfernbar).
+3. Kleinere Dateien: Format 4 (bitgenau), PDF-Notizen als Erweiterung hinter dem unveränderten Original, JPEGs im Export unverändert, Export-Option „Bilder verkleinern“.
+
+Messung (`cargo run --release -p ink-pdf --example dateigroesse -- <pdf>`):
+
+| | vorher | nachher |
+|---|---|---|
+| Mitschrift 30 Seiten, 12 000 Striche, 474 000 Punkte (.snote) | 8,14 MB | 4,08 MB |
+| Speichern / Laden dieser Mitschrift | 0,71 s / 0,25 s | 0,26 s / 0,06 s |
+| Vorlesungs-PDF 11,66 MB (80 Seiten, 40 Fotos) + 6 000 Striche auf 20 Seiten | 28,55 MB | 16,11 MB |
+| davon Zuwachs durch die Notizen | 16,89 MB | 4,45 MB |

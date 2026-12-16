@@ -129,6 +129,16 @@ impl SchreibApp {
                     {
                         self.settings_changed();
                     }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.export_shrink_images,
+                            "Bilder beim PDF-Export verkleinern (~150 dpi, Fotos als JPEG) – \
+                             nur für den Export, die Notiz selbst behält die Originalbilder",
+                        )
+                        .changed()
+                    {
+                        self.settings_changed();
+                    }
                     if cfg!(windows) {
                         file_association_ui(self, ui);
                     }

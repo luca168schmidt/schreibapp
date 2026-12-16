@@ -666,6 +666,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
             if ui.button(label).clicked() {
                 app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                     pages: Some(pages),
+                    shrink_images: app.settings.export_shrink_images,
                 }));
                 *close = true;
             }
@@ -691,6 +692,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                 {
                     app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                         pages: Some(pages),
+                        shrink_images: app.settings.export_shrink_images,
                     }));
                     *close = true;
                 }

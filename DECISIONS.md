@@ -75,3 +75,14 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 
 - Startparameter: alle Pfade (Doppelklick, „Öffnen mit“, mehrere Dateien aufs Programmsymbol gezogen) werden absolut gemacht und geöffnet; läuft die App schon, gehen sie an diese (Single-Instance). Ziehen ins Fenster wie bisher.
 - Dateizuordnung nur per Einstellung (Standard aus), nur `HKCU`, ohne Adminrechte, vollständig entfernbar: `.snote` → Schreibapp als Standard, PDF nur unter „Öffnen mit“ und in „Standard-Apps“ (Windows lässt Programme den PDF-Standard nicht selbst setzen; Link zu den Windows-Einstellungen). Liegt die Exe nach einem Build woanders, zieht die App den Pfad beim Start nach.
+
+## Kleinere Dateien, volle Qualität (16.12., Lucas Vorgabe)
+
+- Format 4: Strichpunkte spaltenweise als Differenzen (ZigZag-Varint), `f32` bitgenau über eine monotone Ganzzahl-Abbildung. **Toleranz 0** (bitidentisch): Eine Rundung hätte nur ~25 % mehr gebracht, aber eine Toleranz müsste man bei jedem Speichern/Laden beweisen – bitgenau ist einfacher prüfbar und schließt schleichende Veränderungen aus.
+- Kompression: Deflate Stufe 9 im Speicher-Thread (blockiert das Schreiben nicht). zstd-19 war nur 4 % kleiner, zehnmal langsamer und bräuchte eine C-Bibliothek.
+- Alte Dateien (Format 1–3) werden weiter gelesen (`pages/*.msgpack`); Test mit einer echten Format-3-Datei (`crates/ink-format/tests/fixtures`).
+- PDF mit Notizen: Die Original-PDF bleibt Byte für Byte am Dateianfang, die Notizen kommen als PDF-Erweiterung dahinter (eigene Umsetzung mit lopdf; pdfiums `FPDF_INCREMENTAL` schrieb in Tests alle geladenen Objekte neu). Die eingebettete Notiz verweist per `host_len` + SHA-256 auf diesen Anfang statt die PDF ein zweites Mal zu enthalten. Unbeschriftete Seiten bleiben unberührt, Originalinhalte werden nicht neu kodiert. Rückfall (z. B. verschlüsselte PDF): komplette PDF wie bisher.
+- Objekt-Streams: bewusst nicht. Sie würden das Original neu schreiben (widerspricht „Originalseiten nicht neu kodieren“); die Inhalte selbst sind bereits Flate-komprimiert.
+- Sichtbare Striche im PDF: Koordinaten auf 1/100 pt gerundet (3,5 µm, unter jeder Druckauflösung); die bearbeitbaren Daten in der Notiz bleiben bitgenau.
+- Bilder: Die Notiz behält Originaldaten (JPEG/PNG unverändert, gleiche Bilder nur einmal – Assets heißen nach ihrem SHA-256). PDF-Export übernimmt JPEGs ohne Zuschnitt unverändert. Einstellung „Bilder beim PDF-Export verkleinern“ (aus): ~150 dpi, Fotos als JPEG 85 – nur Export.
+- Schreibt ein anderes Programm die PDF komplett neu, passt die Prüfsumme nicht: Notizen bleiben sichtbar, die App meldet, dass sie nicht mehr als Striche bearbeitbar sind.

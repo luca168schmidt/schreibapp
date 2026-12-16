@@ -167,6 +167,7 @@ fn export_keeps_pdf_text_and_draws_vector_strokes() {
             &doc,
             &ExportOptions {
                 pages: Some(vec![1]),
+                ..ExportOptions::default()
             },
         )
         .unwrap();
@@ -422,4 +423,128 @@ fn pdf_with_notes_is_visible_and_reloads_editable() {
     let re2 = e.load_pdf_document(again, "Übung", "Übung.pdf").unwrap();
     assert!(re2.embedded);
     assert_eq!(re2.doc.pages[0].item_count(), 1);
+}
+
+#[test]
+fn pdf_with_notes_keeps_original_bytes_and_does_not_embed_it_twice() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Eins", "Zwei", "Quer"], true).unwrap();
+    let loaded = e
+        .load_pdf_document(original.clone(), "Skript", "Skript.pdf")
+        .unwrap();
+    let mut doc = loaded.doc;
+    let (w, h) = doc.pages[2].size.dimensions();
+    assert!(w > h);
+    // Gedrehte Seite: Strich oben links der angezeigten Seite.
+    doc.pages[2].active_layer_mut().items.push(stroke(
+        &[(60.0, 100.0), (120.0, 100.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        10.0,
+    ));
+    doc.pages[0].active_layer_mut().items.push(stroke(
+        &[(100.0, 400.0), (300.0, 400.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        6.0,
+    ));
+    let saved = e.pdf_with_notes(&doc, None).unwrap();
+    // Original Byte für Byte am Anfang; dahinter nur Notizen (die eingebettete
+    // Notiz enthält das Original nicht noch einmal).
+    assert!(saved.starts_with(&original));
+    assert!(saved.len() - original.len() < original.len() / 2 + 20_000);
+
+    let out = asset(saved.clone());
+    assert_eq!(e.open(&out).unwrap().page_count(), 3);
+    assert!(
+        e.page_text(&out.id, 1).unwrap().contains("Zwei"),
+        "Originaltext bleibt"
+    );
+    assert!(dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+    assert!(
+        !dark(pixel(&mut e, &out, 1, 200.0, 400.0)),
+        "Seite ohne Notizen unverändert"
+    );
+    assert!(
+        dark(pixel(&mut e, &out, 2, 90.0, 100.0)),
+        "gedrehte Seite: dort, wo gezeichnet"
+    );
+    assert!(!dark(pixel(&mut e, &out, 2, 90.0, 130.0)));
+
+    let re = e
+        .load_pdf_document(saved.clone(), "Skript", "Skript.pdf")
+        .unwrap();
+    assert!(re.embedded && !re.notes_lost);
+    assert_eq!(re.doc.pages, doc.pages, "Striche verlustfrei bearbeitbar");
+    let bg = re.doc.assets.values().next().unwrap();
+    assert_eq!(
+        &*bg.data,
+        original.as_slice(),
+        "Hintergrund ist das saubere Original"
+    );
+
+    // Ein anderes Programm schreibt die PDF komplett neu: Notizen bleiben
+    // sichtbar, sind aber nicht mehr als Striche ladbar – das wird gemeldet.
+    let mut other = lopdf::Document::load_mem(&saved).unwrap();
+    let mut rewritten = Vec::new();
+    other.save_to(&mut rewritten).unwrap();
+    let lost = e
+        .load_pdf_document(rewritten, "Skript", "Skript.pdf")
+        .unwrap();
+    assert!(!lost.embedded && lost.notes_lost);
+}
+
+fn noisy_jpeg(w: u32, h: u32) -> Vec<u8> {
+    let img = image::RgbImage::from_fn(w, h, |x, y| {
+        let v = ((x * 7 + y * 13) ^ (x * y)) as u8;
+        image::Rgb([v, v.wrapping_mul(3), 255 - v])
+    });
+    let mut out = Vec::new();
+    img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
+        &mut out, 90,
+    ))
+    .unwrap();
+    out
+}
+
+#[test]
+fn export_keeps_jpegs_unchanged_and_shrinks_only_on_request() {
+    let Some(mut e) = engine() else { return };
+    let jpeg = noisy_jpeg(2400, 1600);
+    let mut doc = Document::new("Foto");
+    let a = Asset::new(ink_core::asset::AssetKind::Jpeg, "foto.jpg", jpeg.clone());
+    let id = doc.add_asset(a);
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .push(Item::Image(ink_core::document::ImageItem::new(
+            id,
+            [2400, 1600],
+            ink_core::geom::Point::new(300.0, 300.0),
+            200.0,
+        )));
+    let normal = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    assert!(
+        normal.windows(jpeg.len()).any(|w| w == jpeg.as_slice()),
+        "JPEG-Daten unverändert eingebettet"
+    );
+    let small = e
+        .export_pdf(
+            &doc,
+            &ExportOptions {
+                pages: None,
+                shrink_images: true,
+            },
+        )
+        .unwrap();
+    assert!(
+        small.len() * 4 < normal.len(),
+        "{} vs {}",
+        small.len(),
+        normal.len()
+    );
+    // Die Notiz selbst bleibt unverändert.
+    assert_eq!(doc.assets.values().next().unwrap().data.len(), jpeg.len());
+    let out = asset(small);
+    assert_eq!(e.open(&out).unwrap().page_count(), 1);
 }

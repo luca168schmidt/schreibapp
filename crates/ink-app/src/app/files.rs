@@ -168,7 +168,12 @@ impl SchreibApp {
     fn load_into_tab(&mut self, path: &Path) -> bool {
         let kind = docfile::kind_of(path);
         match docfile::load(path, None) {
-            Ok((doc, marker, embedded)) => {
+            Ok(docfile::Loaded {
+                doc,
+                marker,
+                embedded,
+                notes_lost,
+            }) => {
                 let now = docfile::stamp(path);
                 let known = self.settings.file_stamps.get(&key_of(path)).copied();
                 // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
@@ -184,7 +189,16 @@ impl SchreibApp {
                     self.settings.mark_opened(path);
                     self.settings_changed();
                 }
-                if changed_outside {
+                if notes_lost {
+                    self.set_status(
+                        format!(
+                            "„{}“ wurde von einem anderen Programm neu geschrieben: Die Notizen \
+                             sind sichtbar, lassen sich aber nicht mehr als Striche bearbeiten.",
+                            display_name(path)
+                        ),
+                        true,
+                    );
+                } else if changed_outside {
                     self.set_status(
                         format!(
                             "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
