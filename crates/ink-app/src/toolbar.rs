@@ -789,12 +789,24 @@ fn lasso_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.strong("Lasso");
     let mut changed = false;
     ui.horizontal(|ui| {
-        changed |= ui
-            .selectable_value(&mut app.settings.lasso_rect, false, "Freihand")
-            .changed();
-        changed |= ui
-            .selectable_value(&mut app.settings.lasso_rect, true, "Rechteck")
-            .changed();
+        let s = &mut app.settings;
+        for (label, rect, space, tip) in [
+            ("Freihand", false, false, "Elemente einkreisen"),
+            ("Rechteck", true, false, "Rechteck aufziehen"),
+            (
+                "Platz einfügen",
+                false,
+                true,
+                "Auf die Seite tippen und ziehen: alles darunter rückt nach unten oder oben",
+            ),
+        ] {
+            let on = s.lasso_rect == rect && s.lasso_space == space;
+            if ui.selectable_label(on, label).on_hover_text(tip).clicked() && !on {
+                s.lasso_rect = rect;
+                s.lasso_space = space;
+                changed = true;
+            }
+        }
     });
     ui.label("Erfasst");
     ui.horizontal_wrapped(|ui| {
@@ -873,7 +885,9 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     if app.selection_count() == 0 {
         if app.clipboard_len() == 0 {
-            ui.weak(if app.settings.lasso_rect {
+            ui.weak(if app.settings.lasso_space {
+                "Tippen und ziehen"
+            } else if app.settings.lasso_rect {
                 "Zum Auswählen Rechteck aufziehen"
             } else {
                 "Zum Auswählen einkreisen"

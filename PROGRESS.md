@@ -67,6 +67,7 @@ sammeln, dann M14 (gefüllte Formen + Verbinder) und M15 (Ebenen, Inhaltsverzeic
 - M13.4 Drucken (⋯ → Exportieren → Drucken …: öffnet PDF im Standardprogramm, dort Strg+P).
 - M13.5 Versionsverlauf (Bibliothek → Rechtsklick auf Notiz → Ältere Versionen …, „Als Kopie öffnen“).
 - M14.1 Schaltzeichen (Element einfügen → Schaltzeichen: 22 Bauteile, Bezeichnung, senkrecht, Raster).
+- M15.1 Platz einfügen (Lasso antippen → „Platz einfügen“; auf die Seite tippen und nach unten ziehen: alles darunter rückt mit, Rückgängig möglich).
 
 ## Offen
 - M14 Rest: Formen mit Füllung/Rahmen/Text, Blockschaltbild/Zustandsdiagramm, Verbinder, Einrasten/Hilfslinien.

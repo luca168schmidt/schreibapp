@@ -48,6 +48,8 @@ enum DragKind {
     Crop {
         edges: [bool; 4],
     },
+    /// „Platz einfügen“: nur senkrecht verschieben.
+    Space,
 }
 
 enum LassoState {
@@ -201,6 +203,32 @@ impl SchreibApp {
             self.crop_mode = false;
         }
 
+        if self.settings.lasso_space {
+            self.tab.selection = None;
+            if let Some((page, pt)) = self.tab.camera.hit_page(canvas, slots, screen)
+                && let Some(p) = self.tab.doc.pages.get(page)
+            {
+                let ids: HashSet<ItemId> =
+                    selection::items_below(p, pt.y, self.settings.lasso_filter)
+                        .into_iter()
+                        .collect();
+                if !ids.is_empty() {
+                    self.tab.selection = Some(Selection { page, ids });
+                    let originals = self.selected_originals();
+                    self.lasso = Some(LassoInput {
+                        source,
+                        pointer_id,
+                        state: LassoState::Dragging {
+                            kind: DragKind::Space,
+                            start: pt,
+                            originals,
+                        },
+                    });
+                }
+            }
+            return;
+        }
+
         if let Some(srect) = self.selection_screen_rect(canvas, slots)
             && let Some((page, prect)) = self.selection_page_rect()
             && let Some(slot) = slots.get(page)
@@ -298,6 +326,7 @@ impl SchreibApp {
                 }
                 let t = match *kind {
                     DragKind::Move => Affine::translate(pt - *start),
+                    DragKind::Space => Affine::translate(Point::new(0.0, pt.y - start.y)),
                     DragKind::Scale { anchor } => {
                         let v0 = *start - anchor;
                         let v = pt - anchor;
@@ -407,7 +436,10 @@ impl SchreibApp {
                         .collect();
                 self.tab.selection = (!ids.is_empty()).then_some(Selection { page, ids });
             }
-            LassoState::Dragging { originals, .. } => {
+            LassoState::Dragging {
+                originals, kind, ..
+            } => {
+                let space = matches!(kind, DragKind::Space);
                 let Some(sel) = &self.tab.selection else {
                     return;
                 };
@@ -435,6 +467,9 @@ impl SchreibApp {
                 if !changes.is_empty() {
                     self.tab.history.record_applied(Transaction::new(changes));
                     self.tab.dirty = true;
+                }
+                if space {
+                    self.tab.selection = None;
                 }
             }
         }
@@ -815,6 +850,57 @@ impl SchreibApp {
             painter.extend(egui::Shape::dashed_line(&pts, s, 6.0, 4.0));
             if let (Some(a), Some(b)) = (pts.first(), pts.last()) {
                 painter.line_segment([*b, *a], egui::Stroke::new(1.0, accent.gamma_multiply(0.4)));
+            }
+            return;
+        }
+        if let Some(LassoInput {
+            state:
+                LassoState::Dragging {
+                    kind: DragKind::Space,
+                    start,
+                    originals,
+                },
+            ..
+        }) = &self.lasso
+            && let Some(sel) = &self.tab.selection
+            && let Some(slot) = slots.get(sel.page)
+        {
+            // Verschiebung aus dem ersten Element ablesen.
+            let dy = originals
+                .first()
+                .and_then(|(li, at, orig)| {
+                    let now = self
+                        .tab
+                        .doc
+                        .pages
+                        .get(sel.page)?
+                        .layers
+                        .get(*li)?
+                        .items
+                        .get(*at)?;
+                    Some(now.bounds().min.y - orig.bounds().min.y)
+                })
+                .unwrap_or(0.0);
+            let w = self
+                .tab
+                .doc
+                .pages
+                .get(sel.page)
+                .map_or(0.0, |p| p.size.dimensions().0);
+            let y0 = start.y.min(start.y + dy);
+            let y1 = start.y.max(start.y + dy);
+            let a0 = self.page_to_screen(canvas, slot, Point::new(0.0, y0));
+            let a1 = self.page_to_screen(canvas, slot, Point::new(w, y1));
+            painter.rect_filled(Rect::from_two_pos(a0, a1), 0.0, accent.gamma_multiply(0.08));
+            for y in [start.y, start.y + dy] {
+                let l = self.page_to_screen(canvas, slot, Point::new(0.0, y));
+                let r = self.page_to_screen(canvas, slot, Point::new(w, y));
+                painter.extend(egui::Shape::dashed_line(
+                    &[l, r],
+                    egui::Stroke::new(1.6, accent),
+                    6.0,
+                    4.0,
+                ));
             }
             return;
         }

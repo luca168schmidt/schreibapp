@@ -32,6 +32,8 @@ pub struct Settings {
     pub eraser_mode: EraserMode,
     /// Lasso als Rechteck aufziehen statt freihand.
     pub lasso_rect: bool,
+    /// Lasso-Modus „Platz einfügen“: alles unterhalb verschieben.
+    pub lasso_space: bool,
     /// Welche Elemente das Lasso erfasst.
     pub lasso_filter: ink_core::selection::LassoFilter,
     /// Selektiver Radierer: welche Striche erfasst werden.
@@ -217,6 +219,7 @@ impl Default for Settings {
             eraser_mode: EraserMode::Partial,
             eraser_filter: EraserFilter::All,
             lasso_rect: false,
+            lasso_space: false,
             lasso_filter: ink_core::selection::LassoFilter::All,
             eraser_size: 8.0,
             scribble_enabled: true,

@@ -213,6 +213,16 @@ pub fn lasso_hits_filtered(page: &Page, lasso: &[Point], filter: LassoFilter) ->
         .collect()
 }
 
+/// „Platz einfügen“: sichtbare Elemente, die ganz unterhalb von `y` beginnen
+/// und die `filter` erfasst.
+#[must_use]
+pub fn items_below(page: &Page, y: f32, filter: LassoFilter) -> Vec<ItemId> {
+    page.visible_items()
+        .filter(|it| filter.accepts(it) && it.bounds().min.y >= y)
+        .map(Item::id)
+        .collect()
+}
+
 /// Ecken des Rechtecks zwischen `a` und `b` (als Lasso-Polygon).
 #[must_use]
 pub fn rect_lasso(a: Point, b: Point) -> Vec<Point> {
@@ -555,5 +565,18 @@ mod tests {
         assert_eq!(t.color.b, 200);
         assert!(t.contains(Point::new(200.0, 90.0)));
         assert!(!t.contains(Point::new(260.0, 90.0)));
+    }
+
+    #[test]
+    fn items_below_takes_only_items_starting_below_line() {
+        let doc = doc_with(vec![
+            stroke(&[(10.0, 10.0), (40.0, 15.0)]),
+            stroke(&[(10.0, 100.0), (40.0, 105.0)]),
+        ]);
+        let page = &doc.pages[0];
+        let ids = items_below(page, 50.0, LassoFilter::All);
+        assert_eq!(ids.len(), 1);
+        assert_eq!(Some(ids[0]), page.visible_items().nth(1).map(Item::id));
+        assert!(items_below(page, 50.0, LassoFilter::Text).is_empty());
     }
 }
