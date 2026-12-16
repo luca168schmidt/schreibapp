@@ -399,8 +399,25 @@ pub const MAX_EMPTY_PAGES: f32 = 10.0;
 /// automatisch kürzer, sodass Rückgängig keine Inhalte abschneidet.
 /// Gibt `true` zurück, wenn die Seite gewachsen ist.
 pub fn grow_endless(page: &mut Page, content_bottom: f32, view_bottom: Option<f32>) -> bool {
+    match endless_growth(page, content_bottom, view_bottom) {
+        Some(s) => {
+            page.size = s;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Wie [`grow_endless`], ändert aber nichts: die neue Größe, falls die Seite wachsen muss.
+/// (Die App prüft das jeden Frame; schreibend zugreifen soll sie nur, wenn nötig.)
+#[must_use]
+pub fn endless_growth(
+    page: &Page,
+    content_bottom: f32,
+    view_bottom: Option<f32>,
+) -> Option<PageSize> {
     let PageSize::Endless { .. } = page.size else {
-        return false;
+        return None;
     };
     let step = PageSize::A4.dimensions().1;
     let mut target = content_bottom;
@@ -408,13 +425,7 @@ pub fn grow_endless(page: &mut Page, content_bottom: f32, view_bottom: Option<f3
         // Beim Scrollen höchstens MAX_EMPTY_PAGES leere A4-Höhen unter dem Inhalt anlegen.
         target = target.max(v.min(content_bottom + step * MAX_EMPTY_PAGES));
     }
-    match page.size.grown_for(target) {
-        Some(s) => {
-            page.size = s;
-            true
-        }
-        None => false,
-    }
+    page.size.grown_for(target)
 }
 
 #[cfg(test)]

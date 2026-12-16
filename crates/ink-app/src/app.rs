@@ -2266,12 +2266,20 @@ impl SchreibApp {
             if slot.rect.max.y < view_bottom - slot.rect.height() || slot.rect.min.y > view_bottom {
                 continue;
             }
-            if let Some(page) = self.tab.doc.pages.get_mut(slot.index)
+            // Erst lesend prüfen: ein Schreibzugriff würde eine Seite, die der
+            // laufende Speichervorgang noch hält, unnötig kopieren.
+            if let Some(page) = self.tab.doc.pages.get(slot.index)
                 && matches!(page.size, ink_core::PageSize::Endless { .. })
                 && view_bottom - slot.rect.min.y >= page.size.dimensions().1 * 0.75
+                && let Some(size) = pages::endless_growth(
+                    page,
+                    pages::content_bottom(page),
+                    Some(view_bottom - slot.rect.min.y),
+                )
+                && let Some(page) = self.tab.doc.pages.get_mut(slot.index)
             {
-                let bottom = pages::content_bottom(page);
-                grown |= pages::grow_endless(page, bottom, Some(view_bottom - slot.rect.min.y));
+                page.size = size;
+                grown = true;
             }
         }
         if grown {
