@@ -30,10 +30,11 @@ pub enum Action {
     Text,
     Laser,
     Ruler,
+    Palette,
 }
 
 impl Action {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Undo,
         Self::Redo,
         Self::Save,
@@ -51,6 +52,7 @@ impl Action {
         Self::Text,
         Self::Laser,
         Self::Ruler,
+        Self::Palette,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -72,6 +74,7 @@ impl Action {
             Self::Text => "Text",
             Self::Laser => "Laserpointer",
             Self::Ruler => "Lineal ein/aus",
+            Self::Palette => "Befehlspalette",
         }
     }
 
@@ -98,6 +101,7 @@ impl Action {
             Self::Text => plain(Key::T),
             Self::Laser => None,
             Self::Ruler => plain(Key::R),
+            Self::Palette => cmd(Key::K),
         }
     }
 }

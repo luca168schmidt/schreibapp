@@ -3,6 +3,7 @@
 mod insert;
 mod laser;
 mod lasso;
+mod palette;
 mod pipette;
 mod ruler;
 mod settings_ui;
@@ -272,6 +273,7 @@ pub struct SchreibApp {
     pub(crate) focus_mode: bool,
     /// Pipette aktiv: nächster Tipp übernimmt die Farbe.
     pub(crate) picking_color: bool,
+    pub(crate) palette: Option<palette::Palette>,
     /// Zuletzt an die Titelleiste gemeldetes Erscheinungsbild.
     title_theme: Option<egui::Theme>,
     /// Dialog „Einstellungen“ (falls offen).
@@ -385,6 +387,7 @@ impl SchreibApp {
             ruler_drag: None,
             focus_mode: false,
             picking_color: false,
+            palette: None,
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
@@ -1618,7 +1621,8 @@ impl SchreibApp {
         // Offene Menüs/Popups bekommen den Stift wie eine Maus; sonst schreibt er auf der Fläche.
         let capture = (!ctx.any_popup_open()
             && self.template_dialog.is_none()
-            && self.settings_dialog.is_none())
+            && self.settings_dialog.is_none()
+            && self.palette.is_none())
         .then_some([
             canvas_rect.min.x * ppp,
             canvas_rect.min.y * ppp,
@@ -2515,6 +2519,7 @@ impl SchreibApp {
             Action::Lasso => self.set_tool(Tool::Lasso),
             Action::Text => self.set_tool(Tool::Text),
             Action::Laser => self.set_tool(Tool::Laser),
+            Action::Palette => self.open_palette(),
             Action::Ruler => {
                 if in_note {
                     self.toggle_ruler();
@@ -2682,6 +2687,7 @@ impl eframe::App for SchreibApp {
         crate::toolbar::toast(self, &ctx);
         self.template_dialog_ui(&ctx);
         self.settings_dialog_ui(&ctx);
+        self.palette_ui(&ctx);
         if self.show_library || self.tab.is_placeholder() {
             self.show_library = true;
             // Stift wirkt in der Bibliothek wie eine Maus; nichts aufstauen.

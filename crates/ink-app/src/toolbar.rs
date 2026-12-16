@@ -591,6 +591,16 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
     pdf_menu(app, ui, &mut close);
     ui.separator();
+    if ui
+        .add(
+            egui::Button::new("Befehl suchen …")
+                .shortcut_text(key_hint(app, crate::shortcuts::Action::Palette)),
+        )
+        .clicked()
+    {
+        close = true;
+        app.open_palette();
+    }
     if ui.button("Einstellungen …").clicked() {
         close = true;
         app.open_settings();
