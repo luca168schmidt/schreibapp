@@ -49,6 +49,7 @@ fn files_of_format_3_still_load() {
     assert!(doc.pages.iter().all(|p| p.bookmark_color.is_none()));
     // Neuere optionale Felder fehlen in alten Dateien.
     assert!(doc.pages.iter().all(|p| p.scale.is_none()));
+    assert!(doc.learn.is_none());
     // Dieselben Striche wie beim Erzeugen (deterministische Beispielschrift).
     let expected = sample::handwriting(2, 30, 40);
     let strokes = |p: &ink_core::document::Page| -> Vec<Vec<ink_core::StrokePoint>> {

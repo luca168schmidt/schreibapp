@@ -17,6 +17,7 @@ pub mod fill;
 pub mod geom;
 pub mod history;
 pub mod id;
+pub mod learn;
 pub mod line_style;
 pub mod logic;
 pub mod measure;

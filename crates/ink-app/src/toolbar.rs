@@ -191,7 +191,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
         let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
-        if selecting || !matches!(app.settings.tool, Tool::Eraser | Tool::Laser | Tool::PdfText) {
+        if selecting || !matches!(
+            app.settings.tool,
+            Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
+        ) {
             color_row(app, ui);
         }
         if selecting {

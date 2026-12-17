@@ -5,6 +5,7 @@ mod annot_list;
 mod barrel;
 mod buttons_ui;
 mod callout;
+mod cover;
 mod curve_edit;
 mod files;
 mod gestures;
@@ -350,6 +351,8 @@ pub struct SchreibApp {
     pub(crate) export_range: String,
     /// Aufgedeckte Klebebänder (nicht gespeichert).
     pub(crate) revealed_tapes: std::collections::HashSet<ink_core::ItemId>,
+    /// Abdeckstift und Richtig/Falsch-Abfrage.
+    pub(crate) cover: cover::CoverState,
     pub(crate) timer: Option<timer::ExamTimer>,
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
@@ -508,6 +511,7 @@ impl SchreibApp {
             folder_backup: None,
             export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
+            cover: cover::CoverState::default(),
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
@@ -1867,7 +1871,7 @@ impl SchreibApp {
         ]);
         pen.set_capture_rect(capture);
         // Die Leiste des Messwerkzeugs liegt ebenfalls über der Fläche.
-        if menu_open || self.measure_active() {
+        if menu_open || self.measure_active() || self.cover_floating() {
             let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
             pen.set_capture_holes(&holes);
         } else {
@@ -1944,6 +1948,18 @@ impl SchreibApp {
                     {
                         continue;
                     }
+                    if !s.eraser
+                        && self.settings.tool == Tool::Cover
+                        && self.cover_down(
+                            canvas_rect,
+                            slots,
+                            screen,
+                            InputSource::NativePen,
+                            u64::from(s.pointer_id),
+                        )
+                    {
+                        continue;
+                    }
                     if !s.eraser && self.settings.tool == Tool::Laser {
                         self.laser_down(
                             canvas_rect,
@@ -2009,6 +2025,14 @@ impl SchreibApp {
                             self.laser_move(canvas_rect, screen);
                         } else {
                             self.laser_up();
+                        }
+                        continue;
+                    }
+                    if self.cover_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
+                        if s.phase == PenPhase::Move {
+                            self.cover_move(canvas_rect, slots, screen);
+                        } else {
+                            self.cover_up();
                         }
                         continue;
                     }
@@ -2197,6 +2221,11 @@ impl SchreibApp {
                         {
                             continue;
                         }
+                        if self.settings.tool == Tool::Cover
+                            && self.cover_down(canvas_rect, slots, pos, InputSource::Pointer, 0)
+                        {
+                            continue;
+                        }
                         if self.settings.tool == Tool::Laser {
                             self.laser_down(canvas_rect, pos, InputSource::Pointer, 0);
                             continue;
@@ -2248,6 +2277,8 @@ impl SchreibApp {
                         .is_some_and(|l| l.source == InputSource::Pointer)
                     {
                         self.lasso_up();
+                    } else if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_up();
                     } else if self.ruler_dragging(InputSource::Pointer, 0) {
                         self.ruler_up();
                     } else if self.laser_active(InputSource::Pointer, 0) {
@@ -2266,6 +2297,10 @@ impl SchreibApp {
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_move(canvas_rect, slots, pos);
+                        continue;
+                    }
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_move(canvas_rect, pos);
                         continue;
@@ -2310,6 +2345,9 @@ impl SchreibApp {
                     }
                 }
                 egui::Event::PointerGone => {
+                    if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_up();
+                    }
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
                     }
@@ -2603,6 +2641,7 @@ impl SchreibApp {
                 |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
             );
         }
+        self.cover_overlay(&ctx, &painter, canvas_rect, &slots);
         self.ruler_overlay(&painter, canvas_rect);
         self.measure_ui(&ctx, &painter, canvas_rect, &slots);
         self.lasso_overlay(&painter, canvas_rect, &slots);

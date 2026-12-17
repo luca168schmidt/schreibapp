@@ -280,12 +280,20 @@ pub enum Tool {
     /// Text im PDF auswählen (kopieren, markieren …). Wird als Stift
     /// gespeichert, damit ältere Versionen die Einstellungen lesen können.
     PdfText,
+    /// Abdeckstift: Überstreichen legt ein Klebeband (Lernen). Wird wie
+    /// `PdfText` als Stift gespeichert.
+    Cover,
 }
 
 impl Tool {
-    /// Speichern: `PdfText` gilt nur für die Sitzung und wird als Stift geschrieben.
+    /// Speichern: `PdfText` und `Cover` gelten nur für die Sitzung und werden
+    /// als Stift geschrieben.
     fn serialize_saved<S: serde::Serializer>(t: &Self, s: S) -> Result<S::Ok, S::Error> {
-        let t = if *t == Self::PdfText { Self::Pen } else { *t };
+        let t = if matches!(*t, Self::PdfText | Self::Cover) {
+            Self::Pen
+        } else {
+            *t
+        };
         t.serialize(s)
     }
 }
@@ -788,6 +796,12 @@ mod tests {
             ..Default::default()
         };
         s.save(&path).unwrap();
+        assert_eq!(Settings::load(&path).tool, Tool::Pen);
+        let cover = Settings {
+            tool: Tool::Cover,
+            ..Default::default()
+        };
+        cover.save(&path).unwrap();
         assert_eq!(Settings::load(&path).tool, Tool::Pen);
         let lasso = Settings {
             tool: Tool::Lasso,
