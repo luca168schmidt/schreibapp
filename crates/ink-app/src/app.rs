@@ -22,6 +22,7 @@ pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PD
 mod pdf_text;
 mod pipette;
 mod ruler;
+mod scroller;
 mod settings_ui;
 mod snap;
 mod snip;
@@ -325,6 +326,8 @@ pub struct SchreibApp {
     pub(crate) page_clipboard: ink_core::pages::PageClipboard,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
+    /// Seitenschieber am Rand.
+    scroller: scroller::ScrollerState,
     /// Texturen eingefügter Bilder.
     pub(crate) images: crate::images::ImageCache,
     /// Zuschneiden des ausgewählten Bildes aktiv.
@@ -493,6 +496,7 @@ impl SchreibApp {
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
+            scroller: scroller::ScrollerState::default(),
             images: crate::images::ImageCache::default(),
             crop_mode: false,
             text_edit: None,
@@ -1866,8 +1870,8 @@ impl SchreibApp {
             canvas_rect.max.y * ppp,
         ]);
         pen.set_capture_rect(capture);
-        // Die Leiste des Messwerkzeugs liegt ebenfalls über der Fläche.
-        if menu_open || self.measure_active() {
+        // Die Leiste des Messwerkzeugs und der Seitenschieber liegen ebenfalls über der Fläche.
+        if menu_open || self.measure_active() || self.view_overlays_shown(ctx) {
             let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
             pen.set_capture_holes(&holes);
         } else {
@@ -2441,6 +2445,7 @@ impl SchreibApp {
         }
         // Begrenzen; nach Fingergesten mit Schwung und Gummiband.
         self.touch_frame(&ctx, canvas_rect, &slots);
+        self.page_scroller_ui(&ctx, canvas_rect, &slots);
         // Aktuelle Seite: die Seite in der Mitte der Ansicht (bzw. die nächstgelegene).
         let center = self
             .tab

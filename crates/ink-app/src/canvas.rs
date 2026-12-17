@@ -50,6 +50,19 @@ pub fn document_size(slots: &[PageSlot]) -> Vec2 {
     Vec2::new(w, h)
 }
 
+/// Seite, deren senkrechter Bereich der Dokumenthöhe `y` am nächsten liegt.
+#[must_use]
+pub fn nearest_page_y(slots: &[PageSlot], y: f32) -> Option<usize> {
+    slots
+        .iter()
+        .min_by(|a, b| {
+            let da = (a.rect.center().y - y).abs() - a.rect.height() * 0.5;
+            let db = (b.rect.center().y - y).abs() - b.rect.height() * 0.5;
+            da.total_cmp(&db)
+        })
+        .map(|s| s.index)
+}
+
 /// Kamera: welcher Dokumentpunkt liegt wo auf dem Bildschirm.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Camera {
