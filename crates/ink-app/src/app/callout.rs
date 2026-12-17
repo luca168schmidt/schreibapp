@@ -79,7 +79,7 @@ impl SchreibApp {
                     .tab
                     .current_page
                     .min(self.tab.doc.pages.len().saturating_sub(1));
-                let slots = crate::canvas::layout_pages(&self.tab.doc);
+                let slots = self.tab.slots();
                 let canvas = self.last_canvas;
                 let Some(slot) = slots.get(page) else {
                     return;

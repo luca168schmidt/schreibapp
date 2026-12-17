@@ -143,7 +143,7 @@ impl SchreibApp {
         if source == InputSource::Touch {
             return false;
         }
-        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         let Some((page, pt)) = self.tab.camera.hit_page(canvas, &slots, screen) else {
             return false;
         };
@@ -180,7 +180,7 @@ impl SchreibApp {
     }
 
     pub(super) fn measure_move(&mut self, canvas: Rect, screen: Pos2) {
-        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         let Some(m) = &mut self.measure else {
             return;
         };

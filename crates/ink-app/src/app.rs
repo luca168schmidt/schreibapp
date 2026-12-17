@@ -22,6 +22,7 @@ pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PD
 mod pdf_text;
 mod pipette;
 mod ruler;
+mod page_view;
 mod scroller;
 mod settings_ui;
 mod snap;
@@ -141,6 +142,8 @@ pub(crate) struct DocTab {
     pub(crate) history: History,
     pub(crate) camera: Camera,
     pub(crate) needs_fit: bool,
+    /// Seiten nebeneinander (1, 2 oder 4), siehe `app/page_view.rs`.
+    pub(crate) columns: usize,
     meshes: HashMap<PageId, PageMesh>,
     /// Seite in der Mitte der Ansicht (Ziel von Seiten-Menü und Vorlagenwechsel).
     pub(crate) current_page: usize,
@@ -182,6 +185,7 @@ impl DocTab {
             history: History::default(),
             camera: Camera::default(),
             needs_fit: true,
+            columns: 1,
             meshes: HashMap::new(),
             current_page: 0,
             page_selection: BTreeSet::new(),
@@ -2391,7 +2395,7 @@ impl SchreibApp {
         let canvas_rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(canvas_rect, Sense::click_and_drag());
         self.last_canvas = canvas_rect;
-        let slots = canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         let doc_size = canvas::document_size(&slots);
 
         if self.tab.needs_fit && canvas_rect.width() > 0.0 {
@@ -2411,6 +2415,7 @@ impl SchreibApp {
         {
             self.tab.camera.offset.y = canvas::PAGE_GAP * 0.5 * self.tab.camera.zoom
                 - slot.rect.min.y * self.tab.camera.zoom;
+            self.reveal_slot_x(canvas_rect, slot);
         }
         // Endlos-Seiten wachsen, wenn die Ansicht ihr Ende erreicht (unendliches Scrollen).
         let view_bottom = self
@@ -2451,12 +2456,8 @@ impl SchreibApp {
             .tab
             .camera
             .screen_to_doc(canvas_rect, canvas_rect.center());
-        if let Some(slot) = slots.iter().min_by(|a, b| {
-            let da = (a.rect.center().y - center.y).abs() - a.rect.height() * 0.5;
-            let db = (b.rect.center().y - center.y).abs() - b.rect.height() * 0.5;
-            da.total_cmp(&db)
-        }) {
-            self.tab.current_page = slot.index;
+        if let Some(index) = canvas::nearest_page(&slots, center) {
+            self.tab.current_page = index;
         }
 
         let painter = ui.painter_at(canvas_rect);

@@ -20,34 +20,77 @@ pub struct PageSlot {
     pub rect: Rect,
 }
 
-/// Seiten untereinander, horizontal zentriert.
+/// Seiten untereinander, horizontal zentriert. Im Programm immer
+/// `DocTab::slots` benutzen (berücksichtigt Seiten nebeneinander).
+#[cfg(test)]
 #[must_use]
 pub fn layout_pages(doc: &Document) -> Vec<PageSlot> {
+    layout_pages_cols(doc, 1)
+}
+
+/// Seiten in Zeilen zu je `cols` nebeneinander (1 = untereinander). Alle
+/// Spalten sind so breit wie die breiteste Seite, jede Seite steht mittig in
+/// ihrer Spalte und oben in ihrer Zeile; die Zeile ist so hoch wie ihre
+/// höchste Seite.
+#[must_use]
+pub fn layout_pages_cols(doc: &Document, cols: usize) -> Vec<PageSlot> {
+    let cols = cols.max(1);
     let max_w = doc
         .pages
         .iter()
         .map(|p| p.size.dimensions().0)
         .fold(0.0_f32, f32::max);
+    let mut slots = Vec::with_capacity(doc.pages.len());
     let mut y = PAGE_GAP;
-    doc.pages
-        .iter()
-        .enumerate()
-        .map(|(index, page)| {
-            let (w, h) = page.size.dimensions();
-            let x = PAGE_GAP + (max_w - w) * 0.5;
-            let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h));
-            y += h + PAGE_GAP;
-            PageSlot { index, rect }
-        })
-        .collect()
+    let mut row_h = 0.0_f32;
+    for (index, page) in doc.pages.iter().enumerate() {
+        let col = index % cols;
+        if col == 0 && index > 0 {
+            y += row_h + PAGE_GAP;
+            row_h = 0.0;
+        }
+        let (w, h) = page.size.dimensions();
+        let x = PAGE_GAP + col as f32 * (max_w + PAGE_GAP) + (max_w - w) * 0.5;
+        slots.push(PageSlot {
+            index,
+            rect: Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)),
+        });
+        row_h = row_h.max(h);
+    }
+    slots
 }
 
 /// Gesamtgröße des Dokuments inklusive Rändern.
 #[must_use]
 pub fn document_size(slots: &[PageSlot]) -> Vec2 {
     let w = slots.iter().map(|s| s.rect.max.x).fold(0.0_f32, f32::max) + PAGE_GAP;
-    let h = slots.last().map_or(PAGE_GAP, |s| s.rect.max.y + PAGE_GAP);
+    // Im Raster ist die letzte Seite nicht unbedingt die tiefste ihrer Zeile.
+    let h = slots
+        .iter()
+        .rev()
+        .take(8)
+        .map(|s| s.rect.max.y)
+        .fold(0.0_f32, f32::max)
+        + PAGE_GAP;
     Vec2::new(w, h)
+}
+
+/// Seite, die dem Dokumentpunkt `p` am nächsten liegt: zuerst die Zeile
+/// (senkrechter Abstand), darin die Spalte (waagerechter Abstand).
+#[must_use]
+pub fn nearest_page(slots: &[PageSlot], p: Pos2) -> Option<usize> {
+    let key = |s: &PageSlot| {
+        let dy = ((s.rect.center().y - p.y).abs() - s.rect.height() * 0.5).max(0.0);
+        let dx = ((s.rect.center().x - p.x).abs() - s.rect.width() * 0.5).max(0.0);
+        (dy, dx)
+    };
+    slots
+        .iter()
+        .min_by(|a, b| {
+            let (ka, kb) = (key(a), key(b));
+            ka.0.total_cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        })
+        .map(|s| s.index)
 }
 
 /// Seite, deren senkrechter Bereich der Dokumenthöhe `y` am nächsten liegt.

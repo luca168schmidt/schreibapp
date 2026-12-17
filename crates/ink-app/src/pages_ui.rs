@@ -946,6 +946,8 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 action = Some(PageAction::Delete(cur));
             }
+            ui.separator();
+            app.page_columns_row(ui);
         });
     // Menü während der Titeleingabe geschlossen: Titel trotzdem übernehmen.
     if shown.is_none() && app.title_editing {

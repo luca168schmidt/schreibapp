@@ -996,7 +996,7 @@ impl SchreibApp {
             },
             |(p, _)| p,
         );
-        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         let Some(slot) = slots.get(page_idx) else {
             return;
         };

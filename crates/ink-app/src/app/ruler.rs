@@ -336,7 +336,7 @@ impl SchreibApp {
     /// Seite `page`) beginnt, in Seitenkoordinaten.
     pub(super) fn ruler_edge_near(&self, page: usize, p: Point) -> Option<Guide> {
         let r = self.ruler?;
-        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         let slot = slots.get(page)?;
         let origin = slot.rect.min.to_vec2();
         let d = pos2(p.x, p.y) + origin;

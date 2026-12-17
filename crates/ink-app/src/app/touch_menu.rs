@@ -1272,7 +1272,7 @@ impl SchreibApp {
             MenuItem::Image => self.insert_image_dialog_at(Some(at)),
             MenuItem::Text => {
                 self.set_tool(Tool::Text);
-                let slots = crate::canvas::layout_pages(&self.tab.doc);
+                let slots = self.tab.slots();
                 self.text_down(canvas_rect, &slots, at);
             }
             MenuItem::StickyNote => {

@@ -82,7 +82,7 @@ impl SchreibApp {
         self.end_erase();
         self.lasso_up();
         let canvas = self.last_canvas;
-        let slots = crate::canvas::layout_pages(&self.tab.doc);
+        let slots = self.tab.slots();
         // Zielseite und -punkt: unter dem Zeiger, sonst Mitte des sichtbaren Teils der aktuellen Seite.
         let hit = at
             .filter(|p| canvas.contains(*p))
