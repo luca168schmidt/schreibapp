@@ -48,9 +48,12 @@ impl Engine {
             Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
             None => (0..doc.pages.len()).collect(),
         };
-        Ok(self
-            .build_export(doc, &indices, opts.shrink_images)?
-            .save_to_bytes()?)
+        let (pdf, geoms) = self.build_export_geoms(doc, &indices, opts.shrink_images)?;
+        let bytes = pdf.save_to_bytes()?;
+        drop(pdf);
+        // Verlinkte Elemente: echte Link-Anmerkungen über dem Element.
+        let annots = crate::pdf_annots::links(doc, &indices, &geoms);
+        crate::pdf_annots::add_annotations(bytes, &annots)
     }
 
     /// Baut die Export-PDF der Seiten `indices` (noch nicht gespeichert).
@@ -60,6 +63,16 @@ impl Engine {
         indices: &[usize],
         shrink_images: bool,
     ) -> Result<PdfDocument<'static>> {
+        Ok(self.build_export_geoms(doc, indices, shrink_images)?.0)
+    }
+
+    /// Wie [`Self::build_export`], dazu die Lage jeder exportierten Seite.
+    fn build_export_geoms(
+        &mut self,
+        doc: &Document,
+        indices: &[usize],
+        shrink_images: bool,
+    ) -> Result<(PdfDocument<'static>, Vec<PageGeom>)> {
         let indices: Vec<usize> = indices
             .iter()
             .copied()
@@ -74,6 +87,7 @@ impl Engine {
         }
         let pdfium = self.pdfium();
         let mut out = pdfium.create_new_pdf()?;
+        let mut geoms = Vec::with_capacity(indices.len());
         // Schrift nur einbetten, wenn es Textfelder gibt (dieselbe wie in der App).
         let has_text = indices.iter().any(|&i| {
             doc.pages[i]
@@ -114,8 +128,9 @@ impl Engine {
             };
             write_page(&out, &mut target, doc, page, font, &geom, shrink_images)?;
             target.regenerate_content()?;
+            geoms.push(geom);
         }
-        Ok(out)
+        Ok((out, geoms))
     }
 
     /// Rendert eine Seite des Dokuments (wie im Export) als PNG mit `dpi`.
@@ -210,7 +225,7 @@ impl Engine {
             doc,
             &ExportOptions {
                 pages: Some(vec![page_index]),
-                shrink_images: false,
+                ..ExportOptions::default()
             },
         )?;
         let pdf = self

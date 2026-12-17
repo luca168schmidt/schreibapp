@@ -685,3 +685,95 @@ fn area_image_contains_pdf_and_notes() {
             .is_err()
     );
 }
+
+/// Alle Anmerkungs-Wörterbücher einer Seite (lopdf).
+fn page_annots(pdf: &lopdf::Document, page: u32) -> Vec<lopdf::Dictionary> {
+    let id = pdf.get_pages()[&page];
+    let Ok(arr) = pdf.get_dictionary(id).unwrap().get(b"Annots") else {
+        return Vec::new();
+    };
+    let arr = match arr {
+        lopdf::Object::Reference(r) => pdf.get_object(*r).unwrap().as_array().unwrap().clone(),
+        o => o.as_array().unwrap().clone(),
+    };
+    arr.iter()
+        .map(|o| {
+            pdf.get_dictionary(o.as_reference().unwrap())
+                .unwrap()
+                .clone()
+        })
+        .collect()
+}
+
+fn rect_of(d: &lopdf::Dictionary) -> [f32; 4] {
+    let r = d.get(b"Rect").unwrap().as_array().unwrap();
+    let v: Vec<f32> = r.iter().map(|o| o.as_float().unwrap()).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+#[test]
+fn export_writes_links_as_pdf_link_annotations() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Links");
+    let paper = || Background::Paper(PaperTemplate::blank());
+    doc.pages = vec![
+        Page::new(PageSize::A4, paper()).into(),
+        Page::new(PageSize::A4, paper()).into(),
+    ];
+    let mut web = stroke(&[(100.0, 100.0), (200.0, 120.0)], PenKind::Ballpoint, Rgba::BLACK, 2.0);
+    web.extra_mut().set_link(Some("example.org".into()));
+    let mut jump = stroke(&[(100.0, 300.0), (150.0, 300.0)], PenKind::Ballpoint, Rgba::BLACK, 2.0);
+    jump.extra_mut().set_link(Some("Seite 2".into()));
+    let plain = stroke(&[(50.0, 500.0), (90.0, 500.0)], PenKind::Ballpoint, Rgba::BLACK, 2.0);
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .extend([web, jump, plain]);
+
+    let bytes = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+    let annots = page_annots(&pdf, 1);
+    assert_eq!(annots.len(), 2, "nur verlinkte Elemente bekommen einen Link");
+    let uri = annots
+        .iter()
+        .find(|d| d.get(b"A").is_ok())
+        .expect("Webadresse als /URI");
+    assert_eq!(uri.get(b"Subtype").unwrap().as_name().unwrap(), b"Link");
+    let action = uri.get(b"A").unwrap().as_dict().unwrap();
+    assert_eq!(action.get(b"S").unwrap().as_name().unwrap(), b"URI");
+    assert_eq!(
+        action.get(b"URI").unwrap().as_str().unwrap(),
+        b"https://example.org"
+    );
+    // Über dem Strich (App y nach unten → PDF y nach oben, Seite 842 pt hoch).
+    let [x0, y0, x1, y1] = rect_of(uri);
+    assert!(x0 <= 100.0 && x1 >= 200.0, "{x0} {x1}");
+    assert!(y0 <= 842.0 - 120.0 && y1 >= 842.0 - 100.0, "{y0} {y1}");
+    // Seitenlink springt auf die zweite Seite.
+    let dest = annots
+        .iter()
+        .find_map(|d| d.get(b"Dest").ok())
+        .expect("Seitenlink als /Dest");
+    let target = dest.as_array().unwrap()[0].as_reference().unwrap();
+    assert_eq!(target, pdf.get_pages()[&2]);
+    // pdfium liest den Link ebenfalls.
+    let check = ink_pdf::pdfium()
+        .unwrap()
+        .load_pdf_from_byte_vec(bytes, None)
+        .unwrap();
+    let page = check.pages().get(0).unwrap();
+    assert_eq!(page.links().len(), 2);
+
+    // Nur Seite 1 exportiert: Seitenlink fällt weg, Webadresse bleibt.
+    let one = e
+        .export_pdf(
+            &doc,
+            &ExportOptions {
+                pages: Some(vec![0]),
+                ..ExportOptions::default()
+            },
+        )
+        .unwrap();
+    let pdf = lopdf::Document::load_mem(&one).unwrap();
+    assert_eq!(page_annots(&pdf, 1).len(), 1);
+}

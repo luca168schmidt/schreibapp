@@ -11,6 +11,7 @@ mod export;
 mod geom;
 mod notes_pdf;
 mod overlay;
+mod pdf_annots;
 mod service;
 pub mod text;
 

@@ -171,42 +171,8 @@ enum Pick {
     OpenLink(String),
 }
 
-/// Ziel eines Links: Seite im Dokument oder Adresse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum LinkTarget {
-    Page(usize),
-    Url(String),
-    Invalid,
-}
-
-/// Link deuten (reine Logik, testbar): „Seite 3“, „S. 3“, „#3“ oder „3“
-/// springen zur Seite; Adressen mit Schema bzw. „example.org“ öffnen den Browser.
-pub(super) fn parse_link(link: &str, pages: usize) -> LinkTarget {
-    let l = link.trim();
-    let lower = l.to_lowercase();
-    let num = ["seite", "s.", "#"]
-        .iter()
-        .find_map(|p| lower.strip_prefix(p))
-        .unwrap_or(&lower)
-        .trim();
-    if let Ok(n) = num.parse::<usize>() {
-        return if (1..=pages).contains(&n) {
-            LinkTarget::Page(n - 1)
-        } else {
-            LinkTarget::Invalid
-        };
-    }
-    if ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|s| lower.starts_with(s))
-    {
-        return LinkTarget::Url(l.to_owned());
-    }
-    if l.contains('.') && !l.contains(char::is_whitespace) && !l.starts_with('.') {
-        return LinkTarget::Url(format!("https://{l}"));
-    }
-    LinkTarget::Invalid
-}
+/// Links deuten: Logik in `ink_core::link` (auch vom PDF-Export genutzt).
+pub(super) use ink_core::link::{LinkTarget, parse as parse_link};
 
 /// Welches Menü ein langer Druck öffnet (reine Entscheidung, testbar).
 /// `on_selection`: Druck auf der bestehenden Auswahl; `on_item`: ein Element
