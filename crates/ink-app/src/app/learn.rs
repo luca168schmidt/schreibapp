@@ -122,6 +122,15 @@ impl SchreibApp {
             if self.cover_menu_items(ui) {
                 close = true;
             }
+            ui.separator();
+            if ui
+                .button("Strich-Replay dieser Seite")
+                .on_hover_text("Seite Strich für Strich nachspielen")
+                .clicked()
+            {
+                self.start_replay();
+                close = true;
+            }
         });
         close
     }

@@ -22,6 +22,7 @@ mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
 mod pipette;
+mod replay;
 mod ruler;
 mod settings_ui;
 mod snap;
@@ -353,6 +354,8 @@ pub struct SchreibApp {
     pub(crate) revealed_tapes: std::collections::HashSet<ink_core::ItemId>,
     /// Abdeckstift und Richtig/Falsch-Abfrage.
     pub(crate) cover: cover::CoverState,
+    /// Laufendes Strich-Replay (nur Ansicht).
+    pub(crate) replay: Option<replay::Replay>,
     pub(crate) timer: Option<timer::ExamTimer>,
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
@@ -512,6 +515,7 @@ impl SchreibApp {
             export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
             cover: cover::CoverState::default(),
+            replay: None,
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
@@ -1871,7 +1875,7 @@ impl SchreibApp {
         ]);
         pen.set_capture_rect(capture);
         // Die Leiste des Messwerkzeugs liegt ebenfalls über der Fläche.
-        if menu_open || self.measure_active() || self.cover_floating() {
+        if menu_open || self.measure_active() || self.cover_floating() || self.replay_active() {
             let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
             pen.set_capture_holes(&holes);
         } else {
@@ -1911,6 +1915,10 @@ impl SchreibApp {
                             self.close_all_menus(ctx);
                             continue;
                         }
+                    }
+                    // Während des Replays wird nicht geschrieben.
+                    if self.replay_active() {
+                        continue;
                     }
                     // Nur das Aufsetzen entscheidet über die Seitentaste.
                     let by_barrel = self.barrel.down(
@@ -2194,6 +2202,7 @@ impl SchreibApp {
                 } => {
                     if pressed {
                         if blocked
+                            || self.replay_active()
                             || self.touch_active
                             || self.active.is_some()
                             || self.erasing.is_some()
@@ -2436,6 +2445,7 @@ impl SchreibApp {
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
+        self.replay_tick(&ctx);
         if let Some(wait) = self.check_shape_hold() {
             ctx.request_repaint_after(wait);
         }
@@ -2495,6 +2505,9 @@ impl SchreibApp {
         let painter = ui.painter_at(canvas_rect);
         painter.rect_filled(canvas_rect, 0.0, crate::theme::palette(&ctx).desk);
 
+        // Replay: gespeicherte Striche der Seite durch den Wiedergabestand ersetzen.
+        let replay_page = self.replay_page();
+        let mut replay_draw = self.replay_draw(&slots);
         let mut pages = Vec::new();
         for slot in &slots {
             let screen = Rect::from_min_max(
@@ -2562,7 +2575,10 @@ impl SchreibApp {
                 };
                 painter.rect_filled(rect, 2.0, fill);
             }
-            let chunks = self.page_chunks(slot.index);
+            let chunks = match &mut replay_draw {
+                Some((c, _)) if replay_page == Some(slot.index) => std::mem::take(c),
+                _ => self.page_chunks(slot.index),
+            };
             pages.push(PageDraw {
                 chunks,
                 view: PageView {
@@ -2596,6 +2612,8 @@ impl SchreibApp {
                 },
             ))
         });
+        // Replay: der entstehende Strich der Wiedergabe (kein eigener Strich aktiv).
+        let wet = replay_draw.and_then(|(_, w)| w).or(wet);
 
         if self.renderer_ok {
             let frame = CanvasFrame {
@@ -2650,6 +2668,7 @@ impl SchreibApp {
         self.pdf_text_overlay(&ctx, &painter, canvas_rect, &slots);
         self.writing_guide_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
+        self.replay_bar(&ctx, canvas_rect);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {
             self.perf_overlay(&ctx, &painter, canvas_rect);
