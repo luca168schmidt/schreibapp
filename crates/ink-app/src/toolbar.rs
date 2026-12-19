@@ -425,6 +425,7 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
         });
     });
+    app.markup_pages_ui(ui);
     let count = app.stickers.list.as_ref().map_or(0, Vec::len);
     if count == 0 {
         ui.weak(
@@ -500,7 +501,7 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.delete_sticker(i);
     }
     if let Some(i) = insert {
-        app.insert_sticker(i);
+        app.insert_sticker_on_pages(i);
         ui.close();
     }
 }

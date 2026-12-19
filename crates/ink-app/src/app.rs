@@ -14,6 +14,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod markup_pages;
 mod measure;
 mod menus;
 mod palette;
@@ -378,6 +379,8 @@ pub struct SchreibApp {
     pub(crate) paper_presets: paper_presets::PaperPresets,
     /// Bilder frei zuschneiden, drehen, Hintergrund entfernen.
     pub(crate) image_edit: image_edit::ImageEdit,
+    /// Seitenbereich der Sticker-Ablage (auf mehrere Seiten einfügen).
+    pub(crate) markup_pages: markup_pages::MarkupPages,
     /// Sticker vor dem Speichern (Vorschau-Dialog offen).
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
@@ -529,6 +532,7 @@ impl SchreibApp {
             stickers: stickers::StickerShelf::default(),
             paper_presets: paper_presets::PaperPresets::default(),
             image_edit: image_edit::ImageEdit::default(),
+            markup_pages: markup_pages::MarkupPages::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),
