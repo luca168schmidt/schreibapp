@@ -272,15 +272,15 @@ impl SchreibApp {
             }
             ui.horizontal(|ui| {
                 if ui
-                    .button("⟲ 90°")
-                    .on_hover_text("Nach links drehen")
+                    .button("90° links")
+                    .on_hover_text("Um 90° gegen den Uhrzeigersinn drehen")
                     .clicked()
                 {
                     self.rotate_image_90(false);
                 }
                 if ui
-                    .button("⟳ 90°")
-                    .on_hover_text("Nach rechts drehen")
+                    .button("90° rechts")
+                    .on_hover_text("Um 90° im Uhrzeigersinn drehen")
                     .clicked()
                 {
                     self.rotate_image_90(true);
