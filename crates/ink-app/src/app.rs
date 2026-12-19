@@ -17,6 +17,7 @@ mod measure;
 mod menus;
 mod palette;
 mod palette_file;
+mod paper_presets;
 mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
@@ -26,6 +27,7 @@ mod settings_ui;
 mod snap;
 mod snip;
 mod stickers;
+pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
@@ -372,6 +374,7 @@ pub struct SchreibApp {
     pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
     /// Geladene Sticker.
     pub(crate) stickers: stickers::StickerShelf,
+    pub(crate) paper_presets: paper_presets::PaperPresets,
     /// Sticker vor dem Speichern (Vorschau-Dialog offen).
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
@@ -521,6 +524,7 @@ impl SchreibApp {
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
+            paper_presets: paper_presets::PaperPresets::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),

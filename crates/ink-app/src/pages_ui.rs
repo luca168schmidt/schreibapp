@@ -835,6 +835,13 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                 }
             });
+            match app.paper_presets_ui(ui, &tpl) {
+                Some(crate::app::PaperChange::Apply(t)) => set_template(app, t),
+                Some(crate::app::PaperChange::Preview(t)) => {
+                    app.preview_background(&targets(app), &t);
+                }
+                None => {}
+            }
             ui.collapsing("Eigene Farbe …", |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut app.color_edit_lines, false, "Papier");

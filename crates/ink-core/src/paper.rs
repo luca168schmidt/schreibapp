@@ -83,6 +83,10 @@ pub struct PaperTemplate {
     pub spacing_mm: f32,
     pub line_color: Rgba,
     pub paper_color: Rgba,
+    /// Eigene Ränder: das Muster bleibt innerhalb. `None` = ganze Seite
+    /// (ältere Dateien kennen das Feld nicht).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub margins_mm: Option<Margins>,
 }
 
 impl Default for PaperTemplate {
@@ -92,7 +96,40 @@ impl Default for PaperTemplate {
             spacing_mm: 8.0,
             line_color: Rgba::rgb(0xC8, 0xD3, 0xE0),
             paper_color: Rgba::WHITE,
+            margins_mm: None,
         }
+    }
+}
+
+/// Ränder einer Papiervorlage in Millimetern.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Margins {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+impl Margins {
+    /// Größter erlaubter Rand je Seite in mm.
+    pub const MAX_MM: f32 = 100.0;
+
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
+        [self.left, self.top, self.right, self.bottom]
+            .iter()
+            .all(|v| *v <= 0.0)
+    }
+
+    /// Innenbereich einer Seite `w`×`h` (Punkt).
+    #[must_use]
+    pub fn inner(&self, w: f32, h: f32) -> Rect {
+        let c = |v: f32| v.clamp(0.0, Self::MAX_MM) * PT_PER_MM;
+        Rect::new(
+            Point::new(c(self.left), c(self.top)),
+            Point::new(w - c(self.right), h - c(self.bottom)),
+        )
     }
 }
 
@@ -163,6 +200,41 @@ impl PaperTemplate {
     /// wären (Detailstufe beim Herauszoomen und für Miniaturen).
     #[must_use]
     pub fn marks(&self, w: f32, h: f32, visible: Rect, min_pitch: f32) -> Vec<PaperMark> {
+        let Some(m) = self.margins_mm.filter(|m| !m.is_zero()) else {
+            return self.marks_full(w, h, visible, min_pitch);
+        };
+        let inner = m.inner(w, h);
+        let vis = Rect::new(
+            Point::new(
+                visible.min.x.max(inner.min.x),
+                visible.min.y.max(inner.min.y),
+            ),
+            Point::new(
+                visible.max.x.min(inner.max.x),
+                visible.max.y.min(inner.max.y),
+            ),
+        );
+        if vis.is_empty() {
+            return Vec::new();
+        }
+        // Muster wie auf der ganzen Seite, dann auf den Innenbereich beschneiden.
+        let mut out = Vec::new();
+        for mark in self.marks_full(w, h, vis, min_pitch) {
+            match mark {
+                PaperMark::Line { a, b, width, color } => {
+                    push_clipped(&mut out, a, b, inner, width, color);
+                }
+                PaperMark::Dot { c, .. } => {
+                    if inner.contains(c) {
+                        out.push(mark);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn marks_full(&self, w: f32, h: f32, visible: Rect, min_pitch: f32) -> Vec<PaperMark> {
         let mut out = Vec::new();
         let sp = (self.spacing_mm.clamp(0.5, 50.0)) * PT_PER_MM;
         let lc = self.line_color;
@@ -774,5 +846,52 @@ mod tests {
             serde_json::to_string(&PaperKind::Music).unwrap(),
             "\"music\""
         );
+    }
+
+    #[test]
+    fn margins_keep_pattern_inside_and_old_data_loads() {
+        let mut t = PaperTemplate::of_kind(PaperKind::Grid);
+        t.margins_mm = Some(Margins {
+            left: 20.0,
+            top: 30.0,
+            right: 10.0,
+            bottom: 15.0,
+        });
+        let inner = Margins::inner(&t.margins_mm.unwrap(), W, H);
+        let m = t.marks(W, H, all(), 0.0);
+        assert!(!m.is_empty());
+        for mark in &m {
+            let PaperMark::Line { a, b, .. } = mark else {
+                panic!("nur Linien erwartet");
+            };
+            for p in [a, b] {
+                assert!(p.x >= inner.min.x - 0.01 && p.x <= inner.max.x + 0.01);
+                assert!(p.y >= inner.min.y - 0.01 && p.y <= inner.max.y + 0.01);
+            }
+        }
+        assert!(
+            m.len()
+                < PaperTemplate::of_kind(PaperKind::Grid)
+                    .marks(W, H, all(), 0.0)
+                    .len()
+        );
+        // Punkte außerhalb fallen weg.
+        t.kind = PaperKind::Dotted;
+        for mark in t.marks(W, H, all(), 0.0) {
+            let PaperMark::Dot { c, .. } = mark else {
+                panic!("nur Punkte erwartet");
+            };
+            assert!(inner.contains(c));
+        }
+        // Ohne Ränder wird das Feld nicht geschrieben; alte Daten ohne Feld laden.
+        let plain = PaperTemplate::of_kind(PaperKind::Lined);
+        let json = serde_json::to_string(&plain).unwrap();
+        assert!(!json.contains("margins"));
+        let back: PaperTemplate =
+            serde_json::from_str(r#"{"kind":"lined","spacing_mm":7.0}"#).unwrap();
+        assert_eq!(back.margins_mm, None);
+        let bytes = rmp_serde::to_vec_named(&t).unwrap();
+        let back: PaperTemplate = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(back, t);
     }
 }
