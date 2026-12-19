@@ -1081,6 +1081,7 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.tape_selection();
         }
         crate::pen_lines::tidy_button(app, ui);
+        app.quick_diagram_ui(ui);
         if icon_button(ui, Icon::Trash, false)
             .on_hover_text("Löschen (Entf)")
             .clicked()
