@@ -1,4 +1,74 @@
-# Fortschritt (autonomer Nachtauftrag, 16.12.2026)
+# Fortschritt
+
+## Auftrag 16.12. abends: Teil A (Fixes) und Teil B (neue Funktionen) – Stand 19.12.
+
+**Kurz:** Teil A ist komplett, von Teil B ist alles fertig bis auf drei bewusst eingeschränkte Punkte (unten).
+Jede Funktion und jeder Fix ist einzeln committet und auf `main` gepusht (bis `ce3a6a0`). Nach jedem Schritt liefen
+Build, `cargo test` (alle Crates) und `cargo clippy -D warnings` für Linux und das Windows-Ziel grün. Das Design ist
+unverändert; neue Bedienelemente stecken in den vorhandenen Menüs (⋯-Menü, Langdruck-Menü, Stift-Popover,
+Lineal-Knopf, Seitenmenü, Einstellungen). Alte Dateien laden weiter (Format bleibt v4, neue Felder sind optional).
+Entscheidungen stehen in DECISIONS.md, die Reihenfolge von Teil B in docs/PLAN.md Abschnitt 12.
+
+### Teil A – Fixes
+
+| Fix | Was jetzt passiert | Testen |
+|---|---|---|
+| A1 Snipping Tool | Eigene Bildschirmfoto-Funktion entfernt. Knopf (gestrichelter Rahmen) neben der Sticker-Ablage startet das Windows-Snipping-Tool, App bleibt offen. Bild wird beim Zurückkehren an der sichtbaren Stelle eingefügt (volle Auflösung), Abbrechen = nichts. Abschaltbar in Einstellungen. | Knopf → Bereich wählen → zurück zur App; einmal abbrechen. |
+| A2 Sticker unvollständig | **Ursache:** Das Lasso zählte bei Strichen die *Punkte* im Lasso (Schwelle 60 %). Gitter- und Achsenlinien des Koordinatensystems haben nur zwei Punkte; lag ein Endpunkt knapp draußen, fiel die ganze Linie raus – bei Sticker, Kopieren, Ausschneiden, Duplizieren. Jetzt zählt der Längenanteil. Vorschau-Dialog vor dem Speichern; Sticker-Vorschau zeigt jetzt alle Textzeilen, Haftnotizen, Klebeband und echte Bilder. | Koordinatensystem knapp einkreisen → Als Sticker speichern → Vorschau → einfügen. |
+| A3 Seitentaste | Loslassen = sofort zurück zum Stift; Aufsetzen neben der Auswahl hebt sie auf und schreibt im selben Strich; auf der Auswahl verschiebt. | Einkreisen mit Taste, loslassen, daneben schreiben. |
+| A4 Menüs | Offene Menüs schließen, wenn Stift/Finger daneben aufsetzt; der Strich wird gleich gezeichnet (Einstellung „Neben einem offenen Menü gleich schreiben“). Esc schließt. Menüs sind mit dem Stift bedienbar. | Stiftdicke-Popover offen lassen, daneben schreiben. |
+| A5 Langdruck-Menü | Symbolzeile oben, Rest darunter bzw. unter „Mehr“, bleibt im Bildschirm, in den Einstellungen anpassbar. Leere Fläche: Einfügen, Bild, Textfeld, Haftnotiz, Form, Tabelle, Formel, Koordinatensystem, Legende, Stempel/Unterschrift, Schwärzen, Messen, Alles auswählen. Seite (unter „Seite N …“): davor/danach, duplizieren, löschen, drehen, Vorlage, Papierfarbe, in anderes Dokument, Lesezeichen, markieren, Export. Auswahl: Kopieren … Deckkraft, Vordergrund/Hintergrund, Gruppieren/Aufheben, Sticker, Link, Schwärzen. | Langdruck an allen vier Rändern, Gruppe bilden und antippen. |
+| A6 Ruckler/Bugs | siehe Bugliste | |
+
+**A6 Messungen** (100 Seiten × 400 Striche, `cargo run --release -p ink-format --example kernzeiten`):
+
+| Operation | vorher | nachher |
+|---|---|---|
+| Dokument-Kopie fürs Autosave (UI-Thread) | 33,2 ms | 0,001 ms (Copy-on-write-Seiten) |
+| Text zeichnen pro Frame | alle Seiten | nur sichtbare |
+| Lasso ganze Seite / Kopieren / Einfügen | 0,31 / 0,04 / 0,18 ms | unverändert |
+| CPU im Leerlauf | 0 | 0 |
+
+### Gefundene und behobene Bugs (mit Ursache)
+
+1. **Sticker/Kopieren nur halb** (A2): Lasso zählte Punkte statt Strichlänge.
+2. **Durchstreichen löschte falsch:** gleiche Ursache in `scribble::covered_strokes` (dicht abgetastete Enden zählten zu viel, Zwei-Punkt-Linien zu wenig).
+3. **Hänger bei jedem Autosave (~33 ms):** volle `doc.clone()` im UI-Thread → Seiten als Copy-on-write.
+4. **Antippen/Pipette trafen das falsche Element:** Suche nach Listenreihenfolge statt Zeichenreihenfolge (Bild unter Strich unter Text).
+5. **Klebeband umfärben ohne Wirkung:** nur `color` geändert, sichtbar ist `fill`.
+6. **Arbeit pro Frame wuchs mit dem Dokument:** Text aller Seiten wurde jedes Frame verarbeitet.
+7. **Endlos-Seite schrieb jedes Frame:** Wachstumsprüfung mit Schreibzugriff.
+8. **Einstellungen wurden mitten im Strich gespeichert** (synchrones Schreiben ~0,8 s nach Farbwechsel) → wartet bis zum Abheben.
+9. **Zwei-Finger-Drehen rastete nie ein,** Stift-Drehen uneinheitlich → gemeinsames 15°-Einrasten über die ganze Geste.
+10. Mehrere Kompilier-/Testfehler beim Zusammenführen paralleler Arbeit (fehlende neue Felder in Struct-Literalen, Seitenlayout-Funktion nur im Testbau) – vor dem Push behoben.
+
+### Teil B – neue Funktionen
+
+| Paket | Fertig | Wo / wie testen |
+|---|---|---|
+| Stifte und Linien | Strichstile (gestrichelt, gepunktet, Strich-Punkt), Linienenden (Pfeil, Doppelpfeil, Punkt, Querstrich), Gerade-Linie-Stift, Füllung + Schraffur für erkannte Formen, Handschrift-Hilfslinie, Handschrift aufräumen (Lasso-Knopf, Rückgängig holt Original), Kurven mit Stützpunkten, Zoom-Box | Stift-Popover; Zoom-Box im ⋯-Menü |
+| Zeichenhilfen und Messen | 15°-Einrasten, Geodreieck, Winkelmesser, Zirkel (Lineal-Knopf erneut antippen), Messwerkzeug mit Kalibrierung (1:n oder bekannte Strecke) für Länge/Fläche/Winkel mit Beschriftung, Legenden | Lineal-Knopf; Langdruck → Messen / Legende |
+| PDF-Werkzeuge | Text auswählen/kopieren/markieren/unter-, durch-, wellig unterstreichen (Knopf „PDF-Text“), Gesten-Modus (Unterstreichen/Einkreisen markiert, Rechteck/L kopiert Bereich als Bild), 1/2/4 Seiten nebeneinander, schwebendes zweites Dokument, Seitenschieber, Annotationsliste, Export TXT/CSV/Markdown, Schwärzen (beim Export wirklich entfernt), Stempel + gespeicherte Unterschrift, externe Links, Export eingebrannt oder als bearbeitbare PDF-Anmerkungen | PDF öffnen; Seitenleiste „Anmerkungen“; Exportieren-Menü |
+| Lernen | Abdeckstift mit Richtig/Falsch-Statistik je Dokument, Strich-Replay mit Tempo | Lernmodus; ⋯-Menü |
+| Vorlagen und Elemente | Papier Hexagonal, Isometrisch, Logarithmisch, Smith (Noten/Millimeter gab es), eigene Vorlagen (Abstand, Farben, Ränder), Markup-Bibliothek auf mehrere Seiten, schnelles Diagramm (Pfeil-Knöpfe an einer Form), Bilder frei zuschneiden / 90° drehen / Hintergrund entfernen, SVG-Export | Seitenmenü; Sticker-Ablage „Auf Seiten“; Bild-Menü; Exportieren |
+| Bedienung | Stift-/Maustasten frei belegen (Werkzeug, Farbe, Aktion), GPL-Paletten import/export, Anheften in der Bibliothek, farbige Lesezeichen mit Inhaltsverzeichnis, Werkzeugleisten-Profile Hoch/Quer mit Wechsel beim Drehen | Einstellungen → Stift / Oberfläche; Bibliothek-Kachelmenü |
+
+### Bewusst eingeschränkt / übersprungen
+
+- **Schreiben im schwebenden Dokument:** Der Stift kommt nativ (WM_POINTER) nur auf der Hauptfläche an; im Fenster wäre er eine Maus ohne Druck. Ersatz: „Tauschen“ holt es in die Hauptansicht.
+- **Füllung** wirkt nur auf beim Halten erkannte Formen, nicht nachträglich auf beliebige Auswahl.
+- **Bearbeitbarer PDF-Export:** gestrichelte Linien, Pfeile, Füllungen, Bilder bleiben eingebrannt; nur Striche, Markierungen, Text werden echte Anmerkungen. FreeText kann Sonderzeichen außerhalb WinAnsi nicht darstellen.
+- Annotationsliste springt zur Seite, nicht zur genauen Höhe. Legenden-Zeiger hängt nicht fest am Feld (gruppiert, bewegt sich aber mit der Gruppe).
+
+### Als Nächstes
+
+1. Surface-Build und Lucas Praxistest (vor allem Stift + Menüs + Langdruck, Schreiben flüssig?).
+2. Offene Ruckler-Kandidaten aus A6: Datei öffnen und Bild einfügen laufen noch im UI-Thread; großes Lasso-Ziehen baut Netze je Frame neu; Seitenleisten-Miniaturen ohne Textur-Cache.
+3. Schreiben im schwebenden Dokument, Füllung für beliebige Auswahl.
+
+---
+
+## Nachtauftrag 16.12.2026
 
 ## Morgen-Zusammenfassung
 
