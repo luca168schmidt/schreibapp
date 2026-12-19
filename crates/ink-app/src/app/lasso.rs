@@ -120,6 +120,15 @@ impl SchreibApp {
         self.tab.selection.as_ref().map_or(0, |s| s.ids.len())
     }
 
+    /// SVG-Export der aktuellen Auswahl (`None` ohne Auswahl).
+    pub(crate) fn selection_svg_export(&self) -> Option<ink_pdf::ExportKind> {
+        let sel = self.tab.selection.as_ref().filter(|s| !s.ids.is_empty())?;
+        Some(ink_pdf::ExportKind::Svg {
+            page: sel.page,
+            items: Some(sel.ids.iter().copied().collect()),
+        })
+    }
+
     pub(crate) fn clipboard_len(&self) -> usize {
         self.clipboard.len()
     }

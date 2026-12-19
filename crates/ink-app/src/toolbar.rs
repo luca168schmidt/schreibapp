@@ -850,6 +850,23 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                 });
                 *close = true;
             }
+            if ui
+                .button("Seite als SVG")
+                .on_hover_text("Vektorgrafik (Striche, Formen, Text; Bilder und PDF eingebettet)")
+                .clicked()
+            {
+                app.export_dialog(ink_pdf::ExportKind::Svg {
+                    page: cur,
+                    items: None,
+                });
+                *close = true;
+            }
+            if let Some(kind) = app.selection_svg_export()
+                && ui.button("Auswahl als SVG").clicked()
+            {
+                app.export_dialog(kind);
+                *close = true;
+            }
         });
     });
 }
