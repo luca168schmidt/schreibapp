@@ -703,6 +703,19 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.toggle_measure();
         }
     }
+    let zoom_label = if app.zoom_box_active() {
+        "Zoom-Box schließen"
+    } else {
+        "Zoom-Box"
+    };
+    if ui
+        .button(zoom_label)
+        .on_hover_text("Vergrößerte Schreibzone unten, die beim Schreiben weiterwandert")
+        .clicked()
+    {
+        close = true;
+        app.toggle_zoom_box();
+    }
     if ui
         .add(
             egui::Button::new("Fokusmodus")
