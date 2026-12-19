@@ -7,6 +7,7 @@ mod buttons_ui;
 mod callout;
 mod curve_edit;
 mod files;
+mod float_doc;
 mod gestures;
 mod guide;
 mod insert;
@@ -332,6 +333,8 @@ pub struct SchreibApp {
     last_canvas: Rect,
     /// Seitenschieber am Rand.
     scroller: scroller::ScrollerState,
+    /// Schwebendes zweites Dokument (Pop-up-Fenster).
+    float_doc: Option<float_doc::FloatDoc>,
     /// Texturen eingefügter Bilder.
     pub(crate) images: crate::images::ImageCache,
     /// Zuschneiden des ausgewählten Bildes aktiv.
@@ -501,6 +504,7 @@ impl SchreibApp {
             page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
             scroller: scroller::ScrollerState::default(),
+            float_doc: None,
             images: crate::images::ImageCache::default(),
             crop_mode: false,
             text_edit: None,
@@ -1875,12 +1879,14 @@ impl SchreibApp {
         ]);
         pen.set_capture_rect(capture);
         // Die Leiste des Messwerkzeugs und der Seitenschieber liegen ebenfalls über der Fläche.
-        if menu_open || self.measure_active() || self.view_overlays_shown(ctx) {
-            let holes = menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp);
-            pen.set_capture_holes(&holes);
+        let mut holes = if menu_open || self.measure_active() || self.view_overlays_shown(ctx) {
+            menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp)
         } else {
-            pen.set_capture_holes(&[]);
-        }
+            Vec::new()
+        };
+        // Schwebendes Dokument: dort wirkt der Stift wie eine Maus.
+        holes.extend(self.float_capture_hole(canvas_rect, ppp));
+        pen.set_capture_holes(&holes);
         let samples: Vec<PenSample> = pen.drain().collect();
         for s in samples {
             self.debug.record(s);
@@ -2624,6 +2630,7 @@ impl SchreibApp {
         self.eraser_preview(&ctx, canvas_rect);
         self.touch_hold_overlay(&ctx, &painter);
         self.touch_menu_ui(&ctx, canvas_rect);
+        self.float_doc_ui(&ctx, canvas_rect);
     }
 
     /// Leistungsanzeige: FPS, Frame-Zeiten, Eingabe-Latenz und Speicher.

@@ -727,6 +727,9 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     if app.learn_menu(ui) {
         close = true;
     }
+    if app.float_menu(ui) {
+        close = true;
+    }
     pdf_menu(app, ui, &mut close);
     ui.separator();
     if ui
@@ -1352,6 +1355,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut close = None;
     let mut new_note = false;
     let mut library = false;
+    let mut float = None;
     let mut rects = Vec::with_capacity(app.tab_count());
     let pointer = ui.ctx().pointer_interact_pos();
     ui.horizontal(|ui| {
@@ -1436,6 +1440,12 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         } else if label_resp.clicked() {
                             activate = Some(i);
                         }
+                        label_resp.context_menu(|ui| {
+                            if ui.button("Schwebend öffnen").clicked() {
+                                float = Some(i);
+                                ui.close();
+                            }
+                        });
                         if label_resp.drag_started() {
                             app.tab_drag = Some(i);
                             activate = Some(i);
@@ -1474,6 +1484,9 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
     if let Some(i) = close {
         app.close_tab(i);
+    }
+    if let Some(i) = float {
+        app.open_float_tab(i);
     }
     if new_note {
         let ctx = ui.ctx().clone();
