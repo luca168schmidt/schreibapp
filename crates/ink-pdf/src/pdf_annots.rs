@@ -1,5 +1,6 @@
 //! Echte PDF-Anmerkungen im Export: Links (`/Link` mit `/URI` oder Sprung
-//! zur Seite) über verlinkten Elementen.
+//! zur Seite) über verlinkten Elementen und – auf Wunsch – Handschrift, Markierungen
+//! und Textfelder als bearbeitbare Anmerkungen (`/Ink`, `/Highlight`, `/FreeText`).
 //!
 //! pdfium schreibt die Export-PDF; danach hängt dieses Modul die Anmerkungen
 //! als PDF-Erweiterung (ISO 32000-1, 7.5.6) an, wie [`crate::overlay`]: Nur
@@ -26,10 +27,26 @@ pub(crate) enum Target {
     Page(usize),
 }
 
+/// Darstellung einer Anmerkung (`/AP /N`): Formular im Seitenraum.
+#[derive(Debug, Clone)]
+pub(crate) struct Appearance {
+    pub bbox: PdfRect,
+    pub content: Vec<u8>,
+    pub resources: Dictionary,
+}
+
 /// Eine Anmerkung auf einer Seite der Export-PDF.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub(crate) enum Annot {
-    Link { rect: PdfRect, target: Target },
+    Link {
+        rect: PdfRect,
+        target: Target,
+    },
+    /// Bearbeitbare Anmerkung: Wörterbuch (ohne `/Type`, `/P`, `/AP`) und Darstellung.
+    Markup {
+        dict: Dictionary,
+        ap: Appearance,
+    },
 }
 
 /// Umschließendes PDF-Rechteck eines App-Rechtecks auf einer Seite.
@@ -88,8 +105,27 @@ fn real_array(v: &[f32]) -> Object {
 }
 
 /// Anmerkungs-Wörterbuch.
-fn annot_dict(a: &Annot, page_ids: &[lopdf::ObjectId]) -> Option<Dictionary> {
+fn annot_dict(a: &Annot, page_ids: &[lopdf::ObjectId], doc: &mut LoDoc) -> Option<Dictionary> {
     match a {
+        Annot::Markup { dict, ap } => {
+            let mut d = dict.clone();
+            d.set("Type", Object::Name(b"Annot".to_vec()));
+            let stream = lopdf::Stream::new(
+                Dictionary::from_iter(vec![
+                    ("Type", Object::Name(b"XObject".to_vec())),
+                    ("Subtype", Object::Name(b"Form".to_vec())),
+                    ("BBox", real_array(&ap.bbox)),
+                    ("Resources", Object::Dictionary(ap.resources.clone())),
+                ]),
+                ap.content.clone(),
+            );
+            let id = doc.add_object(stream);
+            d.set(
+                "AP",
+                Object::Dictionary(Dictionary::from_iter(vec![("N", Object::Reference(id))])),
+            );
+            Some(d)
+        }
         Annot::Link { rect, target } => {
             let mut d = Dictionary::from_iter(vec![
                 ("Type", Object::Name(b"Annot".to_vec())),
@@ -152,7 +188,7 @@ pub(crate) fn add_annotations(pdf: Vec<u8>, annots: &[Vec<Annot>]) -> Result<Vec
             }
         };
         for a in list {
-            let Some(mut d) = annot_dict(a, &page_ids) else {
+            let Some(mut d) = annot_dict(a, &page_ids, &mut inc.new_document) else {
                 continue;
             };
             d.set("P", Object::Reference(page_id));

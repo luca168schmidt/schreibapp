@@ -23,6 +23,9 @@ pub struct ExportOptions {
     /// Große Bilder für den Export auf ~150 dpi verkleinern (Fotos als JPEG).
     /// Gilt nur für diesen Export, nie für die Arbeitsdatei.
     pub shrink_images: bool,
+    /// Handschrift, Markierungen und Textfelder als bearbeitbare PDF-Anmerkungen
+    /// (`/Ink`, `/Highlight`, `/FreeText`) statt eingebrannt schreiben.
+    pub editable_annots: bool,
 }
 
 /// Zielauflösung beim Verkleinern von Bildern im Export.
@@ -48,11 +51,18 @@ impl Engine {
             Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
             None => (0..doc.pages.len()).collect(),
         };
-        let (pdf, geoms) = self.build_export_geoms(doc, &indices, opts.shrink_images)?;
+        let (pdf, geoms) =
+            self.build_export_geoms(doc, &indices, opts.shrink_images, opts.editable_annots)?;
         let bytes = pdf.save_to_bytes()?;
         drop(pdf);
         // Verlinkte Elemente: echte Link-Anmerkungen über dem Element.
-        let annots = crate::pdf_annots::links(doc, &indices, &geoms);
+        let mut annots = crate::pdf_annots::links(doc, &indices, &geoms);
+        if opts.editable_annots {
+            let editable = crate::markup_annots::editable(doc, &indices, &geoms);
+            for (list, more) in annots.iter_mut().zip(editable) {
+                list.extend(more);
+            }
+        }
         crate::pdf_annots::add_annotations(bytes, &annots)
     }
 
@@ -63,7 +73,9 @@ impl Engine {
         indices: &[usize],
         shrink_images: bool,
     ) -> Result<PdfDocument<'static>> {
-        Ok(self.build_export_geoms(doc, indices, shrink_images)?.0)
+        Ok(self
+            .build_export_geoms(doc, indices, shrink_images, false)?
+            .0)
     }
 
     /// Wie [`Self::build_export`], dazu die Lage jeder exportierten Seite.
@@ -72,6 +84,7 @@ impl Engine {
         doc: &Document,
         indices: &[usize],
         shrink_images: bool,
+        editable_annots: bool,
     ) -> Result<(PdfDocument<'static>, Vec<PageGeom>)> {
         let indices: Vec<usize> = indices
             .iter()
@@ -126,7 +139,11 @@ impl Engine {
                 let (w, h) = page.size.dimensions();
                 PageGeom::unrotated(w, h)
             };
-            write_page(&out, &mut target, doc, page, font, &geom, shrink_images)?;
+            let opts = PageOpts {
+                shrink_images,
+                editable_annots,
+            };
+            write_page(&out, &mut target, doc, page, font, &geom, opts)?;
             target.regenerate_content()?;
             geoms.push(geom);
         }
@@ -241,6 +258,14 @@ impl Engine {
     }
 }
 
+/// Einstellungen für [`write_page`].
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct PageOpts {
+    pub shrink_images: bool,
+    /// Elemente, die als bearbeitbare Anmerkung kommen, nicht einbrennen.
+    pub editable_annots: bool,
+}
+
 /// Papier, Muster und Striche einer Seite schreiben.
 pub(crate) fn write_page<'a>(
     out: &PdfDocument<'a>,
@@ -249,8 +274,10 @@ pub(crate) fn write_page<'a>(
     page: &Page,
     font: Option<PdfFontToken>,
     geom: &PageGeom,
-    shrink_images: bool,
+    opts: PageOpts,
 ) -> Result<()> {
+    let shrink_images = opts.shrink_images;
+    let burn = |item: &Item| !(opts.editable_annots && crate::markup_annots::is_editable(item));
     let tpl = page.background.template();
     let (w, h) = page.size.dimensions();
     let is_pdf = page.background.pdf().is_some();
@@ -293,7 +320,9 @@ pub(crate) fn write_page<'a>(
     // Striche, Ebene für Ebene.
     for layer in page.layers.iter().filter(|l| l.visible) {
         for item in &layer.items {
-            if let Item::Stroke(s) = item {
+            if let Item::Stroke(s) = item
+                && burn(item)
+            {
                 write_stroke(out, target, s, geom)?;
             }
         }
@@ -302,7 +331,9 @@ pub(crate) fn write_page<'a>(
     if let Some(font) = font {
         for layer in page.layers.iter().filter(|l| l.visible) {
             for item in &layer.items {
-                if let Item::Text(t) = item {
+                if let Item::Text(t) = item
+                    && burn(item)
+                {
                     if let Some(fill) = t.fill {
                         let mut bg = PdfPagePathObject::new(
                             out,

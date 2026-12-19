@@ -14,7 +14,7 @@
 //! werden nicht neu kodiert.
 
 use crate::engine::{Engine, info_of, open_error};
-use crate::export::write_page;
+use crate::export::{PageOpts, write_page};
 use crate::{PdfError, Result};
 use ink_core::PageSize;
 use ink_core::asset::{Asset, AssetId, AssetKind};
@@ -295,7 +295,15 @@ impl Engine {
             let mut target = out.pages().get(idx)?;
             target.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
             let geom = crate::engine::geom_of(&target);
-            write_page(out, &mut target, doc, page, font, &geom, false)?;
+            write_page(
+                out,
+                &mut target,
+                doc,
+                page,
+                font,
+                &geom,
+                PageOpts::default(),
+            )?;
             target.regenerate_content()?;
         }
         Ok(())

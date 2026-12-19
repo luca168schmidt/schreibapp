@@ -1303,6 +1303,7 @@ impl SchreibApp {
                     self.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                         pages: Some(vec![i]),
                         shrink_images: self.settings.export_shrink_images,
+                        ..ink_pdf::ExportOptions::default()
                     }));
                 }
             }
