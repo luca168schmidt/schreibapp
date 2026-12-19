@@ -60,6 +60,7 @@ enum Sub {
     OtherDoc,
     Bookmark,
     Link,
+    Stamps,
 }
 
 /// Was das Menü gerade zeigt.
@@ -169,44 +170,11 @@ enum Pick {
     Bookmark(String),
     SetLink(Option<String>),
     OpenLink(String),
+    Stamp(super::stamps::StampChoice),
 }
 
-/// Ziel eines Links: Seite im Dokument oder Adresse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum LinkTarget {
-    Page(usize),
-    Url(String),
-    Invalid,
-}
-
-/// Link deuten (reine Logik, testbar): „Seite 3“, „S. 3“, „#3“ oder „3“
-/// springen zur Seite; Adressen mit Schema bzw. „example.org“ öffnen den Browser.
-pub(super) fn parse_link(link: &str, pages: usize) -> LinkTarget {
-    let l = link.trim();
-    let lower = l.to_lowercase();
-    let num = ["seite", "s.", "#"]
-        .iter()
-        .find_map(|p| lower.strip_prefix(p))
-        .unwrap_or(&lower)
-        .trim();
-    if let Ok(n) = num.parse::<usize>() {
-        return if (1..=pages).contains(&n) {
-            LinkTarget::Page(n - 1)
-        } else {
-            LinkTarget::Invalid
-        };
-    }
-    if ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|s| lower.starts_with(s))
-    {
-        return LinkTarget::Url(l.to_owned());
-    }
-    if l.contains('.') && !l.contains(char::is_whitespace) && !l.starts_with('.') {
-        return LinkTarget::Url(format!("https://{l}"));
-    }
-    LinkTarget::Invalid
-}
+/// Links deuten: Logik in `ink_core::link` (auch vom PDF-Export genutzt).
+pub(super) use ink_core::link::{LinkTarget, parse as parse_link};
 
 /// Welches Menü ein langer Druck öffnet (reine Entscheidung, testbar).
 /// `on_selection`: Druck auf der bestehenden Auswahl; `on_item`: ein Element
@@ -602,6 +570,44 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
             );
             painter.circle_stroke(rr.max - Vec2::splat(w * 0.28), w * 0.14, s);
         }
+        MenuItem::Stamp => {
+            // Stempel: Griff, Hals und Platte.
+            painter.circle_stroke(c + vec2(0.0, -w * 0.24), w * 0.12, s);
+            line(&[
+                c + vec2(-w * 0.06, -w * 0.12),
+                c + vec2(-w * 0.06, w * 0.06),
+            ]);
+            line(&[c + vec2(w * 0.06, -w * 0.12), c + vec2(w * 0.06, w * 0.06)]);
+            let plate = Rect::from_center_size(c + vec2(0.0, w * 0.14), vec2(w * 0.6, w * 0.16));
+            painter.rect_stroke(plate, w * 0.03, s, egui::StrokeKind::Middle);
+            line(&[c + vec2(-w * 0.36, w * 0.36), c + vec2(w * 0.36, w * 0.36)]);
+        }
+        MenuItem::Redact | MenuItem::RedactSelection => {
+            // Schwarzer Balken über Textzeilen.
+            for (dy, len) in [(-0.26, 0.7), (0.0, 0.7), (0.26, 0.5)] {
+                let y = c.y + w * dy;
+                line(&[pos2(c.x - w * 0.35, y), pos2(c.x - w * 0.35 + w * len, y)]);
+            }
+            let bar = Rect::from_min_size(
+                pos2(c.x - w * 0.38, c.y - w * 0.08),
+                vec2(w * 0.76, w * 0.16),
+            );
+            painter.rect_filled(bar, 1.0, color);
+        }
+        MenuItem::Signature => {
+            // Geschwungene Unterschrift über einer Linie.
+            let pts: Vec<Pos2> = (0..=16)
+                .map(|i| {
+                    let t = i as f32 / 16.0;
+                    c + vec2(
+                        w * (-0.36 + 0.72 * t),
+                        -w * 0.06 - w * 0.14 * (t * 12.0).sin() * (1.0 - t * 0.5),
+                    )
+                })
+                .collect();
+            line(&pts);
+            line(&[c + vec2(-w * 0.38, w * 0.22), c + vec2(w * 0.38, w * 0.22)]);
+        }
         MenuItem::Link => {
             let rot = egui::emath::Rot2::from_angle(-0.78);
             for dx in [-0.17, 0.17] {
@@ -843,6 +849,7 @@ impl SchreibApp {
             MenuItem::PageToOther => Some(Sub::OtherDoc),
             MenuItem::PageBookmark => Some(Sub::Bookmark),
             MenuItem::Link => Some(Sub::Link),
+            MenuItem::Stamp => Some(Sub::Stamps),
             _ => None,
         };
         sub.map_or(Pick::Run(item), |s| Pick::View(View::Sub(s)))
@@ -945,7 +952,7 @@ impl SchreibApp {
     fn sub_view(&self, ui: &mut egui::Ui, menu: &mut TouchMenu, sub: Sub) -> Option<Pick> {
         let mut out = None;
         let parent = match sub {
-            Sub::Shapes => MenuContext::Empty,
+            Sub::Shapes | Sub::Stamps => MenuContext::Empty,
             Sub::Marks | Sub::Templates | Sub::Paper | Sub::OtherDoc | Sub::Bookmark => {
                 MenuContext::Page
             }
@@ -962,6 +969,7 @@ impl SchreibApp {
             Sub::OtherDoc => "In anderes Dokument",
             Sub::Bookmark => "Lesezeichen",
             Sub::Link => "Link",
+            Sub::Stamps => "Stempel/Unterschrift",
         };
         if back_row(ui, title) {
             out = Some(Pick::View(View::List {
@@ -972,6 +980,23 @@ impl SchreibApp {
         separator(ui);
         let page = menu.page.and_then(|(i, _)| self.tab.doc.pages.get(i));
         match sub {
+            Sub::Stamps => {
+                use super::stamps::{StampChoice, StampKind};
+                if menu_row(ui, None, "Unterschrift", self.has_signature()) {
+                    out = Some(Pick::Stamp(StampChoice::Signature));
+                }
+                for k in StampKind::ALL {
+                    if menu_row(ui, None, k.label(), true) {
+                        out = Some(Pick::Stamp(StampChoice::Stamp(k)));
+                    }
+                }
+                if !self.has_signature() {
+                    ui.weak(
+                        "Unterschrift einmal schreiben, mit dem Lasso auswählen, lange drücken → \
+                         „Als Unterschrift speichern“.",
+                    );
+                }
+            }
             Sub::Shapes => {
                 for k in ShapeKind::ALL {
                     if menu_row(ui, None, k.label(), true) {
@@ -1247,6 +1272,7 @@ impl SchreibApp {
                 }
             }
             Pick::OpenLink(link) => self.open_link(ctx, &link),
+            Pick::Stamp(choice) => self.insert_stamp(ctx, page, choice),
         }
     }
 
@@ -1268,6 +1294,9 @@ impl SchreibApp {
             MenuItem::Back => self.reorder_selection(false),
             MenuItem::Group => self.toggle_selection_group(),
             MenuItem::Sticker => self.save_selection_as_sticker(),
+            MenuItem::Signature => self.save_selection_as_signature(),
+            MenuItem::RedactSelection => self.redact_selection(),
+            MenuItem::Redact => self.insert_redaction(page),
             MenuItem::Paste => self.paste_clipboard(),
             MenuItem::Image => self.insert_image_dialog_at(Some(at)),
             MenuItem::Text => {
@@ -1337,6 +1366,7 @@ impl SchreibApp {
                     self.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                         pages: Some(vec![i]),
                         shrink_images: self.settings.export_shrink_images,
+                        ..ink_pdf::ExportOptions::default()
                     }));
                 }
             }
@@ -1350,6 +1380,7 @@ impl SchreibApp {
             }
             // Öffnen Untermenüs (siehe `pick_for`).
             MenuItem::Shape
+            | MenuItem::Stamp
             | MenuItem::Color
             | MenuItem::Width
             | MenuItem::Opacity

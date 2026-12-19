@@ -599,6 +599,7 @@ fn export_keeps_jpegs_unchanged_and_shrinks_only_on_request() {
             &ExportOptions {
                 pages: None,
                 shrink_images: true,
+                ..ExportOptions::default()
             },
         )
         .unwrap();
@@ -684,4 +685,281 @@ fn area_image_contains_pdf_and_notes() {
         e.render_area(&doc, 0, [10.0, 10.0, 10.0, 10.0], 100)
             .is_err()
     );
+}
+
+/// Alle Anmerkungs-Wörterbücher einer Seite (lopdf).
+fn page_annots(pdf: &lopdf::Document, page: u32) -> Vec<lopdf::Dictionary> {
+    let id = pdf.get_pages()[&page];
+    let Ok(arr) = pdf.get_dictionary(id).unwrap().get(b"Annots") else {
+        return Vec::new();
+    };
+    let arr = match arr {
+        lopdf::Object::Reference(r) => pdf.get_object(*r).unwrap().as_array().unwrap().clone(),
+        o => o.as_array().unwrap().clone(),
+    };
+    arr.iter()
+        .map(|o| {
+            pdf.get_dictionary(o.as_reference().unwrap())
+                .unwrap()
+                .clone()
+        })
+        .collect()
+}
+
+fn rect_of(d: &lopdf::Dictionary) -> [f32; 4] {
+    let r = d.get(b"Rect").unwrap().as_array().unwrap();
+    let v: Vec<f32> = r.iter().map(|o| o.as_float().unwrap()).collect();
+    [v[0], v[1], v[2], v[3]]
+}
+
+#[test]
+fn export_writes_links_as_pdf_link_annotations() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Links");
+    let paper = || Background::Paper(PaperTemplate::blank());
+    doc.pages = vec![
+        Page::new(PageSize::A4, paper()).into(),
+        Page::new(PageSize::A4, paper()).into(),
+    ];
+    let mut web = stroke(
+        &[(100.0, 100.0), (200.0, 120.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    web.extra_mut().set_link(Some("example.org".into()));
+    let mut jump = stroke(
+        &[(100.0, 300.0), (150.0, 300.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    jump.extra_mut().set_link(Some("Seite 2".into()));
+    let plain = stroke(
+        &[(50.0, 500.0), (90.0, 500.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .extend([web, jump, plain]);
+
+    let bytes = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+    let annots = page_annots(&pdf, 1);
+    assert_eq!(
+        annots.len(),
+        2,
+        "nur verlinkte Elemente bekommen einen Link"
+    );
+    let uri = annots
+        .iter()
+        .find(|d| d.get(b"A").is_ok())
+        .expect("Webadresse als /URI");
+    assert_eq!(uri.get(b"Subtype").unwrap().as_name().unwrap(), b"Link");
+    let action = uri.get(b"A").unwrap().as_dict().unwrap();
+    assert_eq!(action.get(b"S").unwrap().as_name().unwrap(), b"URI");
+    assert_eq!(
+        action.get(b"URI").unwrap().as_str().unwrap(),
+        b"https://example.org"
+    );
+    // Über dem Strich (App y nach unten → PDF y nach oben, Seite 842 pt hoch).
+    let [x0, y0, x1, y1] = rect_of(uri);
+    assert!(x0 <= 100.0 && x1 >= 200.0, "{x0} {x1}");
+    assert!(y0 <= 842.0 - 120.0 && y1 >= 842.0 - 100.0, "{y0} {y1}");
+    // Seitenlink springt auf die zweite Seite.
+    let dest = annots
+        .iter()
+        .find_map(|d| d.get(b"Dest").ok())
+        .expect("Seitenlink als /Dest");
+    let target = dest.as_array().unwrap()[0].as_reference().unwrap();
+    assert_eq!(target, pdf.get_pages()[&2]);
+    // pdfium liest den Link ebenfalls.
+    let check = ink_pdf::pdfium()
+        .unwrap()
+        .load_pdf_from_byte_vec(bytes, None)
+        .unwrap();
+    let page = check.pages().get(0).unwrap();
+    assert_eq!(page.links().len(), 2);
+
+    // Nur Seite 1 exportiert: Seitenlink fällt weg, Webadresse bleibt.
+    let one = e
+        .export_pdf(
+            &doc,
+            &ExportOptions {
+                pages: Some(vec![0]),
+                ..ExportOptions::default()
+            },
+        )
+        .unwrap();
+    let pdf = lopdf::Document::load_mem(&one).unwrap();
+    assert_eq!(page_annots(&pdf, 1).len(), 1);
+}
+
+fn subtypes(annots: &[lopdf::Dictionary]) -> Vec<String> {
+    let mut v: Vec<String> = annots
+        .iter()
+        .map(|d| String::from_utf8_lossy(d.get(b"Subtype").unwrap().as_name().unwrap()).into())
+        .collect();
+    v.sort();
+    v
+}
+
+#[test]
+fn export_editable_writes_ink_highlight_and_freetext() {
+    let Some(mut e) = engine() else { return };
+    let mut doc = Document::new("Anmerkungen");
+    doc.pages = vec![Page::new(PageSize::A4, Background::Paper(PaperTemplate::blank())).into()];
+    let ink = stroke(
+        &[(100.0, 100.0), (200.0, 140.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    let marks = ink_core::annot::markup_strokes(
+        ink_core::annot::MarkupKind::Highlight,
+        &[[100.0, 300.0, 250.0, 314.0]],
+        Rgba::rgb(255, 230, 0),
+        "markierter Text",
+    );
+    let text = ink_core::document::TextItem::new(
+        "Grüße".into(),
+        Vec::new(),
+        14.0,
+        Rgba::BLACK,
+        120.0,
+        ink_core::geom::Point::new(100.0, 500.0),
+    );
+    let layer = doc.pages[0].active_layer_mut();
+    layer.items.push(ink);
+    layer.items.extend(marks.into_iter().map(Item::Stroke));
+    layer.items.push(Item::Text(text));
+
+    // Standard: alles eingebrannt, keine Anmerkungen (unverändert wie bisher).
+    let burnt = e.export_pdf(&doc, &ExportOptions::default()).unwrap();
+    let pdf = lopdf::Document::load_mem(&burnt).unwrap();
+    assert!(page_annots(&pdf, 1).is_empty());
+
+    let editable = e
+        .export_pdf(
+            &doc,
+            &ExportOptions {
+                editable_annots: true,
+                ..ExportOptions::default()
+            },
+        )
+        .unwrap();
+    let pdf = lopdf::Document::load_mem(&editable).unwrap();
+    let annots = page_annots(&pdf, 1);
+    assert_eq!(subtypes(&annots), ["FreeText", "Highlight", "Ink"]);
+    let hl = annots
+        .iter()
+        .find(|d| d.get(b"QuadPoints").is_ok())
+        .unwrap();
+    assert_eq!(
+        hl.get(b"Contents").unwrap().as_str().unwrap(),
+        b"markierter Text"
+    );
+    let ft = annots.iter().find(|d| d.get(b"DA").is_ok()).unwrap();
+    assert!(ft.get(b"Contents").is_ok());
+    for a in &annots {
+        assert!(a.get(b"AP").is_ok(), "jede Anmerkung hat eine Darstellung");
+    }
+    // Die Seite selbst enthält keine Handschrift mehr, pdfium liest die Anmerkungen.
+    let check = ink_pdf::pdfium()
+        .unwrap()
+        .load_pdf_from_byte_vec(editable.clone(), None)
+        .unwrap();
+    let page = check.pages().get(0).unwrap();
+    use pdfium_render::prelude::PdfPageObjectsCommon;
+    assert_eq!(page.annotations().len(), 3);
+    assert_eq!(page.objects().len(), 0, "nichts eingebrannt");
+    // Sichtbar: Darstellung wird gerendert (dunkle Pixel am Strich).
+    let img = page
+        .render_with_config(
+            &pdfium_render::prelude::PdfRenderConfig::new()
+                .scale_page_by_factor(1.0)
+                .render_annotations(true),
+        )
+        .unwrap()
+        .as_image()
+        .unwrap()
+        .to_rgba8();
+    let p = img.get_pixel(150, 120);
+    assert!(p.0[0] < 100, "Strich sichtbar: {p:?}");
+}
+
+#[test]
+fn redacted_text_is_gone_from_export() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Geheim 4711", "Offen 0815"], false).unwrap();
+    let mut doc = e
+        .load_pdf_document(original, "Akte", "Akte.pdf")
+        .unwrap()
+        .doc;
+    // Text der ersten Seite steht bei PDF-y 780 (24 pt) → App-y ≈ 40–68.
+    let r = ink_core::Rect::new(
+        ink_core::Point::new(40.0, 30.0),
+        ink_core::Point::new(400.0, 80.0),
+    );
+    let layer = doc.pages[0].active_layer_mut();
+    layer
+        .items
+        .push(Item::Stroke(ink_core::redact::redaction(r)));
+    let mut link = stroke(
+        &[(60.0, 50.0), (90.0, 50.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    link.extra_mut().set_link(Some("example.org/geheim".into()));
+    layer.items.push(link);
+    layer.items.push(stroke(
+        &[(100.0, 400.0), (300.0, 400.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        6.0,
+    ));
+
+    for editable_annots in [false, true] {
+        let bytes = e
+            .export_pdf(
+                &doc,
+                &ExportOptions {
+                    editable_annots,
+                    ..ExportOptions::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            !bytes.windows(6).any(|w| w == b"Geheim"),
+            "kein Klartext in der Datei"
+        );
+        let out = asset(bytes.clone());
+        assert_eq!(e.open(&out).unwrap().page_count(), 2);
+        let first = e.page_text(&out.id, 0).unwrap();
+        assert!(
+            !first.contains("Geheim") && !first.contains("4711"),
+            "{first}"
+        );
+        assert!(e.page_text(&out.id, 1).unwrap().contains("Offen"));
+        // Schwarz über dem Text, Handschrift bleibt sichtbar, Rest weiß.
+        assert!(dark(pixel(&mut e, &out, 0, 200.0, 55.0)));
+        assert!(dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+        assert!(!dark(pixel(&mut e, &out, 0, 200.0, 600.0)));
+        // Keine Anmerkungen (auch kein Link) auf der geschwärzten Seite.
+        let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+        assert!(page_annots(&pdf, 1).is_empty());
+    }
+
+    // Ohne Schwärzung bleibt der Text Text (Standard-Export unverändert).
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .retain(|it| !ink_core::redact::is_redaction(it));
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    assert!(e.page_text(&out.id, 0).unwrap().contains("Geheim"));
 }

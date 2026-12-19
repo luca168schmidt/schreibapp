@@ -7,6 +7,7 @@ mod buttons_ui;
 mod callout;
 mod cover;
 mod curve_edit;
+pub(crate) mod export_annots_ui;
 mod files;
 mod float_doc;
 mod gestures;
@@ -28,12 +29,14 @@ mod pdf_text;
 mod pipette;
 mod replay;
 mod quick_diagram;
+mod redact_ui;
 mod ruler;
 mod page_view;
 mod scroller;
 mod settings_ui;
 mod snap;
 mod snip;
+pub(crate) mod stamps;
 mod stickers;
 pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
@@ -725,7 +728,8 @@ impl SchreibApp {
     }
 
     /// Export als PDF oder PNG im Hintergrund.
-    pub(crate) fn export_dialog(&mut self, kind: ink_pdf::ExportKind) {
+    pub(crate) fn export_dialog(&mut self, mut kind: ink_pdf::ExportKind) {
+        export_annots_ui::apply(self, &mut kind);
         let (ext, filter) = match kind {
             ink_pdf::ExportKind::Pdf(_) => ("pdf", "PDF"),
             ink_pdf::ExportKind::Png { .. } => ("png", "PNG-Bild"),

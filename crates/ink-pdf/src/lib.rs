@@ -9,8 +9,10 @@
 mod engine;
 mod export;
 mod geom;
+mod markup_annots;
 mod notes_pdf;
 mod overlay;
+mod pdf_annots;
 mod service;
 mod svg_export;
 pub mod text;

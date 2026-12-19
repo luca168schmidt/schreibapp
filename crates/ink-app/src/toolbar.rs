@@ -694,6 +694,7 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         close = true;
         app.insert_callout(None);
     }
+    crate::app::stamps::insert_menu(app, ui, &mut close);
     if ui
         .button("Messen …")
         .on_hover_text("Länge, Fläche und Winkel messen, Maßstab der Seite kalibrieren")
@@ -814,6 +815,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                 app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                     pages: Some(pages),
                     shrink_images: app.settings.export_shrink_images,
+                    ..ink_pdf::ExportOptions::default()
                 }));
                 *close = true;
             }
@@ -840,10 +842,12 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                     app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions {
                         pages: Some(pages),
                         shrink_images: app.settings.export_shrink_images,
+                        ..ink_pdf::ExportOptions::default()
                     }));
                     *close = true;
                 }
             });
+            crate::app::export_annots_ui::mode_checkbox(app, ui);
             if ui
                 .button("Drucken …")
                 .on_hover_text("Öffnet die Notiz als PDF im Standard-PDF-Programm; dort drucken")

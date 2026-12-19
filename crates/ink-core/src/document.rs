@@ -214,6 +214,9 @@ struct ExtraData {
     /// Markierter PDF-Text (siehe `annot`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     markup: Option<crate::annot::TextMarkup>,
+    /// Schwärzung (siehe `redact`): beim Export wird die Seite als Bild eingebettet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    redact: bool,
 }
 
 impl ItemExtra {
@@ -227,9 +230,9 @@ impl ItemExtra {
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.0
-            .as_ref()
-            .is_none_or(|d| d.group.is_none() && d.link.is_none() && d.markup.is_none())
+        self.0.as_ref().is_none_or(|d| {
+            d.group.is_none() && d.link.is_none() && d.markup.is_none() && !d.redact
+        })
     }
 
     #[must_use]
@@ -260,6 +263,17 @@ impl ItemExtra {
 
     pub fn set_markup(&mut self, markup: Option<crate::annot::TextMarkup>) {
         self.0.get_or_insert_with(Box::default).markup = markup;
+        self.normalize();
+    }
+
+    /// Ist das Element eine Schwärzung?
+    #[must_use]
+    pub fn redact(&self) -> bool {
+        self.0.as_ref().is_some_and(|d| d.redact)
+    }
+
+    pub fn set_redact(&mut self, redact: bool) {
+        self.0.get_or_insert_with(Box::default).redact = redact;
         self.normalize();
     }
 

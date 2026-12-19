@@ -188,3 +188,25 @@ fn old_files_have_no_markups_and_markups_survive_saving() {
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].text, "zwei Zeilen");
 }
+
+#[test]
+fn old_files_have_no_redactions_and_redactions_survive_saving() {
+    use ink_core::redact;
+    let old = ink_format::load(&fixture("format-v3.snote")).unwrap();
+    assert!(!old.pages.iter().any(|p| redact::page_has_redaction(p)));
+
+    let mut doc = sample::handwriting(2, 5, 30);
+    let r = ink_core::Rect::new(
+        ink_core::Point::new(20.0, 30.0),
+        ink_core::Point::new(200.0, 50.0),
+    );
+    doc.pages[1]
+        .active_layer_mut()
+        .items
+        .push(Item::Stroke(redact::redaction(r)));
+    let bytes = ink_format::to_bytes(&doc, None).unwrap();
+    let (back, _) = ink_format::read_marked_from(Cursor::new(&bytes)).unwrap();
+    assert_eq!(back.pages, doc.pages);
+    assert!(!redact::page_has_redaction(&back.pages[0]));
+    assert!(redact::page_has_redaction(&back.pages[1]));
+}
