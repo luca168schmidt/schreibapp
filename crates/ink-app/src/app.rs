@@ -9,6 +9,7 @@ mod curve_edit;
 mod files;
 mod gestures;
 mod guide;
+mod image_edit;
 mod insert;
 mod laser;
 mod lasso;
@@ -375,6 +376,8 @@ pub struct SchreibApp {
     /// Geladene Sticker.
     pub(crate) stickers: stickers::StickerShelf,
     pub(crate) paper_presets: paper_presets::PaperPresets,
+    /// Bilder frei zuschneiden, drehen, Hintergrund entfernen.
+    pub(crate) image_edit: image_edit::ImageEdit,
     /// Sticker vor dem Speichern (Vorschau-Dialog offen).
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
@@ -525,6 +528,7 @@ impl SchreibApp {
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
             paper_presets: paper_presets::PaperPresets::default(),
+            image_edit: image_edit::ImageEdit::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),

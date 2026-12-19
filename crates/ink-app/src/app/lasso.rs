@@ -102,6 +102,7 @@ impl SchreibApp {
         if tool != Tool::Lasso {
             self.tab.selection = None;
             self.crop_mode = false;
+            self.disarm_free_crop();
         }
         if self.settings.tool != tool {
             self.settings.tool = tool;
@@ -231,6 +232,22 @@ impl SchreibApp {
                 return;
             }
             self.crop_mode = false;
+        }
+
+        // Bild frei zuschneiden: das Lasso wird immer gezeichnet.
+        if self.free_crop_armed() {
+            self.tab.selection = None;
+            if let Some((page, pt)) = self.tab.camera.hit_page(canvas, slots, screen) {
+                self.lasso = Some(LassoInput {
+                    source,
+                    pointer_id,
+                    state: LassoState::Drawing {
+                        page,
+                        points: vec![pt],
+                    },
+                });
+            }
+            return;
         }
 
         if self.settings.lasso_space {
@@ -555,6 +572,9 @@ impl SchreibApp {
         };
         match input.state {
             LassoState::Drawing { page, points } => {
+                if self.finish_free_crop(page, &points) {
+                    return;
+                }
                 let Some(p) = self.tab.doc.pages.get(page) else {
                     return;
                 };

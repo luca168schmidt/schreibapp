@@ -1106,6 +1106,7 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 app.reset_crop();
             }
+            app.image_edit_ui(ui);
         }
     }
     if app.clipboard_len() > 0
