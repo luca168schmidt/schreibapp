@@ -30,6 +30,7 @@ pub mod selection;
 pub mod shapes;
 pub mod smoothing;
 pub mod stroke;
+pub mod svg;
 pub mod templates;
 pub mod tessellate;
 pub mod tip;

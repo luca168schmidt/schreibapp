@@ -428,6 +428,7 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
         });
     });
+    app.markup_pages_ui(ui);
     let count = app.stickers.list.as_ref().map_or(0, Vec::len);
     if count == 0 {
         ui.weak(
@@ -503,7 +504,7 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
         app.delete_sticker(i);
     }
     if let Some(i) = insert {
-        app.insert_sticker(i);
+        app.insert_sticker_on_pages(i);
         ui.close();
     }
 }
@@ -869,6 +870,23 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
                 });
                 *close = true;
             }
+            if ui
+                .button("Seite als SVG")
+                .on_hover_text("Vektorgrafik (Striche, Formen, Text; Bilder und PDF eingebettet)")
+                .clicked()
+            {
+                app.export_dialog(ink_pdf::ExportKind::Svg {
+                    page: cur,
+                    items: None,
+                });
+                *close = true;
+            }
+            if let Some(kind) = app.selection_svg_export()
+                && ui.button("Auswahl als SVG").clicked()
+            {
+                app.export_dialog(kind);
+                *close = true;
+            }
         });
     });
 }
@@ -1082,6 +1100,7 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.tape_selection();
         }
         crate::pen_lines::tidy_button(app, ui);
+        app.quick_diagram_ui(ui);
         if icon_button(ui, Icon::Trash, false)
             .on_hover_text("Löschen (Entf)")
             .clicked()
@@ -1108,6 +1127,7 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 app.reset_crop();
             }
+            app.image_edit_ui(ui);
         }
     }
     if app.clipboard_len() > 0

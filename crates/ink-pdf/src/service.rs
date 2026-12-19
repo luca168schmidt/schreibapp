@@ -162,6 +162,11 @@ pub enum ExportKind {
     Pdf(ExportOptions),
     Png { page: usize, dpi: f32 },
     Jpg { page: usize, dpi: f32, quality: u8 },
+    /// Seite als SVG; mit `items` nur diese Elemente (Auswahl).
+    Svg {
+        page: usize,
+        items: Option<Vec<ink_core::id::ItemId>>,
+    },
 }
 
 enum Cmd {
@@ -379,6 +384,9 @@ fn handle(engine: &mut Engine, cmd: Cmd, emit: &dyn Fn(ServiceEvent)) {
                     ExportKind::Png { page, dpi } => engine.export_png(&doc, *page, *dpi)?,
                     ExportKind::Jpg { page, dpi, quality } => {
                         engine.export_jpg(&doc, *page, *dpi, *quality)?
+                    }
+                    ExportKind::Svg { page, items } => {
+                        engine.export_svg(&doc, *page, items.as_deref())?
                     }
                 };
                 write_atomic(&path, &bytes)?;

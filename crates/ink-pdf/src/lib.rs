@@ -12,6 +12,7 @@ mod geom;
 mod notes_pdf;
 mod overlay;
 mod service;
+mod svg_export;
 pub mod text;
 
 pub use engine::{Engine, PdfInfo, PixelRegion, SearchHit};

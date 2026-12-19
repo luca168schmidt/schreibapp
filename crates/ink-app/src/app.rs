@@ -11,19 +11,23 @@ mod files;
 mod float_doc;
 mod gestures;
 mod guide;
+mod image_edit;
 mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod markup_pages;
 mod measure;
 mod menus;
 mod palette;
 mod palette_file;
+mod paper_presets;
 mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
 mod pipette;
 mod replay;
+mod quick_diagram;
 mod ruler;
 mod page_view;
 mod scroller;
@@ -31,6 +35,7 @@ mod settings_ui;
 mod snap;
 mod snip;
 mod stickers;
+pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
 pub(crate) mod text;
@@ -391,6 +396,11 @@ pub struct SchreibApp {
     pub(crate) settings_dialog: Option<settings_ui::SettingsDialog>,
     /// Geladene Sticker.
     pub(crate) stickers: stickers::StickerShelf,
+    pub(crate) paper_presets: paper_presets::PaperPresets,
+    /// Bilder frei zuschneiden, drehen, Hintergrund entfernen.
+    pub(crate) image_edit: image_edit::ImageEdit,
+    /// Seitenbereich der Sticker-Ablage (auf mehrere Seiten einfügen).
+    pub(crate) markup_pages: markup_pages::MarkupPages,
     /// Sticker vor dem Speichern (Vorschau-Dialog offen).
     pub(crate) sticker_draft: Option<stickers::StickerDraft>,
     /// Laserpointer-Spuren.
@@ -545,6 +555,9 @@ impl SchreibApp {
             title_theme: None,
             settings_dialog: None,
             stickers: stickers::StickerShelf::default(),
+            paper_presets: paper_presets::PaperPresets::default(),
+            image_edit: image_edit::ImageEdit::default(),
+            markup_pages: markup_pages::MarkupPages::default(),
             sticker_draft: None,
             laser: laser::Laser::default(),
             pdf_text: pdf_text::PdfTextState::default(),
@@ -717,11 +730,16 @@ impl SchreibApp {
             ink_pdf::ExportKind::Pdf(_) => ("pdf", "PDF"),
             ink_pdf::ExportKind::Png { .. } => ("png", "PNG-Bild"),
             ink_pdf::ExportKind::Jpg { .. } => ("jpg", "JPG-Bild"),
+            ink_pdf::ExportKind::Svg { .. } => ("svg", "SVG-Grafik"),
         };
         let suffix = match &kind {
             ink_pdf::ExportKind::Png { page, .. } | ink_pdf::ExportKind::Jpg { page, .. } => {
                 format!(" – Seite {}", page + 1)
             }
+            ink_pdf::ExportKind::Svg { page, items } => match items {
+                Some(_) => format!(" – Auswahl Seite {}", page + 1),
+                None => format!(" – Seite {}", page + 1),
+            },
             ink_pdf::ExportKind::Pdf(_) => String::new(),
         };
         let Some(mut path) = self

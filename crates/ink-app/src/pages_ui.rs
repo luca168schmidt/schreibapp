@@ -634,7 +634,10 @@ fn spacing_choices(kind: PaperKind) -> &'static [f32] {
         PaperKind::Lined | PaperKind::Cornell => &[6.0, 7.0, 8.0, 9.0, 10.0],
         PaperKind::Grid | PaperKind::Dotted => &[4.0, 5.0, 6.0, 7.0, 8.0, 10.0],
         PaperKind::Music => &[1.5, 1.75, 2.0, 2.5, 3.0],
-        PaperKind::Blank | PaperKind::Millimeter => &[],
+        PaperKind::Hexagonal => &[3.0, 4.0, 5.0, 6.0, 8.0, 10.0],
+        PaperKind::Isometric => &[4.0, 5.0, 6.0, 8.0, 10.0],
+        PaperKind::Logarithmic => &[3.0, 4.0, 5.0, 6.0],
+        PaperKind::Blank | PaperKind::Millimeter | PaperKind::Smith => &[],
     }
 }
 
@@ -777,6 +780,10 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 ui.horizontal(|ui| {
                     ui.label(if tpl.kind == PaperKind::Music {
                         "Linienabstand"
+                    } else if tpl.kind == PaperKind::Hexagonal {
+                        "Kantenlänge"
+                    } else if tpl.kind == PaperKind::Logarithmic {
+                        "Abstand (Dekade = 10×)"
                     } else {
                         "Abstand"
                     });
@@ -828,6 +835,13 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     }
                 }
             });
+            match app.paper_presets_ui(ui, &tpl) {
+                Some(crate::app::PaperChange::Apply(t)) => set_template(app, t),
+                Some(crate::app::PaperChange::Preview(t)) => {
+                    app.preview_background(&targets(app), &t);
+                }
+                None => {}
+            }
             ui.collapsing("Eigene Farbe …", |ui| {
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut app.color_edit_lines, false, "Papier");
