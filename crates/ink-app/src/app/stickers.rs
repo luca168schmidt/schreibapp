@@ -33,7 +33,7 @@ pub(crate) struct StickerDraft {
 }
 
 /// Bilddaten der Bilder unter `items` (jedes Bild einmal).
-fn assets_for(items: &[Item], doc: &Document) -> Vec<Asset> {
+pub(crate) fn assets_for(items: &[Item], doc: &Document) -> Vec<Asset> {
     let mut out: Vec<Asset> = Vec::new();
     for it in items {
         if let Item::Image(img) = it
@@ -89,7 +89,7 @@ pub(crate) fn build_document(items: &[Item], assets: &[Asset]) -> Option<Documen
     Some(doc)
 }
 
-fn from_document(path: PathBuf, doc: Document) -> Option<Sticker> {
+pub(crate) fn from_document(path: PathBuf, doc: Document) -> Option<Sticker> {
     let page = doc.pages.first()?;
     let items: Vec<Item> = page.visible_items().cloned().collect();
     if items.is_empty() {
