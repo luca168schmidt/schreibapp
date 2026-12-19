@@ -25,6 +25,7 @@ pub mod mesh_cache;
 pub mod outline;
 pub mod pages;
 pub mod paper;
+pub mod redact;
 pub mod scribble;
 pub mod selection;
 pub mod shapes;

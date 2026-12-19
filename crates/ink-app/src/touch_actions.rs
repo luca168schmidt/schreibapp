@@ -34,6 +34,7 @@ pub enum MenuItem {
     Measure,
     Callout,
     Stamp,
+    Redact,
     // Seite
     PageBefore,
     PageAfter,
@@ -61,6 +62,7 @@ pub enum MenuItem {
     Sticker,
     Link,
     Signature,
+    RedactSelection,
 }
 
 /// Höchstens so viele Symbole in der Symbolzeile.
@@ -69,7 +71,7 @@ pub const MAX_QUICK: usize = 5;
 pub const MAX_ROWS: usize = 6;
 
 impl MenuItem {
-    pub const ALL: [Self; 38] = [
+    pub const ALL: [Self; 40] = [
         Self::Paste,
         Self::Image,
         Self::Text,
@@ -83,6 +85,7 @@ impl MenuItem {
         Self::Measure,
         Self::Callout,
         Self::Stamp,
+        Self::Redact,
         Self::PageBefore,
         Self::PageAfter,
         Self::PageDuplicate,
@@ -108,6 +111,7 @@ impl MenuItem {
         Self::Sticker,
         Self::Link,
         Self::Signature,
+        Self::RedactSelection,
     ];
 
     pub const fn context(self) -> MenuContext {
@@ -124,7 +128,8 @@ impl MenuItem {
             | Self::Snip
             | Self::Measure
             | Self::Callout
-            | Self::Stamp => MenuContext::Empty,
+            | Self::Stamp
+            | Self::Redact => MenuContext::Empty,
             Self::PageBefore
             | Self::PageAfter
             | Self::PageDuplicate
@@ -149,7 +154,8 @@ impl MenuItem {
             | Self::Group
             | Self::Sticker
             | Self::Link
-            | Self::Signature => MenuContext::Selection,
+            | Self::Signature
+            | Self::RedactSelection => MenuContext::Selection,
         }
     }
 
@@ -168,6 +174,7 @@ impl MenuItem {
             Self::Measure => "Messen (Länge, Fläche, Winkel)",
             Self::Callout => "Legende hier einfügen",
             Self::Stamp => "Stempel/Unterschrift hier einfügen",
+            Self::Redact => "Bereich schwärzen",
             Self::PageBefore => "Neue Seite davor",
             Self::PageAfter => "Neue Seite danach",
             Self::PageDuplicate => "Seite duplizieren",
@@ -193,6 +200,7 @@ impl MenuItem {
             Self::Sticker => "Als Sticker speichern",
             Self::Link => "Link …",
             Self::Signature => "Als Unterschrift speichern",
+            Self::RedactSelection => "Schwärzen",
         }
     }
 
@@ -305,11 +313,12 @@ mod tests {
             MenuItem::Measure,
             MenuItem::Callout,
             MenuItem::Stamp,
+            MenuItem::Redact,
         ] {
             assert!(empty.contains(&i), "{i:?}");
         }
         assert_eq!(ctx_of(MenuContext::Page).len(), 12);
-        assert_eq!(ctx_of(MenuContext::Selection).len(), 13);
+        assert_eq!(ctx_of(MenuContext::Selection).len(), 14);
         // Jede Aktion genau einmal und mit eigenem Namen.
         let mut keys: Vec<String> = MenuItem::ALL.iter().map(|i| i.key()).collect();
         keys.sort();
@@ -331,10 +340,15 @@ mod tests {
             ]
         );
         assert_eq!(l.rows.len(), MAX_ROWS - 1);
-        assert_eq!(l.rows.len() + l.more.len(), 8);
+        assert_eq!(l.rows.len() + l.more.len(), 9);
         assert!(l.more.contains(&MenuItem::Link));
         // Ausgeblendete fehlen; passt alles in die Zeilen, gibt es kein „Mehr“.
-        let hidden = [MenuItem::Link, MenuItem::Sticker, MenuItem::Signature];
+        let hidden = [
+            MenuItem::Link,
+            MenuItem::Sticker,
+            MenuItem::Signature,
+            MenuItem::RedactSelection,
+        ];
         let l = layout(MenuContext::Selection, &default_quick(), &hidden);
         assert!(l.more.is_empty());
         assert!(!l.rows.contains(&MenuItem::Link));

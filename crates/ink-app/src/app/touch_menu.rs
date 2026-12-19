@@ -582,6 +582,18 @@ fn paint_icon(painter: &egui::Painter, r: Rect, icon: MenuIcon, color: Color32) 
             painter.rect_stroke(plate, w * 0.03, s, egui::StrokeKind::Middle);
             line(&[c + vec2(-w * 0.36, w * 0.36), c + vec2(w * 0.36, w * 0.36)]);
         }
+        MenuItem::Redact | MenuItem::RedactSelection => {
+            // Schwarzer Balken über Textzeilen.
+            for (dy, len) in [(-0.26, 0.7), (0.0, 0.7), (0.26, 0.5)] {
+                let y = c.y + w * dy;
+                line(&[pos2(c.x - w * 0.35, y), pos2(c.x - w * 0.35 + w * len, y)]);
+            }
+            let bar = Rect::from_min_size(
+                pos2(c.x - w * 0.38, c.y - w * 0.08),
+                vec2(w * 0.76, w * 0.16),
+            );
+            painter.rect_filled(bar, 1.0, color);
+        }
         MenuItem::Signature => {
             // Geschwungene Unterschrift über einer Linie.
             let pts: Vec<Pos2> = (0..=16)
@@ -1283,6 +1295,8 @@ impl SchreibApp {
             MenuItem::Group => self.toggle_selection_group(),
             MenuItem::Sticker => self.save_selection_as_sticker(),
             MenuItem::Signature => self.save_selection_as_signature(),
+            MenuItem::RedactSelection => self.redact_selection(),
+            MenuItem::Redact => self.insert_redaction(page),
             MenuItem::Paste => self.paste_clipboard(),
             MenuItem::Image => self.insert_image_dialog_at(Some(at)),
             MenuItem::Text => {

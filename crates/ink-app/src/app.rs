@@ -22,6 +22,7 @@ mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
 mod pipette;
+mod redact_ui;
 mod ruler;
 mod settings_ui;
 mod snap;

@@ -890,3 +890,76 @@ fn export_editable_writes_ink_highlight_and_freetext() {
     let p = img.get_pixel(150, 120);
     assert!(p.0[0] < 100, "Strich sichtbar: {p:?}");
 }
+
+#[test]
+fn redacted_text_is_gone_from_export() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Geheim 4711", "Offen 0815"], false).unwrap();
+    let mut doc = e
+        .load_pdf_document(original, "Akte", "Akte.pdf")
+        .unwrap()
+        .doc;
+    // Text der ersten Seite steht bei PDF-y 780 (24 pt) → App-y ≈ 40–68.
+    let r = ink_core::Rect::new(
+        ink_core::Point::new(40.0, 30.0),
+        ink_core::Point::new(400.0, 80.0),
+    );
+    let layer = doc.pages[0].active_layer_mut();
+    layer
+        .items
+        .push(Item::Stroke(ink_core::redact::redaction(r)));
+    let mut link = stroke(
+        &[(60.0, 50.0), (90.0, 50.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        2.0,
+    );
+    link.extra_mut().set_link(Some("example.org/geheim".into()));
+    layer.items.push(link);
+    layer.items.push(stroke(
+        &[(100.0, 400.0), (300.0, 400.0)],
+        PenKind::Ballpoint,
+        Rgba::BLACK,
+        6.0,
+    ));
+
+    for editable_annots in [false, true] {
+        let bytes = e
+            .export_pdf(
+                &doc,
+                &ExportOptions {
+                    editable_annots,
+                    ..ExportOptions::default()
+                },
+            )
+            .unwrap();
+        assert!(
+            !bytes.windows(6).any(|w| w == b"Geheim"),
+            "kein Klartext in der Datei"
+        );
+        let out = asset(bytes.clone());
+        assert_eq!(e.open(&out).unwrap().page_count(), 2);
+        let first = e.page_text(&out.id, 0).unwrap();
+        assert!(
+            !first.contains("Geheim") && !first.contains("4711"),
+            "{first}"
+        );
+        assert!(e.page_text(&out.id, 1).unwrap().contains("Offen"));
+        // Schwarz über dem Text, Handschrift bleibt sichtbar, Rest weiß.
+        assert!(dark(pixel(&mut e, &out, 0, 200.0, 55.0)));
+        assert!(dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+        assert!(!dark(pixel(&mut e, &out, 0, 200.0, 600.0)));
+        // Keine Anmerkungen (auch kein Link) auf der geschwärzten Seite.
+        let pdf = lopdf::Document::load_mem(&bytes).unwrap();
+        assert!(page_annots(&pdf, 1).is_empty());
+    }
+
+    // Ohne Schwärzung bleibt der Text Text (Standard-Export unverändert).
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .retain(|it| !ink_core::redact::is_redaction(it));
+    let out = asset(e.export_pdf(&doc, &ExportOptions::default()).unwrap());
+    e.open(&out).unwrap();
+    assert!(e.page_text(&out.id, 0).unwrap().contains("Geheim"));
+}

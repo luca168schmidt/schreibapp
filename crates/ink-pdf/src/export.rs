@@ -31,6 +31,9 @@ pub struct ExportOptions {
 /// Zielauflösung beim Verkleinern von Bildern im Export.
 const SHRINK_DPI: f32 = 150.0;
 
+/// Auflösung, mit der geschwärzte Seiten als Bild eingebettet werden.
+const REDACT_DPI: f32 = 200.0;
+
 /// Erlaubte Abweichung des PDF-Umrisses vom Strich in Punkt.
 const OUTLINE_TOLERANCE: f32 = 0.1;
 
@@ -46,13 +49,38 @@ fn pts(v: f32) -> PdfPoints {
 
 impl Engine {
     /// Exportiert das Dokument als PDF und gibt die Bytes zurück.
+    /// Seiten mit Schwärzung werden nur als Bild eingebettet (siehe `ink_core::redact`).
     pub fn export_pdf(&mut self, doc: &Document, opts: &ExportOptions) -> Result<Vec<u8>> {
+        self.export_pdf_with(doc, opts, true)
+    }
+
+    /// Wie [`Self::export_pdf`]; `redact = false` bettet geschwärzte Seiten
+    /// normal ein (nur für das Rendern als Bild, nie für Dateien).
+    fn export_pdf_with(
+        &mut self,
+        doc: &Document,
+        opts: &ExportOptions,
+        redact: bool,
+    ) -> Result<Vec<u8>> {
         let indices: Vec<usize> = match &opts.pages {
             Some(v) => v.iter().copied().filter(|&i| i < doc.pages.len()).collect(),
             None => (0..doc.pages.len()).collect(),
         };
-        let (pdf, geoms) =
-            self.build_export_geoms(doc, &indices, opts.shrink_images, opts.editable_annots)?;
+        // Geschwärzte Seiten vorab als Bild rendern; das Original kommt nie in die Ausgabe.
+        let mut raster = Vec::new();
+        if redact {
+            for &i in &indices {
+                if ink_core::redact::page_has_redaction(&doc.pages[i]) {
+                    raster.push((i, self.redacted_page_jpeg(doc, i)?));
+                }
+            }
+        }
+        let build = BuildOpts {
+            shrink_images: opts.shrink_images,
+            editable_annots: opts.editable_annots,
+            raster: &raster,
+        };
+        let (pdf, geoms) = self.build_export_geoms(doc, &indices, &build)?;
         let bytes = pdf.save_to_bytes()?;
         drop(pdf);
         // Verlinkte Elemente: echte Link-Anmerkungen über dem Element.
@@ -63,7 +91,23 @@ impl Engine {
                 list.extend(more);
             }
         }
+        // Geschwärzte Seiten bekommen keine Anmerkungen (nichts darf durchscheinen).
+        for (list, i) in annots.iter_mut().zip(&indices) {
+            if raster.iter().any(|(r, _)| r == i) {
+                list.clear();
+            }
+        }
         crate::pdf_annots::add_annotations(bytes, &annots)
+    }
+
+    /// Seite `i` wie im Export (mit schwarzen Flächen) als JPEG mit [`REDACT_DPI`].
+    fn redacted_page_jpeg(&mut self, doc: &Document, i: usize) -> Result<Vec<u8>> {
+        let rgb = self.render_page(doc, i, REDACT_DPI / 72.0)?.to_rgb8();
+        let mut jpg = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, 90);
+        rgb.write_with_encoder(enc)
+            .map_err(|e| PdfError::Image(e.to_string()))?;
+        Ok(jpg)
     }
 
     /// Baut die Export-PDF der Seiten `indices` (noch nicht gespeichert).
@@ -73,9 +117,11 @@ impl Engine {
         indices: &[usize],
         shrink_images: bool,
     ) -> Result<PdfDocument<'static>> {
-        Ok(self
-            .build_export_geoms(doc, indices, shrink_images, false)?
-            .0)
+        let opts = BuildOpts {
+            shrink_images,
+            ..BuildOpts::default()
+        };
+        Ok(self.build_export_geoms(doc, indices, &opts)?.0)
     }
 
     /// Wie [`Self::build_export`], dazu die Lage jeder exportierten Seite.
@@ -83,9 +129,9 @@ impl Engine {
         &mut self,
         doc: &Document,
         indices: &[usize],
-        shrink_images: bool,
-        editable_annots: bool,
+        opts: &BuildOpts<'_>,
     ) -> Result<(PdfDocument<'static>, Vec<PageGeom>)> {
+        let raster_of = |i: usize| opts.raster.iter().find(|(r, _)| *r == i).map(|(_, j)| j);
         let indices: Vec<usize> = indices
             .iter()
             .copied()
@@ -93,6 +139,9 @@ impl Engine {
             .collect();
         // Benötigte PDFs öffnen.
         for i in &indices {
+            if raster_of(*i).is_some() {
+                continue;
+            }
             if let Some((id, _)) = doc.pages[*i].background.pdf() {
                 let asset = doc.assets.get(id).ok_or(PdfError::MissingAsset)?;
                 self.open(asset)?;
@@ -117,6 +166,24 @@ impl Engine {
         };
         for &i in &indices {
             let page = &doc.pages[i];
+            if let Some(jpg) = raster_of(i) {
+                // Geschwärzt: neue Seite, nur das Bild.
+                let (w, h) = page.size.dimensions();
+                let mut target = out
+                    .pages_mut()
+                    .create_page_at_end(PdfPagePaperSize::Custom(pts(w), pts(h)))?;
+                target
+                    .set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+                let mut obj = PdfPageImageObject::new_from_jpeg_reader(
+                    &out,
+                    std::io::Cursor::new(jpg.clone()),
+                )?;
+                obj.transform(w, 0.0, 0.0, h, 0.0, 0.0)?;
+                target.objects_mut().add_image_object(obj)?;
+                target.regenerate_content()?;
+                geoms.push(PageGeom::unrotated(w, h));
+                continue;
+            }
             let dest = out.pages().len();
             let mut target = match page.background.pdf() {
                 Some((id, src_page)) => {
@@ -139,11 +206,11 @@ impl Engine {
                 let (w, h) = page.size.dimensions();
                 PageGeom::unrotated(w, h)
             };
-            let opts = PageOpts {
-                shrink_images,
-                editable_annots,
+            let page_opts = PageOpts {
+                shrink_images: opts.shrink_images,
+                editable_annots: opts.editable_annots,
             };
-            write_page(&out, &mut target, doc, page, font, &geom, opts)?;
+            write_page(&out, &mut target, doc, page, font, &geom, page_opts)?;
             target.regenerate_content()?;
             geoms.push(geom);
         }
@@ -238,12 +305,13 @@ impl Engine {
         page_index: usize,
         scale: f32,
     ) -> Result<image::DynamicImage> {
-        let bytes = self.export_pdf(
+        let bytes = self.export_pdf_with(
             doc,
             &ExportOptions {
                 pages: Some(vec![page_index]),
                 ..ExportOptions::default()
             },
+            false,
         )?;
         let pdf = self
             .pdfium()
@@ -256,6 +324,15 @@ impl Engine {
             .render_annotations(true);
         Ok(page.render_with_config(&config)?.as_image()?)
     }
+}
+
+/// Einstellungen für den Aufbau der Export-PDF.
+#[derive(Debug, Clone, Copy, Default)]
+struct BuildOpts<'r> {
+    shrink_images: bool,
+    editable_annots: bool,
+    /// Seiten (Index im Dokument), die nur als JPEG eingebettet werden.
+    raster: &'r [(usize, Vec<u8>)],
 }
 
 /// Einstellungen für [`write_page`].
