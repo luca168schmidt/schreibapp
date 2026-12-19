@@ -44,6 +44,7 @@ impl SchreibApp {
         match hit {
             Some(id) => {
                 self.revealed_tapes.insert(id);
+                self.cover_revealed(page_idx, id);
                 true
             }
             None => false,
@@ -53,11 +54,13 @@ impl SchreibApp {
     /// Lernmodus: alle Klebebänder wieder zudecken.
     pub(crate) fn cover_all_tapes(&mut self) {
         self.revealed_tapes.clear();
+        self.clear_cover_pending();
         self.set_status("Alle Klebebänder zugedeckt", false);
     }
 
     /// Alle Klebebänder der aktuellen Notiz aufdecken.
     pub(crate) fn reveal_all_tapes(&mut self) {
+        self.clear_cover_pending();
         for page in &self.tab.doc.pages {
             for it in page.visible_items() {
                 if let Item::Text(t) = it
@@ -113,6 +116,19 @@ impl SchreibApp {
             }
             if ui.button("Alle aufdecken").clicked() {
                 self.reveal_all_tapes();
+                close = true;
+            }
+            ui.separator();
+            if self.cover_menu_items(ui) {
+                close = true;
+            }
+            ui.separator();
+            if ui
+                .button("Strich-Replay dieser Seite")
+                .on_hover_text("Seite Strich für Strich nachspielen")
+                .clicked()
+            {
+                self.start_replay();
                 close = true;
             }
         });

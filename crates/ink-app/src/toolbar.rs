@@ -191,7 +191,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
         let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
-        if selecting || !matches!(app.settings.tool, Tool::Eraser | Tool::Laser | Tool::PdfText) {
+        if selecting || !matches!(
+            app.settings.tool,
+            Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
+        ) {
             color_row(app, ui);
         }
         if selecting {
@@ -699,6 +702,19 @@ fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if !app.measure_active() {
             app.toggle_measure();
         }
+    }
+    let zoom_label = if app.zoom_box_active() {
+        "Zoom-Box schließen"
+    } else {
+        "Zoom-Box"
+    };
+    if ui
+        .button(zoom_label)
+        .on_hover_text("Vergrößerte Schreibzone unten, die beim Schreiben weiterwandert")
+        .clicked()
+    {
+        close = true;
+        app.toggle_zoom_box();
     }
     if ui
         .add(

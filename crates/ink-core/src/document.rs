@@ -756,6 +756,9 @@ pub struct Document {
     /// Eingebettete Dateien (PDFs); werden separat gespeichert.
     #[serde(skip)]
     pub assets: crate::asset::AssetTable,
+    /// Lernstatistik (Klebeband richtig/falsch). Fehlt in älteren Dateien.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub learn: Option<crate::learn::LearnStats>,
 }
 
 impl Default for Document {
@@ -773,6 +776,7 @@ impl Document {
             title: title.into(),
             pages: vec![Page::default().into()],
             assets: crate::asset::AssetTable::new(),
+            learn: None,
         }
     }
 

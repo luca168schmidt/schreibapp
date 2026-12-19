@@ -5,6 +5,7 @@ mod annot_list;
 mod barrel;
 mod buttons_ui;
 mod callout;
+mod cover;
 mod curve_edit;
 mod files;
 mod float_doc;
@@ -22,6 +23,7 @@ mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
 mod pdf_text;
 mod pipette;
+mod replay;
 mod ruler;
 mod page_view;
 mod scroller;
@@ -37,6 +39,7 @@ mod timer;
 mod toolbar_profile_ui;
 mod touch;
 mod touch_menu;
+mod zoom_box;
 
 use crate::canvas::{self, Camera, PageSlot};
 use crate::settings::{PreviewMode, Settings, Tool};
@@ -360,6 +363,12 @@ pub struct SchreibApp {
     pub(crate) export_range: String,
     /// Aufgedeckte Klebebänder (nicht gespeichert).
     pub(crate) revealed_tapes: std::collections::HashSet<ink_core::ItemId>,
+    /// Abdeckstift und Richtig/Falsch-Abfrage.
+    pub(crate) cover: cover::CoverState,
+    /// Laufendes Strich-Replay (nur Ansicht).
+    pub(crate) replay: Option<replay::Replay>,
+    /// Zoom-Box (vergrößerte Schreibzone unten).
+    pub(crate) zoom_box: Option<zoom_box::ZoomBox>,
     pub(crate) timer: Option<timer::ExamTimer>,
     pub(crate) timer_custom_min: u32,
     /// Seitenleiste zeigt nur Seiten mit dieser Markierung.
@@ -520,6 +529,9 @@ impl SchreibApp {
             folder_backup: None,
             export_range: String::new(),
             revealed_tapes: std::collections::HashSet::new(),
+            cover: cover::CoverState::default(),
+            replay: None,
+            zoom_box: None,
             timer: None,
             timer_custom_min: 20,
             page_filter: None,
@@ -1527,7 +1539,7 @@ impl SchreibApp {
     }
 
     fn units_per_screen_pt(&self) -> f32 {
-        1.0 / self.tab.camera.zoom.max(f32::EPSILON)
+        1.0 / (self.tab.camera.zoom * self.zoom_writing_factor()).max(f32::EPSILON)
     }
 
     fn begin_stroke(
@@ -1878,8 +1890,14 @@ impl SchreibApp {
             canvas_rect.max.y * ppp,
         ]);
         pen.set_capture_rect(capture);
-        // Die Leiste des Messwerkzeugs und der Seitenschieber liegen ebenfalls über der Fläche.
-        let mut holes = if menu_open || self.measure_active() || self.view_overlays_shown(ctx) {
+        // Messleiste, Seitenschieber, Abdeck-/Replay-Leisten und Zoom-Box liegen ebenfalls über der Fläche.
+        let mut holes = if menu_open
+            || self.measure_active()
+            || self.view_overlays_shown(ctx)
+            || self.cover_floating()
+            || self.replay_active()
+            || self.zoom_box_active()
+        {
             menus::capture_holes(menus::floating_layers(ctx), canvas_rect, ppp)
         } else {
             Vec::new()
@@ -1922,6 +1940,35 @@ impl SchreibApp {
                             continue;
                         }
                     }
+                    // Während des Replays wird nicht geschrieben.
+                    if self.replay_active() {
+                        continue;
+                    }
+                    match self.zoom_down(
+                        canvas_rect,
+                        slots,
+                        screen,
+                        InputSource::NativePen,
+                        u64::from(s.pointer_id),
+                    ) {
+                        zoom_box::ZoomDown::Outside => {}
+                        zoom_box::ZoomDown::Ignored => continue,
+                        zoom_box::ZoomDown::Write(page, pt) => {
+                            if self.wants_erase(s.eraser) {
+                                self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                            } else {
+                                let p = to_stroke_point(pt, &s, 0);
+                                self.begin_stroke(
+                                    page,
+                                    InputSource::NativePen,
+                                    s.pointer_id,
+                                    s.time_ms,
+                                    p,
+                                );
+                            }
+                            continue;
+                        }
+                    }
                     // Nur das Aufsetzen entscheidet über die Seitentaste.
                     let by_barrel = self.barrel.down(
                         s.pointer_id,
@@ -1955,6 +2002,18 @@ impl SchreibApp {
                     if !s.eraser
                         && self.settings.tool != Tool::Lasso
                         && self.tap_tape(canvas_rect, slots, screen)
+                    {
+                        continue;
+                    }
+                    if !s.eraser
+                        && self.settings.tool == Tool::Cover
+                        && self.cover_down(
+                            canvas_rect,
+                            slots,
+                            screen,
+                            InputSource::NativePen,
+                            u64::from(s.pointer_id),
+                        )
                     {
                         continue;
                     }
@@ -2026,6 +2085,22 @@ impl SchreibApp {
                         }
                         continue;
                     }
+                    if self.zoom_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
+                        if s.phase == PenPhase::Move {
+                            self.zoom_drag_move(canvas_rect, slots, screen);
+                        } else {
+                            self.zoom_drag_up();
+                        }
+                        continue;
+                    }
+                    if self.cover_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
+                        if s.phase == PenPhase::Move {
+                            self.cover_move(canvas_rect, slots, screen);
+                        } else {
+                            self.cover_up();
+                        }
+                        continue;
+                    }
                     if self.ruler_dragging(InputSource::NativePen, u64::from(s.pointer_id)) {
                         if s.phase == PenPhase::Move {
                             self.ruler_move(canvas_rect, screen);
@@ -2061,14 +2136,22 @@ impl SchreibApp {
                         && e.source == InputSource::NativePen
                         && e.pointer_id == s.pointer_id
                     {
-                        if let Some(slot) = slots.get(e.page) {
-                            let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
-                            if s.phase != PenPhase::Cancel {
-                                self.erase_to(pt);
-                            }
+                        // In der Zoom-Box über deren Rahmen umrechnen.
+                        let zoomed = self.zoom_point(
+                            InputSource::NativePen,
+                            u64::from(s.pointer_id),
+                            screen,
+                        );
+                        if let Some(pt) = zoomed.or_else(|| {
+                            let slot = slots.get(e.page)?;
+                            Some(self.tab.camera.page_point(canvas_rect, slot, screen))
+                        }) && s.phase != PenPhase::Cancel
+                        {
+                            self.erase_to(pt);
                         }
                         if s.phase != PenPhase::Move {
                             self.end_erase();
+                            self.zoom_end_writing();
                         }
                         continue;
                     }
@@ -2076,15 +2159,19 @@ impl SchreibApp {
                     if a.source != InputSource::NativePen || a.pointer_id != s.pointer_id {
                         continue;
                     }
+                    let zoomed =
+                        self.zoom_point(InputSource::NativePen, u64::from(s.pointer_id), screen);
                     if s.phase == PenPhase::Move
-                        && let Some(slot) = slots.get(a.page)
+                        && let Some(pt) = zoomed.or_else(|| {
+                            let slot = slots.get(a.page)?;
+                            Some(self.tab.camera.page_point(canvas_rect, slot, screen))
+                        })
                     {
-                        let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
                         let p = to_stroke_point(pt, &s, s.time_ms.wrapping_sub(a.start_ms));
                         self.extend_stroke(p);
                     }
                     if s.phase != PenPhase::Move {
-                        self.commit_stroke();
+                        self.zoom_commit_stroke();
                     }
                 }
                 PenPhase::Hover => {
@@ -2184,6 +2271,7 @@ impl SchreibApp {
                 } => {
                     if pressed {
                         if blocked
+                            || self.replay_active()
                             || self.touch_active
                             || self.active.is_some()
                             || self.erasing.is_some()
@@ -2195,6 +2283,19 @@ impl SchreibApp {
                         if self.picking_color {
                             self.pick_color_at(canvas_rect, slots, pos);
                             continue;
+                        }
+                        match self.zoom_down(canvas_rect, slots, pos, InputSource::Pointer, 0) {
+                            zoom_box::ZoomDown::Outside => {}
+                            zoom_box::ZoomDown::Ignored => continue,
+                            zoom_box::ZoomDown::Write(page, pt) => {
+                                if self.wants_erase(false) {
+                                    self.begin_erase(page, InputSource::Pointer, 0, pt);
+                                } else {
+                                    let p = StrokePoint::new(pt.x, pt.y, 1.0);
+                                    self.begin_stroke(page, InputSource::Pointer, 0, 0, p);
+                                }
+                                continue;
+                            }
                         }
                         if self.floating_selection_down(
                             canvas_rect,
@@ -2208,6 +2309,11 @@ impl SchreibApp {
                         }
                         if self.settings.tool != Tool::Lasso
                             && self.tap_tape(canvas_rect, slots, pos)
+                        {
+                            continue;
+                        }
+                        if self.settings.tool == Tool::Cover
+                            && self.cover_down(canvas_rect, slots, pos, InputSource::Pointer, 0)
                         {
                             continue;
                         }
@@ -2249,19 +2355,24 @@ impl SchreibApp {
                         .as_ref()
                         .is_some_and(|a| a.source == InputSource::Pointer)
                     {
-                        self.commit_stroke();
+                        self.zoom_commit_stroke();
                     } else if self
                         .erasing
                         .as_ref()
                         .is_some_and(|e| e.source == InputSource::Pointer)
                     {
                         self.end_erase();
+                        self.zoom_end_writing();
+                    } else if self.zoom_dragging(InputSource::Pointer, 0) {
+                        self.zoom_drag_up();
                     } else if self
                         .lasso
                         .as_ref()
                         .is_some_and(|l| l.source == InputSource::Pointer)
                     {
                         self.lasso_up();
+                    } else if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_up();
                     } else if self.ruler_dragging(InputSource::Pointer, 0) {
                         self.ruler_up();
                     } else if self.laser_active(InputSource::Pointer, 0) {
@@ -2280,6 +2391,14 @@ impl SchreibApp {
                     }
                 }
                 egui::Event::PointerMoved(pos) => {
+                    if self.zoom_dragging(InputSource::Pointer, 0) {
+                        self.zoom_drag_move(canvas_rect, slots, pos);
+                        continue;
+                    }
+                    if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_move(canvas_rect, slots, pos);
+                        continue;
+                    }
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_move(canvas_rect, pos);
                         continue;
@@ -2306,8 +2425,11 @@ impl SchreibApp {
                     if let Some(e) = &self.erasing
                         && e.source == InputSource::Pointer
                     {
-                        if let Some(slot) = slots.get(e.page) {
-                            let pt = self.tab.camera.page_point(canvas_rect, slot, pos);
+                        let zoomed = self.zoom_point(InputSource::Pointer, 0, pos);
+                        if let Some(pt) = zoomed.or_else(|| {
+                            let slot = slots.get(e.page)?;
+                            Some(self.tab.camera.page_point(canvas_rect, slot, pos))
+                        }) {
                             self.erase_to(pt);
                         }
                         continue;
@@ -2316,14 +2438,20 @@ impl SchreibApp {
                     if a.source != InputSource::Pointer {
                         continue;
                     }
-                    if let Some(slot) = slots.get(a.page) {
-                        let pt = self.tab.camera.page_point(canvas_rect, slot, pos);
+                    let zoomed = self.zoom_point(InputSource::Pointer, 0, pos);
+                    if let Some(pt) = zoomed.or_else(|| {
+                        let slot = slots.get(a.page)?;
+                        Some(self.tab.camera.page_point(canvas_rect, slot, pos))
+                    }) {
                         let mut p = StrokePoint::new(pt.x, pt.y, 1.0);
                         p.t_ms = u32::try_from(a.started.elapsed().as_millis()).unwrap_or(u32::MAX);
                         self.extend_stroke(p);
                     }
                 }
                 egui::Event::PointerGone => {
+                    if self.cover_dragging(InputSource::Pointer, 0) {
+                        self.cover_up();
+                    }
                     if self.laser_active(InputSource::Pointer, 0) {
                         self.laser_up();
                     }
@@ -2342,7 +2470,7 @@ impl SchreibApp {
                         .as_ref()
                         .is_some_and(|a| a.source == InputSource::Pointer)
                     {
-                        self.commit_stroke();
+                        self.zoom_commit_stroke();
                     }
                     if self
                         .erasing
@@ -2350,6 +2478,7 @@ impl SchreibApp {
                         .is_some_and(|e| e.source == InputSource::Pointer)
                     {
                         self.end_erase();
+                        self.zoom_end_writing();
                     }
                 }
                 _ => {}
@@ -2412,6 +2541,7 @@ impl SchreibApp {
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
         self.handle_pointer(&ctx, canvas_rect, &slots, &response);
+        self.replay_tick(&ctx);
         if let Some(wait) = self.check_shape_hold() {
             ctx.request_repaint_after(wait);
         }
@@ -2469,6 +2599,9 @@ impl SchreibApp {
         let painter = ui.painter_at(canvas_rect);
         painter.rect_filled(canvas_rect, 0.0, crate::theme::palette(&ctx).desk);
 
+        // Replay: gespeicherte Striche der Seite durch den Wiedergabestand ersetzen.
+        let replay_page = self.replay_page();
+        let mut replay_draw = self.replay_draw(&slots);
         let mut pages = Vec::new();
         for slot in &slots {
             let screen = Rect::from_min_max(
@@ -2536,7 +2669,10 @@ impl SchreibApp {
                 };
                 painter.rect_filled(rect, 2.0, fill);
             }
-            let chunks = self.page_chunks(slot.index);
+            let chunks = match &mut replay_draw {
+                Some((c, _)) if replay_page == Some(slot.index) => std::mem::take(c),
+                _ => self.page_chunks(slot.index),
+            };
             pages.push(PageDraw {
                 chunks,
                 view: PageView {
@@ -2570,6 +2706,14 @@ impl SchreibApp {
                 },
             ))
         });
+        // Replay: der entstehende Strich der Wiedergabe (kein eigener Strich aktiv).
+        let wet = replay_draw.and_then(|(_, w)| w).or(wet);
+        // Die Zoom-Box zeigt denselben entstehenden Strich (nicht doppelt tessellieren).
+        let zoom_wet = self
+            .active
+            .as_ref()
+            .zip(wet.as_ref())
+            .map(|(a, (m, _))| (a.page, Arc::clone(m)));
 
         if self.renderer_ok {
             let frame = CanvasFrame {
@@ -2615,6 +2759,7 @@ impl SchreibApp {
                 |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
             );
         }
+        self.cover_overlay(&ctx, &painter, canvas_rect, &slots);
         self.ruler_overlay(&painter, canvas_rect);
         self.measure_ui(&ctx, &painter, canvas_rect, &slots);
         self.lasso_overlay(&painter, canvas_rect, &slots);
@@ -2623,6 +2768,8 @@ impl SchreibApp {
         self.pdf_text_overlay(&ctx, &painter, canvas_rect, &slots);
         self.writing_guide_overlay(&ctx, &painter, canvas_rect, &slots);
         self.laser_overlay(&ctx, &painter, canvas_rect);
+        self.replay_bar(&ctx, canvas_rect);
+        self.zoom_box_ui(&ctx, &painter, canvas_rect, &slots, zoom_wet);
         self.pen_hover_preview(&painter, canvas_rect);
         if self.settings.perf_overlay {
             self.perf_overlay(&ctx, &painter, canvas_rect);

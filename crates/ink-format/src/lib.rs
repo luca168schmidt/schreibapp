@@ -113,6 +113,9 @@ struct DocumentMeta {
     pages: Vec<PageMeta>,
     #[serde(default)]
     assets: Vec<AssetMeta>,
+    /// Lernstatistik (ältere Dateien und Programme: keine).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    learn: Option<ink_core::learn::LearnStats>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -294,6 +297,7 @@ fn write_full<W: Write + Seek>(
     let meta = DocumentMeta {
         id: doc.id,
         title: doc.title.clone(),
+        learn: doc.learn.clone(),
         assets: used
             .iter()
             .map(|a| AssetMeta {
@@ -522,6 +526,7 @@ fn read_full<R: Read + Seek>(
             title: meta.title,
             pages: pages.into_iter().map(Into::into).collect(),
             assets,
+            learn: meta.learn,
         },
         manifest.saved_by,
     ))
@@ -709,6 +714,18 @@ mod tests {
         doc.pages[0].title = "Kapitel 1".to_owned();
         doc.pages[0].bookmark_color = Some(Rgba::rgb(0xE5, 0x39, 0x35));
         assert_eq!(roundtrip(&doc), doc);
+    }
+
+    #[test]
+    fn roundtrip_keeps_learn_stats() {
+        let mut doc = sample_doc();
+        let mut stats = ink_core::learn::LearnStats::default();
+        stats.record(ink_core::ItemId::new(), true);
+        stats.record(ink_core::ItemId::new(), false);
+        doc.learn = Some(stats);
+        let back = roundtrip(&doc);
+        assert_eq!(back, doc);
+        assert_eq!(back.learn.as_ref().map(|s| s.total()), Some(2));
     }
 
     #[test]
