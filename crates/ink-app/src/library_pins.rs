@@ -97,7 +97,10 @@ mod tests {
         toggle(&mut s.pinned, Path::new("/n/Uni/a.snote"), 7);
         toggle(&mut s.pinned, Path::new("/n/Uni"), 7);
         s.path_moved(Path::new("/n/Uni"), Path::new("/n/Studium"));
-        assert!(is_pinned(&s.pinned, Path::new("/n/Studium/a.snote")));
+        // Unter Windows hängt `Path::join` mit `\` an – daher den Erwartungswert
+        // genauso bilden statt einen festen `/`-Pfad zu vergleichen.
+        let moved = Path::new("/n/Studium").join("a.snote");
+        assert!(is_pinned(&s.pinned, &moved));
         assert!(is_pinned(&s.pinned, Path::new("/n/Studium")));
         assert!(!is_pinned(&s.pinned, Path::new("/n/Uni")));
         assert!(s.portable().pinned.is_empty());
