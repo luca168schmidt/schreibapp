@@ -3,6 +3,7 @@
 //! Rückfragen, wenn Speichern nicht klappt.
 
 use super::SchreibApp;
+use super::loading::OpenAs;
 use crate::docfile::{self, FileKind, SaveError, SaveJob, Stamp};
 use ink_core::Document;
 use std::path::{Path, PathBuf};
@@ -176,72 +177,80 @@ impl SchreibApp {
                 return;
             }
         }
-        if !self.load_into_tab(path) {
-            crate::filelock::release(path);
-        }
+        self.begin_open(path, OpenAs::Edit);
     }
 
-    /// Lädt die Datei in einen neuen Tab. `false`, wenn das nicht ging.
-    fn load_into_tab(&mut self, path: &Path) -> bool {
+    /// Wie [`Self::open_file`], wartet aber, bis die Datei geladen ist
+    /// (Start der App, Tausch mit dem schwebenden Dokument).
+    pub(crate) fn open_file_now(&mut self, path: &Path) {
+        self.open_file(path);
+        self.settle_openings();
+    }
+
+    /// Zeigt eine geladene Datei; `now` ist ihr Stand beim Laden.
+    pub(super) fn show_loaded(
+        &mut self,
+        path: &Path,
+        how: OpenAs,
+        loaded: docfile::Loaded,
+        now: Option<Stamp>,
+    ) {
+        if how == OpenAs::Float {
+            self.show_float_file(path.to_path_buf(), loaded.doc);
+            return;
+        }
+        // Inzwischen auf anderem Weg geöffnet („Speichern unter“ an diesen Ort).
+        if let Some(i) = self.tab_index_of(path) {
+            self.activate(i);
+            return;
+        }
         let kind = docfile::kind_of(path);
-        match docfile::load(path, None) {
-            Ok(docfile::Loaded {
-                doc,
-                marker,
-                embedded,
-                notes_lost,
-            }) => {
-                let now = docfile::stamp(path);
-                let known = self.settings.file_stamps.get(&key_of(path)).copied();
-                // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
-                // Stand als die Datei: dann vor dem Überschreiben fragen.
-                let changed_outside = kind == FileKind::Pdf
-                    && embedded
-                    && matches!((known, now), (Some(k), Some(n)) if k != n);
-                self.add_tab(doc, path.to_path_buf(), marker);
-                self.tab.disk = if changed_outside { known } else { now };
-                self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
-                self.tab.draft = self.is_draft_path(path);
-                if !self.tab.draft {
-                    self.settings.mark_opened(path);
-                    self.settings_changed();
-                }
-                if notes_lost {
-                    self.set_status(
-                        format!(
-                            "„{}“ wurde von einem anderen Programm neu geschrieben: Die Notizen \
-                             sind sichtbar, lassen sich aber nicht mehr als Striche bearbeiten.",
-                            display_name(path)
-                        ),
-                        true,
-                    );
-                } else if changed_outside {
-                    self.set_status(
-                        format!(
-                            "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
-                             Vor dem Überschreiben fragt die App nach.",
-                            display_name(path)
-                        ),
-                        false,
-                    );
-                } else if self.tab.foreign_pdf {
-                    self.set_status(
-                        "PDF geöffnet – Notizen werden beim Speichern direkt in diese PDF geschrieben",
-                        false,
-                    );
-                }
-                true
-            }
-            Err(e) => {
-                self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true);
-                false
-            }
+        let docfile::Loaded {
+            doc,
+            marker,
+            embedded,
+            notes_lost,
+        } = loaded;
+        let known = self.settings.file_stamps.get(&key_of(path)).copied();
+        // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
+        // Stand als die Datei: dann vor dem Überschreiben fragen.
+        let changed_outside = kind == FileKind::Pdf
+            && embedded
+            && matches!((known, now), (Some(k), Some(n)) if k != n);
+        self.add_tab(doc, path.to_path_buf(), marker);
+        self.tab.disk = if changed_outside { known } else { now };
+        self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
+        self.tab.draft = self.is_draft_path(path);
+        if !self.tab.draft {
+            self.settings.mark_opened(path);
+            self.settings_changed();
         }
-    }
-
-    /// Datei ist anderswo zum Schreiben gesperrt: nur lesen, nie dorthin speichern.
-    fn open_read_only(&mut self, path: &Path) {
-        if self.load_into_tab(path) {
+        if notes_lost {
+            self.set_status(
+                format!(
+                    "„{}“ wurde von einem anderen Programm neu geschrieben: Die Notizen \
+                     sind sichtbar, lassen sich aber nicht mehr als Striche bearbeiten.",
+                    display_name(path)
+                ),
+                true,
+            );
+        } else if changed_outside {
+            self.set_status(
+                format!(
+                    "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
+                     Vor dem Überschreiben fragt die App nach.",
+                    display_name(path)
+                ),
+                false,
+            );
+        } else if self.tab.foreign_pdf {
+            self.set_status(
+                "PDF geöffnet – Notizen werden beim Speichern direkt in diese PDF geschrieben",
+                false,
+            );
+        }
+        // Datei ist anderswo zum Schreiben gesperrt: nur lesen, nie dorthin speichern.
+        if how == OpenAs::ReadOnly {
             crate::filelock::release(path);
             self.tab.read_only = true;
             self.set_status(
@@ -299,7 +308,7 @@ impl SchreibApp {
         };
         self.lock_prompt = None;
         match choice {
-            LockChoice::ReadOnly => self.open_read_only(&path),
+            LockChoice::ReadOnly => self.begin_open(&path, OpenAs::ReadOnly),
             LockChoice::Copy => self.open_copy(&path),
             LockChoice::Cancel => {}
         }

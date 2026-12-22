@@ -1106,14 +1106,17 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
             None => Err(std::io::Error::other("Ungültiger Name")),
         },
         Action::Rename(path, name) => {
+            app.settle_openings();
             app.settle_saves();
             rename(&path, &name).map(|new| app.path_moved(&path, &new))
         }
         Action::Move(path, to) => {
+            app.settle_openings();
             app.settle_saves();
             move_into(&path, &to).map(|new| app.path_moved(&path, &new))
         }
         Action::Trash(path) => {
+            app.settle_openings();
             app.close_tabs_under(&path);
             app.settle_saves();
             move_to_trash(root, &path).map(|_| {

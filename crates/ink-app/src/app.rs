@@ -17,6 +17,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod loading;
 mod markup_pages;
 mod measure;
 mod menus;
@@ -402,6 +403,10 @@ pub struct SchreibApp {
     save_problem: Option<files::SaveProblem>,
     /// Geschlossene Tabs, deren letztes Speichern noch läuft.
     closing: Vec<files::ClosingSave>,
+    /// Dateien, die gerade im Hintergrund geladen werden.
+    opening: Vec<loading::Opening>,
+    /// Bilder für den aktiven Tab, die gerade aufbereitet werden.
+    inserting: Vec<loading::Inserting>,
     /// Rückfrage beim Schließen eines Entwurfs (Journal-Schlüssel des Tabs).
     draft_close: Option<u64>,
     /// Datei ist in einem anderen Programm zum Schreiben geöffnet: Rückfrage.
@@ -569,6 +574,8 @@ impl SchreibApp {
             page_filter: None,
             save_problem: None,
             closing: Vec::new(),
+            opening: Vec::new(),
+            inserting: Vec::new(),
             draft_close: None,
             lock_prompt: None,
             instance: None,
@@ -1056,6 +1063,7 @@ impl SchreibApp {
 
     /// Schließt laufende Bearbeitungen (Strich, Radieren, Auswahl ziehen, Textfeld) ab.
     pub(crate) fn finish_edits(&mut self) {
+        self.settle_inserts();
         self.commit_stroke();
         self.end_erase();
         self.lasso_up();
@@ -1073,6 +1081,7 @@ impl SchreibApp {
         }
         if Some(i) == self.active_tab {
             if discard {
+                self.inserting.clear();
                 self.commit_stroke();
                 self.end_erase();
                 self.tab.dirty = false;
@@ -1296,6 +1305,15 @@ impl SchreibApp {
         }
     }
 
+    /// Läuft gerade eine Bearbeitung (Strich, Radieren, Auswahl ziehen,
+    /// Farbvorschau), die noch nicht im Dokument abgeschlossen ist?
+    fn editing(&self) -> bool {
+        self.active.is_some()
+            || self.erasing.is_some()
+            || self.lasso.is_some()
+            || self.tab.live_bg.is_active()
+    }
+
     /// Autosave: nach kurzer Pause ohne Eingabe, bei Dauerschreiben spätestens alle 30 s.
     fn autosave(&mut self, ctx: &egui::Context) {
         self.pump_journal();
@@ -1314,10 +1332,7 @@ impl SchreibApp {
             }
             files::SaveBlock::None => {}
         }
-        let editing = self.active.is_some()
-            || self.erasing.is_some()
-            || self.lasso.is_some()
-            || self.tab.live_bg.is_active();
+        let editing = self.editing();
         let busy = ctx.input(|i| i.pointer.any_down());
         let idle = self.tab.last_change.elapsed();
         let unsaved_for = self
@@ -1361,7 +1376,7 @@ impl SchreibApp {
             if !p.exists() {
                 continue;
             }
-            self.open_file(p);
+            self.open_file_now(p);
             if Some(k) == wanted_active {
                 active_path = Some(p.clone());
             }
@@ -3376,6 +3391,7 @@ impl eframe::App for SchreibApp {
 
         crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
         self.poll_folder_backup(&ctx);
+        self.poll_loading(&ctx);
         if self.picking_color {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

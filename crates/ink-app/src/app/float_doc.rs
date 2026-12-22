@@ -359,16 +359,16 @@ impl SchreibApp {
             self.set_status(why, true);
             return;
         }
-        match crate::docfile::load(&path, None) {
-            Ok(loaded) => {
-                self.float_doc = Some(FloatDoc::new(Source::File {
-                    path,
-                    doc: Box::new(loaded.doc),
-                    meshes: HashMap::new(),
-                }));
-            }
-            Err(e) => self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true),
-        }
+        self.begin_open(&path, super::loading::OpenAs::Float);
+    }
+
+    /// Geladene Datei schwebend zeigen.
+    pub(super) fn show_float_file(&mut self, path: PathBuf, doc: Document) {
+        self.float_doc = Some(FloatDoc::new(Source::File {
+            path,
+            doc: Box::new(doc),
+            meshes: HashMap::new(),
+        }));
     }
 
     /// Eintrag „Schwebendes Dokument“ im „⋯“-Menü. `true`, wenn etwas gewählt wurde.
@@ -512,7 +512,7 @@ impl SchreibApp {
             }
             Source::File { path, .. } => {
                 let path = path.clone();
-                self.open_file(&path);
+                self.open_file_now(&path);
                 // Gesperrt oder fehlgeschlagen: das Fenster bleibt, wie es ist.
                 if self.tab.path.as_deref() != Some(path.as_path()) {
                     return true;
