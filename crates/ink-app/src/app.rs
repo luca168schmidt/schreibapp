@@ -1608,6 +1608,8 @@ impl SchreibApp {
 
     pub(crate) fn redo(&mut self) {
         self.finish_background_preview();
+        self.commit_stroke();
+        self.end_erase();
         self.lasso_up();
         self.commit_text();
         match self.tab.history.redo(&mut self.tab.doc) {
