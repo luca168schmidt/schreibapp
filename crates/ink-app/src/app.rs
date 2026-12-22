@@ -848,10 +848,13 @@ impl SchreibApp {
                 }
             })
             .collect();
-        let path = dir.join(format!("{safe}.pdf"));
-        self.commit_stroke();
-        self.end_erase();
-        self.finish_background_preview();
+        let mut path = dir.join(format!("{safe}.pdf"));
+        // Altes Druck-PDF weg: Schlägt der Export fehl, würde sonst das alte geöffnet.
+        // Ist es noch in einem Programm offen, einen freien Namen nehmen.
+        if path.exists() && std::fs::remove_file(&path).is_err() {
+            path = crate::library::unique_path(&dir, &safe, "pdf");
+        }
+        self.finish_edits();
         let kind = ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default());
         match self.pdf.export(self.tab.doc.clone(), kind, path.clone()) {
             Ok(()) => {
