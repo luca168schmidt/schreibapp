@@ -7,6 +7,7 @@
 
 use crossbeam_channel::{Receiver, Sender};
 use egui::{Color32, ColorImage, Pos2, TextureHandle, TextureOptions, pos2};
+use image::ImageDecoder as _;
 use ink_core::Point;
 use ink_core::asset::{AssetId, AssetKind};
 use ink_core::document::{Document, ImageItem, Item, Page};
@@ -17,6 +18,12 @@ use std::io::Cursor;
 const MAX_TEXTURE_SIDE: u32 = 4096;
 /// Größte Bilddatei, die eingefügt wird.
 const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
+
+/// JPEG-Qualität beim Aufrichten gedrehter Fotos.
+const UPRIGHT_QUALITY: u8 = 93;
+/// Grenze für alle Bildtexturen zusammen; darüber werden Bilder freigegeben,
+/// die gerade nicht zu sehen sind (beim nächsten Anzeigen neu dekodiert).
+const TEXTURE_BUDGET: usize = 512 * 1024 * 1024;
 
 /// Bilddateien, die eingefügt werden können (Endungen, klein).
 pub(crate) const EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "jfif"];
@@ -35,6 +42,11 @@ pub(crate) fn prepare(data: Vec<u8>) -> Result<Prepared, String> {
         return Err("Bild ist größer als 64 MB".to_owned());
     }
     if let Some(kind) = AssetKind::sniff_image(&data) {
+        if kind == AssetKind::Jpeg
+            && let Some(upright) = upright_jpeg(&data)
+        {
+            return Ok(upright);
+        }
         let (w, h) = image::ImageReader::new(Cursor::new(&data))
             .with_guessed_format()
             .map_err(|e| e.to_string())?
@@ -48,6 +60,32 @@ pub(crate) fn prepare(data: Vec<u8>) -> Result<Prepared, String> {
     }
     let img = image::load_from_memory(&data).map_err(|e| format!("Bild nicht lesbar: {e}"))?;
     encode_png(&img.to_rgba8())
+}
+
+/// Handyfotos liegen oft gedreht in der Datei, die richtige Lage steht nur in
+/// den Zusatzdaten (EXIF). Weder die Anzeige noch der PDF-Export beachten die,
+/// deshalb wird das Bild einmal beim Einfügen aufgerichtet. `None`: Das Bild
+/// steht schon richtig (oder ist nicht lesbar) und bleibt unverändert.
+fn upright_jpeg(data: &[u8]) -> Option<Prepared> {
+    let mut decoder = image::ImageReader::new(Cursor::new(data))
+        .with_guessed_format()
+        .ok()?
+        .into_decoder()
+        .ok()?;
+    let orientation = decoder.orientation().ok()?;
+    if orientation == image::metadata::Orientation::NoTransforms {
+        return None;
+    }
+    let mut img = image::DynamicImage::from_decoder(decoder).ok()?;
+    img.apply_orientation(orientation);
+    let mut out = Vec::new();
+    let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, UPRIGHT_QUALITY);
+    img.to_rgb8().write_with_encoder(enc).ok()?;
+    Some(Prepared {
+        kind: AssetKind::Jpeg,
+        data: out,
+        px: [img.width(), img.height()],
+    })
 }
 
 /// Bild aus der Zwischenablage (RGBA) als PNG.
@@ -107,9 +145,28 @@ enum Entry {
     Failed,
 }
 
+/// Welche Bilder werden freigegeben? `sizes`: (zuletzt benutzt, Bytes). Liefert
+/// Indizes, am längsten unbenutzte zuerst, nie im Frame `frame` benutzte.
+fn to_evict(sizes: &[(u64, usize)], frame: u64, budget: usize) -> Vec<usize> {
+    let mut total: usize = sizes.iter().map(|(_, b)| b).sum();
+    let mut order: Vec<usize> = (0..sizes.len()).filter(|&i| sizes[i].0 < frame).collect();
+    order.sort_by_key(|&i| sizes[i].0);
+    order.retain(|&i| {
+        let over = total > budget;
+        if over {
+            total -= sizes[i].1;
+        }
+        over
+    });
+    order
+}
+
 /// Texturen der Bilder aller offenen Notizen (nach Asset, also Inhalt).
 pub(crate) struct ImageCache {
     entries: HashMap<AssetId, Entry>,
+    /// Wann (Frame) ein Bild zuletzt gebraucht wurde.
+    last_used: HashMap<AssetId, u64>,
+    frame: u64,
     tx: Sender<(AssetId, Result<ColorImage, String>)>,
     rx: Receiver<(AssetId, Result<ColorImage, String>)>,
 }
@@ -119,6 +176,8 @@ impl Default for ImageCache {
         let (tx, rx) = crossbeam_channel::unbounded();
         Self {
             entries: HashMap::new(),
+            last_used: HashMap::new(),
+            frame: 0,
             tx,
             rx,
         }
@@ -127,7 +186,10 @@ impl Default for ImageCache {
 
 impl ImageCache {
     /// Fertig dekodierte Bilder als Texturen übernehmen.
+    /// Einmal zu Beginn jedes Frames aufrufen.
     pub(crate) fn poll(&mut self, ctx: &egui::Context) {
+        self.evict();
+        self.frame += 1;
         while let Ok((id, result)) = self.rx.try_recv() {
             let entry = match result {
                 Ok(img) => Entry::Ready(ctx.load_texture(
@@ -140,7 +202,27 @@ impl ImageCache {
                     Entry::Failed
                 }
             };
+            self.last_used.insert(id.clone(), self.frame);
             self.entries.insert(id, entry);
+        }
+    }
+
+    /// Gibt lange nicht gezeigte Bilder frei, wenn zu viel Speicher belegt ist.
+    fn evict(&mut self) {
+        let mut ids = Vec::new();
+        let mut sizes = Vec::new();
+        for (id, e) in &self.entries {
+            if let Entry::Ready(tex) = e {
+                let [w, h] = tex.resolution();
+                ids.push(id.clone());
+                sizes.push((self.last_used.get(id).copied().unwrap_or(0), w * h * 4));
+            }
+        }
+        for i in to_evict(&sizes, self.frame, TEXTURE_BUDGET) {
+            if let Some(id) = ids.get(i) {
+                self.entries.remove(id);
+                self.last_used.remove(id);
+            }
         }
     }
 
@@ -156,6 +238,12 @@ impl ImageCache {
         asset: Option<&ink_core::asset::Asset>,
         id: &AssetId,
     ) -> Option<&Entry> {
+        match self.last_used.get_mut(id) {
+            Some(f) => *f = self.frame,
+            None => {
+                self.last_used.insert(id.clone(), self.frame);
+            }
+        }
         if !self.entries.contains_key(id) {
             let Some(asset) = asset else {
                 self.entries.insert(id.clone(), Entry::Failed);
@@ -322,6 +410,45 @@ mod tests {
         assert!(AssetKind::sniff_image(&p.data) == Some(AssetKind::Png));
 
         assert!(prepare(b"kein Bild".to_vec()).is_err());
+    }
+
+    /// Hochkantfoto wie vom Handy: quer gespeichert, EXIF sagt „90° drehen“.
+    #[test]
+    fn rotated_phone_photos_are_set_upright() {
+        // Links rot, rechts blau.
+        let img = image::RgbImage::from_fn(64, 32, |x, _| {
+            image::Rgb(if x < 32 { [220, 0, 0] } else { [0, 0, 220] })
+        });
+        let mut plain = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut plain, 95);
+        assert!(img.write_with_encoder(enc).is_ok());
+        // Ohne EXIF unverändert.
+        let p = prepare(plain.clone()).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((p.px, &p.data), ([64, 32], &plain));
+
+        // APP1 mit einem einzigen Eintrag: Orientierung (0x0112) = 6.
+        let mut app1 = b"Exif\0\0MM\0\x2A\0\0\0\x08\0\x01".to_vec();
+        app1.extend([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0]);
+        let len = u16::try_from(app1.len() + 2).unwrap_or(0).to_be_bytes();
+        let mut turned = plain[..2].to_vec();
+        turned.extend([0xFF, 0xE1, len[0], len[1]]);
+        turned.extend(&app1);
+        turned.extend(&plain[2..]);
+        let p = prepare(turned).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((p.kind, p.px), (AssetKind::Jpeg, [32, 64]));
+        let up = image::load_from_memory(&p.data).map(|i| i.to_rgb8());
+        let up = up.unwrap_or_else(|e| panic!("{e}"));
+        // Im Uhrzeigersinn gedreht: links (rot) ist jetzt oben.
+        assert!(up.get_pixel(16, 8).0[0] > 150 && up.get_pixel(16, 56).0[2] > 150);
+    }
+
+    #[test]
+    fn unused_images_are_freed_first() {
+        // Frame 9: Bild 1 wird gerade gezeigt, 2 ist am längsten unbenutzt.
+        let sizes = [(5, 100), (9, 100), (3, 100)];
+        assert!(to_evict(&sizes, 9, 300).is_empty());
+        assert_eq!(to_evict(&sizes, 9, 250), vec![2]);
+        assert_eq!(to_evict(&sizes, 9, 0), vec![2, 0], "Sichtbares bleibt");
     }
 
     #[test]
