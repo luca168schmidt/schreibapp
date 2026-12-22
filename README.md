@@ -3,9 +3,9 @@
 Handschrift-Notiz-App in Rust für Stifteingabe (Surface Pen, Wacom, Touch-Displays mit Stift),
 inspiriert von GoodNotes. Alle Daten bleiben lokal.
 
-> Stand: **Meilenstein 8** – alle geplanten Funktionen von Schreiben, Radieren, Seiten und Vorlagen über
-> PDF, Bibliothek und Autosave bis zu Formen, Lasso, Bildern, Text, Lineal, Laserpointer, Präsentation,
-> Hell/Dunkel, Tastenkürzeln und Stickern. Plan und alle Entscheidungen: [docs/PLAN.md](docs/PLAN.md).
+> Stand: **Dezember 2026** – Meilensteine 1–8 und die Funktionen aus „Teil B“ (Zeichenhilfen, PDF-Werkzeuge,
+> Lernmodus, Vorlagen, Schwärzen u. a.). Aktueller Stand und Testanleitungen: [PROGRESS.md](PROGRESS.md),
+> Entscheidungen: [DECISIONS.md](DECISIONS.md), ursprünglicher Plan: [docs/PLAN.md](docs/PLAN.md).
 
 ## Funktionen (aktueller Stand)
 
@@ -141,6 +141,15 @@ cargo clippy --workspace --all-targets -- -D warnings
 # Windows-spezifischen Code auch unter Linux prüfen:
 rustup target add x86_64-pc-windows-msvc
 cargo clippy --workspace --all-targets --target x86_64-pc-windows-msvc -- -D warnings
+```
+
+Bricht der Windows-Clippy-Lauf unter Linux im C-Code der Benchmark-Abhängigkeit `alloca` ab (`malloc.h` fehlt),
+reicht für die Prüfung ein Platzhalter:
+
+```bash
+mkdir -p /tmp/winstub && echo '#define _alloca __builtin_alloca' > /tmp/winstub/malloc.h
+export CC_x86_64_pc_windows_msvc=clang AR_x86_64_pc_windows_msvc=llvm-lib
+export CFLAGS_x86_64_pc_windows_msvc="-I/tmp/winstub"
 ```
 
 Regeln: kein `unwrap`/`expect`/`panic` im Produktivcode (per Clippy erzwungen), `unsafe` nur im

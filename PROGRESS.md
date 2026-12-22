@@ -1,5 +1,49 @@
 # Fortschritt
 
+## Durchsicht 22.12.: Fehler und Ruckler
+
+**Kurz:** Kompletter Code noch einmal gelesen, Schwerpunkt Datensicherheit. Behoben sind die Punkte unten (je Fix ein
+Commit). Design und Dateiformat sind unverändert. Neue Tests: 9 (jetzt 447). Zusätzlich unter Linux in der laufenden
+App geprüft (Maus statt Stift): PDF beschreiben, sofort beenden und neu starten; Absturz mitten im Schreiben; Tab bei
+fremd geänderter Datei schließen; große Auswahl ziehen. **Auf dem Surface mit Stift noch nicht geprüft.**
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Autosave kam bei Dauerschreiben nie | Die 30 s (PDF 120 s) zählten ab der letzten Änderung, jeder Strich setzte sie zurück | 1 min ohne Pause schreiben, Änderungszeit der Datei ansehen |
+| Absturzschutz konnte unbrauchbar werden | Autosave speicherte mitten im Ziehen einer Auswahl, das Journal passte dann nicht mehr zur Datei | Auswahl länger als 30 s ziehen, danach normal weiterarbeiten |
+| Absturzschutz nach einem Schreibfehler für die ganze Sitzung aus | Journal wurde nie neu angelegt | nur per Test |
+| Falsche Meldung „in einem anderen Programm geändert“ nach dem Beenden | Der Dateistand vom letzten Speichern kam nicht mehr in die Einstellungen | PDF beschreiben, sofort Fenster schließen, neu starten |
+| Änderungen nach dem Schließen eines Tabs nicht mehr erreichbar | War Speichern blockiert (Datei fremd geändert, schreibgeschützt), blieb nur das Journal, das nicht mehr passte. Jetzt entsteht eine Kopie im Speicherordner, die Meldung nennt den Ort | Schreibgeschützt geöffnete Datei beschreiben, Tab schließen |
+| Gesperrte Datei in einem anderen Tab wurde nie erneut gespeichert | Autosave sah nur den aktiven Tab | – |
+| Umbenennen/Verschieben/Papierkorb während des Speicherns: falscher Konflikt | Der Auftrag lief noch auf den alten Pfad | Notiz ändern, sofort in der Bibliothek umbenennen |
+| ZIP-Sicherung konnte den alten Stand enthalten | Packen begann vor dem Ende des Speicherns | Schreiben, sofort „Als ZIP sichern“ |
+| Stift schrieb hinter Rückfragen | Drei Dialoge fehlten in der Liste, die den Stift auf Maus umschaltet | Entwurf schließen, Dialog mit dem Stift bedienen |
+| Schwärzung war im SVG- und Anmerkungs-Export umgehbar | SVG enthielt die Striche und das PDF-Bild darunter, TXT/CSV/Markdown den markierten Text | Markierten Text schwärzen, Seite als SVG und Anmerkungen als TXT exportieren |
+| Handyfotos lagen quer | Drehung steht in EXIF und wurde ignoriert (gilt für neu eingefügte Bilder) | Hochkantfoto vom Handy einfügen |
+| Kleineres | Drucken öffnete nach einem Fehler das alte PDF; `Name.original.pdf` konnte halb geschrieben bleiben; „Wiederholen“ mitten im Strich; gelöschter Entwurf tauchte wieder auf | – |
+
+### Messungen
+
+`cargo run --release -p ink-format --example kernzeiten` (4 Kerne, Linux):
+
+| Operation | vorher | nachher |
+|---|---|---|
+| 400 Striche ziehen, Netz je Frame | 9,1 ms | 3,0 ms |
+| 50 Striche ziehen, Netz je Frame | 1,1 ms | 0,8 ms |
+| Seite erstmals aufbauen | 8,1 ms | 2,8 ms |
+
+Beim Ziehen mit dem Stift wird außerdem nur noch die letzte Position je Frame berechnet. PDF-Kacheln, die gerade
+gerendert werden, werden nicht noch einmal angefordert. Bildtexturen sind auf 512 MB begrenzt.
+
+### Geprüft, nicht geändert
+
+- Miniaturen der Seitenleiste: Netze sind gecacht und nur sichtbare Seiten werden gezeichnet; kein Anlass gefunden.
+- Datei öffnen und Bild einfügen laufen weiter im UI-Thread (kurzer Hänger bei großen Dateien).
+- Werkzeugleiste: Bei aktiver Auswahl überlappen sich in einem 1200 px breiten Fenster die Knöpfe rechts. Das ist eine
+  Designfrage und wartet auf Lucas Entscheidung.
+
 ## Auftrag 16.12. abends: Teil A (Fixes) und Teil B (neue Funktionen) – Stand 19.12.
 
 **Kurz:** Teil A ist komplett, von Teil B ist alles fertig bis auf drei bewusst eingeschränkte Punkte (unten).
