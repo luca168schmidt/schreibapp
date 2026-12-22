@@ -1996,7 +1996,9 @@ impl SchreibApp {
             || self.settings_dialog.is_some()
             || self.sticker_draft.is_some()
             || self.palette.is_some()
-            || self.measure_dialog_open();
+            || self.measure_dialog_open()
+            // Rückfragen (Speicherproblem, Entwurf schließen, Datei gesperrt …).
+            || ctx.memory(|m| m.top_modal_layer().is_some());
         let mut menu_open = !dialog && (ctx.any_popup_open() || self.touch.menu.is_some());
         let capture = (!dialog).then_some([
             canvas_rect.min.x * ppp,
