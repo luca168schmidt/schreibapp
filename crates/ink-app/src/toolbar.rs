@@ -197,11 +197,19 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ) {
             color_row(app, ui);
         }
+        let right_id = egui::Id::unique("werkzeugleiste-rechts");
+        let right_width: f32 = ui.data(|d| d.get_temp(right_id)).unwrap_or(0.0);
         if selecting {
-            selection_actions(app, ui);
+            // Reicht der Platz bis zur rechten Gruppe nicht, wandern die Aktionen in ein Menü.
+            let needed = width_of(ui, |ui| selection_actions(app, ui));
+            if fits(ui.available_width(), needed, right_width) {
+                selection_actions(app, ui);
+            } else {
+                selection_menu(app, ui);
+            }
         }
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
             popover(&more, |ui| more_menu(app, ui));
@@ -255,7 +263,12 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             if has_pdf && app.search_open {
                 search_controls(app, ui);
             }
+            ui.min_rect().width()
         });
+        if (right.inner - right_width).abs() > 0.5 {
+            ui.data_mut(|d| d.insert_temp(right_id, right.inner));
+            ui.ctx().request_repaint();
+        }
     });
 }
 
@@ -1057,10 +1070,55 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Passen die Auswahl-Aktionen (`needed` breit) in `free`, ohne die rechte
+/// Gruppe der Leiste (`right` breit) zu berühren?
+fn fits(free: f32, needed: f32, right: f32) -> bool {
+    needed + right <= free
+}
+
+/// Breite von `content`, ohne es zu zeigen oder bedienbar zu machen.
+fn width_of(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> f32 {
+    let mut probe = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt("breite")
+            .invisible()
+            .sizing_pass(),
+    );
+    content(&mut probe);
+    probe.min_rect().width()
+}
+
+/// Auswahl-Aktionen bei wenig Platz: Löschen bleibt direkt erreichbar, der
+/// Rest liegt in einem Menü.
+fn selection_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if app.selection_count() == 0 && app.clipboard_len() == 0 {
+        // Nur der Hinweistext, der hier keinen Platz hat.
+        return;
+    }
+    divider(ui);
+    let more = ui
+        .button("Auswahl")
+        .on_hover_text("Kopieren, Ausschneiden, Duplizieren und mehr");
+    popover(&more, |ui| {
+        ui.horizontal_wrapped(|ui| selection_buttons(app, ui));
+    });
+    if app.selection_count() > 0
+        && icon_button(ui, Icon::Trash, false)
+            .on_hover_text("Löschen (Entf)")
+            .clicked()
+    {
+        app.delete_selection();
+    }
+}
+
 /// Aktionen für die Lasso-Auswahl (die Farbpunkte färben die Auswahl um).
 /// Als Symbole, damit die Leiste auch auf schmalen Bildschirmen passt.
 fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
     divider(ui);
+    selection_buttons(app, ui);
+}
+
+fn selection_buttons(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     if app.selection_count() == 0 {
         if app.clipboard_len() == 0 {
@@ -1577,6 +1635,12 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::parse_page_range;
+
+    #[test]
+    fn selection_actions_move_to_a_menu_before_they_overlap() {
+        assert!(super::fits(500.0, 300.0, 200.0));
+        assert!(!super::fits(499.0, 300.0, 200.0));
+    }
 
     #[test]
     fn page_ranges() {
