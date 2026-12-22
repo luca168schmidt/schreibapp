@@ -3,7 +3,7 @@
 ## Durchsicht 22.12.: Fehler und Ruckler
 
 **Kurz:** Kompletter Code noch einmal gelesen, Schwerpunkt Datensicherheit. Behoben sind die Punkte unten (je Fix ein
-Commit). Design und Dateiformat sind unverändert. Neue Tests: 9 (jetzt 447). Zusätzlich unter Linux in der laufenden
+Commit). Design und Dateiformat sind unverändert. Neue Tests: 12 (jetzt 450). Zusätzlich unter Linux in der laufenden
 App geprüft (Maus statt Stift): PDF beschreiben, sofort beenden und neu starten; Absturz mitten im Schreiben; Tab bei
 fremd geänderter Datei schließen; große Auswahl ziehen. **Auf dem Surface mit Stift noch nicht geprüft.**
 
@@ -37,12 +37,22 @@ fremd geänderter Datei schließen; große Auswahl ziehen. **Auf dem Surface mit
 Beim Ziehen mit dem Stift wird außerdem nur noch die letzte Position je Frame berechnet. PDF-Kacheln, die gerade
 gerendert werden, werden nicht noch einmal angefordert. Bildtexturen sind auf 512 MB begrenzt.
 
+### Danach: Laden im Hintergrund und schmale Werkzeugleiste
+
+| Änderung | Vorher | Testen |
+|---|---|---|
+| Notizen und PDFs öffnen, ohne dass die App steht | 167 MB mit Notizen: 1,0 s Stillstand (Linux, ohne Datenträger) | Große PDF öffnen, währenddessen in einer anderen Notiz weiterschreiben: Der neue Tab erscheint erst, wenn der Strich fertig ist |
+| Bilder einfügen, ohne dass die App steht | Foto mit 48 Megapixeln, hochkant: 1,9 s Stillstand, jetzt höchstens 0,08 s | Großes Handyfoto einfügen, sofort weiterschreiben; noch einmal einfügen und den Tab sofort schließen: Das Bild ist nach dem Öffnen da |
+| Auswahl-Aktionen im Menü „Auswahl“, wenn sie rechts nicht mehr hinpassen (Lucas Entscheidung) | Knöpfe lagen übereinander | Fenster schmal ziehen, etwas mit dem Lasso auswählen; im breiten Fenster ist alles wie bisher |
+
+In der laufenden App unter Linux mit der Maus geprüft (300-MB-PDF, 48-Megapixel-Foto, 1200 px breites Fenster). Der
+Aufruf „Bild einfügen“ lief dabei über eine Testtaste, nicht über Dateidialog oder Zwischenablage.
+Messung Öffnen: `cargo run --release -p ink-pdf --example oeffnen`.
+
 ### Geprüft, nicht geändert
 
 - Miniaturen der Seitenleiste: Netze sind gecacht und nur sichtbare Seiten werden gezeichnet; kein Anlass gefunden.
-- Datei öffnen und Bild einfügen laufen weiter im UI-Thread (kurzer Hänger bei großen Dateien).
-- Werkzeugleiste: Bei aktiver Auswahl überlappen sich in einem 1200 px breiten Fenster die Knöpfe rechts. Das ist eine
-  Designfrage und wartet auf Lucas Entscheidung.
+- „PDF importieren“ in eine Notiz und das Öffnen der letzten Tabs beim Start laufen weiter im UI-Thread.
 
 ## Auftrag 16.12. abends: Teil A (Fixes) und Teil B (neue Funktionen) – Stand 19.12.
 

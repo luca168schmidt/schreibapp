@@ -236,3 +236,7 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - **Netze parallel ab vier Blöcken** (höchstens sechs Threads, nur Standardbibliothek). Beim Schreiben und Radieren ändern sich ein bis zwei Blöcke, dort bleibt alles in einem Thread.
 - **EXIF-Drehung einmal beim Einfügen** (JPEG neu kodiert, Qualität 93) statt in Anzeige, PDF- und SVG-Export einzeln. Schon eingefügte Bilder ändern sich nicht.
 - **SVG mit Schwärzung:** ganze Seite nur als Bild (wie beim PDF). Der Export einer Auswahl, die unter einer Schwärzung liegt, wird abgelehnt. Im Anmerkungs-Export steht dort „[geschwärzt]“.
+- **Laden im Hintergrund mit kurzer Wartezeit (80 ms):** Kleine Dateien und Bilder sind wie bisher sofort da, ohne Flackern. Dauert es länger, läuft die App weiter; übernommen wird nur, wenn gerade kein Strich und kein Ziehen läuft.
+- **Bilder in Arbeit gehören zum aktiven Tab:** Vor Speichern, Tabwechsel, Schließen und Beenden wird auf sie gewartet. So geht kein Bild verloren und keines landet in der falschen Notiz.
+- **Vor Umbenennen, Verschieben und Papierkorb** wird auf Dateien gewartet, die gerade geöffnet werden.
+- **Werkzeugleiste bei Platzmangel (von Luca am 22.12. entschieden):** Passen die Auswahl-Aktionen nicht bis zur rechten Gruppe, stehen dort nur „Auswahl“ (Menü mit denselben Knöpfen) und Löschen.
