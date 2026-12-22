@@ -449,6 +449,13 @@ impl SchreibApp {
         out
     }
 
+    /// Wird gerade die Auswahl gezogen (nicht das Lasso gezeichnet)?
+    pub(super) fn selection_dragging(&self) -> bool {
+        self.lasso
+            .as_ref()
+            .is_some_and(|l| matches!(l.state, LassoState::Dragging { .. }))
+    }
+
     /// Bewegung während der Lasso-Eingabe (`pt` in Koordinaten von [`Self::lasso_page`]).
     pub(crate) fn lasso_move(&mut self, pt: Point) {
         let unit = self.units_per_screen_pt();

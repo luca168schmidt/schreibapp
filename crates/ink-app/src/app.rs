@@ -2023,7 +2023,7 @@ impl SchreibApp {
         holes.extend(self.float_capture_hole(canvas_rect, ppp));
         pen.set_capture_holes(&holes);
         let samples: Vec<PenSample> = pen.drain().collect();
-        for s in samples {
+        for (k, &s) in samples.iter().enumerate() {
             self.debug.record(s);
             if let Some(log) = &mut self.latency {
                 log.event(&s);
@@ -2238,7 +2238,14 @@ impl SchreibApp {
                         && l.source == InputSource::NativePen
                         && l.pointer_id == s.pointer_id
                     {
+                        // Auswahl ziehen: Nur die letzte Position dieses Frames zählt. Jede
+                        // Bewegung bildet alle ausgewählten Elemente neu ab, der Stift
+                        // liefert aber mehrere Punkte je Frame.
+                        let superseded = samples.get(k + 1).is_some_and(|n| {
+                            n.phase == PenPhase::Move && n.pointer_id == s.pointer_id
+                        });
                         if s.phase == PenPhase::Move
+                            && !(superseded && self.selection_dragging())
                             && let Some(slot) = self.lasso_page().and_then(|p| slots.get(p))
                         {
                             let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
