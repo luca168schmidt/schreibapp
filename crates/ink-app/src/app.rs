@@ -170,6 +170,8 @@ pub(crate) struct DocTab {
     journal: Option<JournalLink>,
     /// Zeitpunkt der letzten Änderung (für Autosave nach Leerlauf).
     last_change: Instant,
+    /// Seit wann es ungespeicherte Änderungen gibt (Höchstabstand fürs Autosave).
+    dirty_since: Option<Instant>,
     /// Ein Speichern läuft im Hintergrund.
     saving: bool,
     /// Lasso-Auswahl.
@@ -207,6 +209,7 @@ impl DocTab {
             scroll_target: None,
             journal: None,
             last_change: Instant::now(),
+            dirty_since: None,
             saving: false,
             disk: None,
             foreign_pdf: false,
@@ -250,6 +253,20 @@ fn autosave_timing(path: Option<&std::path::Path>) -> (Duration, Duration) {
         Some(crate::docfile::FileKind::Pdf) => (AUTOSAVE_IDLE_PDF, AUTOSAVE_MAX_PDF),
         _ => (AUTOSAVE_IDLE, AUTOSAVE_MAX),
     }
+}
+
+/// Ist jetzt ein Autosave fällig? `busy`: Eingabe läuft (Maustaste oder Finger
+/// unten); `editing`: Das Dokument ist mitten in einer Bearbeitung, die noch
+/// nicht im Journal steht (Strich, Radieren, Auswahl ziehen). Dann wird nie
+/// gespeichert, sonst passte das Journal nicht mehr zur Datei.
+fn autosave_due(
+    (idle_needed, max): (Duration, Duration),
+    idle: Duration,
+    unsaved_for: Duration,
+    busy: bool,
+    editing: bool,
+) -> bool {
+    !editing && ((!busy && idle >= idle_needed) || unsaved_for >= max)
 }
 
 #[derive(Default)]
@@ -1220,11 +1237,49 @@ impl SchreibApp {
         self.storage.save(key, job);
         self.tab.saving = true;
         self.tab.dirty = false;
+        self.tab.dirty_since = None;
+    }
+
+    /// Autosave für Tabs im Hintergrund: Beim Wechseln wird gespeichert; hier
+    /// geht es um Fehlversuche (Datei war gesperrt) und umbenannte Notizen.
+    fn autosave_background(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        for i in 0..self.tabs.len() {
+            if Some(i) == self.active_tab {
+                continue;
+            }
+            let Some(t) = self.tab_mut(i) else { continue };
+            if !t.dirty || t.saving || t.read_only || t.is_placeholder() {
+                continue;
+            }
+            match t.save_block {
+                files::SaveBlock::Paused => continue,
+                files::SaveBlock::RetryAt(at) if now < at => {
+                    ctx.request_repaint_after(at - now);
+                    continue;
+                }
+                files::SaveBlock::RetryAt(_) | files::SaveBlock::None => {}
+            }
+            t.doc.title = t.title();
+            let Some(t) = self.tab_ref(i) else { continue };
+            let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
+                continue;
+            };
+            let key = j.key;
+            let job = self.save_job_for(t, path, j.seq);
+            self.storage.save(key, job);
+            if let Some(t) = self.tab_mut(i) {
+                t.saving = true;
+                t.dirty = false;
+                t.dirty_since = None;
+            }
+        }
     }
 
     /// Autosave: nach kurzer Pause ohne Eingabe, bei Dauerschreiben spätestens alle 30 s.
     fn autosave(&mut self, ctx: &egui::Context) {
         self.pump_journal();
+        self.autosave_background(ctx);
         if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() || self.tab.read_only {
             return;
         }
@@ -1239,14 +1294,20 @@ impl SchreibApp {
             }
             files::SaveBlock::None => {}
         }
-        let busy = self.active.is_some()
+        let editing = self.active.is_some()
             || self.erasing.is_some()
-            || self.tab.live_bg.is_active()
-            || ctx.input(|i| i.pointer.any_down());
+            || self.lasso.is_some()
+            || self.tab.live_bg.is_active();
+        let busy = ctx.input(|i| i.pointer.any_down());
         let idle = self.tab.last_change.elapsed();
-        let (idle_needed, max) = autosave_timing(self.tab.path.as_deref());
-        let overdue = idle >= max;
-        if (!busy && idle >= idle_needed) || (overdue && self.active.is_none()) {
+        let unsaved_for = self
+            .tab
+            .dirty_since
+            .get_or_insert_with(Instant::now)
+            .elapsed();
+        let timing = autosave_timing(self.tab.path.as_deref());
+        let idle_needed = timing.0;
+        if autosave_due(timing, idle, unsaved_for, busy, editing) {
             self.save_now();
         } else {
             ctx.request_repaint_after(
@@ -3434,5 +3495,19 @@ mod autosave_tests {
         let note = autosave_timing(Some(std::path::Path::new("Notiz.snote")));
         assert!(pdf.0 > note.0 && pdf.1 > note.1);
         assert_eq!(autosave_timing(None), note);
+    }
+
+    #[test]
+    fn autosave_happens_even_when_writing_without_pause() {
+        let timing = (Duration::from_secs(2), Duration::from_secs(30));
+        let s = Duration::from_secs;
+        let short = Duration::from_millis(200);
+        // Pause nach dem Schreiben.
+        assert!(autosave_due(timing, s(2), s(5), false, false));
+        assert!(!autosave_due(timing, short, s(5), false, false));
+        // Dauerschreiben: die letzte Änderung ist immer frisch, trotzdem fällig.
+        assert!(autosave_due(timing, short, s(30), true, false));
+        // Mitten in Strich, Radieren oder Ziehen nie speichern.
+        assert!(!autosave_due(timing, s(60), s(60), false, true));
     }
 }
