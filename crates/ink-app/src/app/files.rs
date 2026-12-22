@@ -31,6 +31,23 @@ pub(crate) struct SaveProblem {
     error: SaveError,
 }
 
+/// Letztes Speichern eines bereits geschlossenen Tabs. Schlägt es fehl, wird
+/// aus dem Auftrag eine Kopie im Speicherordner.
+pub(crate) struct ClosingSave {
+    key: u64,
+    job: SaveJob,
+}
+
+/// Lohnt das Journal nach einer Notfallkopie nicht mehr? Ist die Datei nur
+/// gesperrt, passt es noch und wird beim nächsten Start übernommen. Wurde sie
+/// geändert oder verschoben, ließe es sich nicht mehr anwenden.
+pub(super) const fn journal_useless_after_rescue(e: &SaveError) -> bool {
+    matches!(
+        e,
+        SaveError::Conflict | SaveError::Missing | SaveError::ReadOnly(_)
+    )
+}
+
 #[derive(Clone, Copy)]
 enum ProblemChoice {
     Overwrite,
@@ -386,6 +403,7 @@ impl SchreibApp {
         if (ask || self.tab.draft || self.tab.read_only) && !self.save_as_dialog() {
             return false;
         }
+        self.finish_edits();
         self.tab.save_block = SaveBlock::None;
         self.save_now();
         true
@@ -532,6 +550,18 @@ impl SchreibApp {
         file: &Path,
         result: Result<Stamp, SaveError>,
     ) {
+        if let Some(at) = self.closing.iter().position(|c| c.key == key) {
+            let done = self.closing.get(at).is_some_and(|c| seq >= c.job.seq);
+            if done {
+                let c = self.closing.swap_remove(at);
+                if let Err(e) = &result {
+                    self.rescue_closed(key, c.job, e);
+                }
+            }
+            if result.is_err() {
+                return;
+            }
+        }
         let idx = self.tab_index_by_key(key);
         match result {
             Ok(stamp) => {
@@ -564,11 +594,18 @@ impl SchreibApp {
                     SaveError::Other(_) => SaveBlock::RetryAt(Instant::now() + ERROR_RETRY),
                     _ => SaveBlock::Paused,
                 };
-                if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
-                    t.saving = false;
-                    t.dirty = true;
-                    t.save_block = block;
+                let Some(t) = idx.and_then(|i| self.tab_mut(i)) else {
+                    self.set_status(format!("„{name}“ nicht gespeichert: {error}"), true);
+                    return;
+                };
+                t.saving = false;
+                t.dirty = true;
+                if t.path.as_deref() != Some(file) {
+                    // Inzwischen umbenannt oder unter neuem Namen gespeichert:
+                    // Am neuen Ort wird ohnehin noch gespeichert.
+                    return;
                 }
+                t.save_block = block;
                 match &error {
                     SaveError::Locked(_) => self.set_status(
                         format!(
@@ -605,6 +642,10 @@ impl SchreibApp {
 
     /// Schließen eines Tabs: Entwürfe mit Inhalt fragen vorher nach.
     pub(crate) fn close_tab(&mut self, i: usize) {
+        if Some(i) == self.active_tab {
+            // Ein offenes Textfeld zählt zum Inhalt.
+            self.finish_edits();
+        }
         let Some(t) = self.tab_ref(i) else {
             return;
         };
@@ -772,8 +813,11 @@ impl SchreibApp {
 
     /// Notfall beim Beenden: Konnte nicht an den Ursprungsort gespeichert
     /// werden, landet eine Kopie im Standardordner.
-    pub(super) fn rescue_copy(&self, job: SaveJob) -> Option<PathBuf> {
+    pub(super) fn rescue_copy(&mut self, job: SaveJob) -> Option<PathBuf> {
         let root = self.library_root()?;
+        if let Err(e) = std::fs::create_dir_all(&root) {
+            tracing::warn!(?root, "Speicherordner nicht verfügbar: {e}");
+        }
         let stem = job
             .file
             .file_stem()
@@ -794,9 +838,12 @@ impl SchreibApp {
             backup_dir: None,
             ..job
         };
-        docfile::write(&job, None, None, &mut engine)
-            .ok()
-            .map(|_| target)
+        docfile::write(&job, None, None, &mut engine).ok()?;
+        // Die Bibliothek zeigt nur Notizen; so steht auch eine PDF-Kopie dort
+        // unter „Zuletzt geöffnet“.
+        self.settings.mark_opened(&target);
+        self.settings_changed();
+        Some(target)
     }
 }
 

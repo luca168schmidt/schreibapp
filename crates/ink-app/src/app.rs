@@ -400,6 +400,8 @@ pub struct SchreibApp {
     pub(crate) page_filter: Option<ink_core::document::PageMark>,
     /// Rückfrage nach fehlgeschlagenem Speichern.
     save_problem: Option<files::SaveProblem>,
+    /// Geschlossene Tabs, deren letztes Speichern noch läuft.
+    closing: Vec<files::ClosingSave>,
     /// Rückfrage beim Schließen eines Entwurfs (Journal-Schlüssel des Tabs).
     draft_close: Option<u64>,
     /// Datei ist in einem anderen Programm zum Schreiben geöffnet: Rückfrage.
@@ -566,6 +568,7 @@ impl SchreibApp {
             timer_custom_min: 20,
             page_filter: None,
             save_problem: None,
+            closing: Vec::new(),
             draft_close: None,
             lock_prompt: None,
             instance: None,
@@ -775,9 +778,7 @@ impl SchreibApp {
         if path.extension().is_none() {
             path.set_extension(ext);
         }
-        self.commit_stroke();
-        self.end_erase();
-        self.finish_background_preview();
+        self.finish_edits();
         match self.pdf.export(self.tab.doc.clone(), kind, path) {
             Ok(()) => self.set_status("Exportiere …", false),
             Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
@@ -1036,16 +1037,21 @@ impl SchreibApp {
 
     /// Vor dem Wechsel weg vom aktiven Tab: alles abschließen und speichern.
     fn leave_tab(&mut self) {
-        self.commit_stroke();
-        self.end_erase();
-        self.lasso_up();
-        self.commit_text();
-        self.finish_background_preview();
+        self.finish_edits();
         if self.tab.dirty {
             self.save_now();
         } else {
             self.pump_journal();
         }
+    }
+
+    /// Schließt laufende Bearbeitungen (Strich, Radieren, Auswahl ziehen, Textfeld) ab.
+    pub(crate) fn finish_edits(&mut self) {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        self.commit_text();
+        self.finish_background_preview();
     }
 
     /// Schließt den Tab `i` (vorher wird gespeichert, außer bei `discard`).
@@ -1062,7 +1068,9 @@ impl SchreibApp {
                 self.end_erase();
                 self.tab.dirty = false;
             } else {
-                self.leave_tab();
+                self.finish_edits();
+                self.pump_journal();
+                self.save_closing(i);
             }
             let key = self.tab.journal.as_ref().map(|j| j.key);
             if let Some(k) = key {
@@ -1081,6 +1089,9 @@ impl SchreibApp {
                 self.activate(next);
             }
         } else {
+            if !discard {
+                self.save_closing(i);
+            }
             if let Some(Some(t)) = self.tabs.get(i)
                 && let Some(j) = &t.journal
             {
@@ -1443,7 +1454,12 @@ impl SchreibApp {
 
     /// Beim Beenden: alles speichern und die Journale schließen.
     fn shutdown(&mut self) {
-        self.leave_tab();
+        self.finish_edits();
+        self.pump_journal();
+        // Laufende Aufträge abwarten: Was schon gespeichert ist, nicht noch einmal
+        // schreiben (große PDFs brauchen dafür Sekunden).
+        self.storage.flush();
+        self.handle_storage_events();
         self.remember_tabs();
         for i in 0..self.tabs.len() {
             let Some(t) = self.tab_mut(i) else { continue };
@@ -1453,6 +1469,7 @@ impl SchreibApp {
                 continue;
             };
             let (key, seq) = (j.key, j.seq);
+            let mut discard = false;
             if t.dirty || t.saving {
                 let paused = t.save_block == files::SaveBlock::Paused || t.read_only;
                 let job = self.save_job_for(t, path.clone(), seq);
@@ -1465,16 +1482,22 @@ impl SchreibApp {
                 if let Err(e) = result {
                     tracing::error!(?path, "Speichern beim Beenden fehlgeschlagen: {e}");
                     match self.rescue_copy(job) {
-                        Some(copy) => tracing::warn!(?copy, "Kopie gesichert"),
+                        Some(copy) => {
+                            tracing::warn!(?copy, "Kopie gesichert");
+                            discard = files::journal_useless_after_rescue(&e);
+                        }
                         None => {
                             tracing::error!("Auch die Notfallkopie schlug fehl; das Journal bleibt")
                         }
                     }
                 }
             }
-            self.storage.close(key, false);
+            self.storage.close(key, discard);
         }
         self.storage.shutdown();
+        // Neue Dateistände in die Einstellungen übernehmen: Sonst hielte der nächste
+        // Start das eigene Speichern beim Beenden für eine fremde Änderung.
+        self.handle_storage_events();
         self.flush_settings(true);
     }
 
