@@ -885,11 +885,17 @@ impl SchreibApp {
         if dest.extension().is_none() {
             dest.set_extension("zip");
         }
-        // Speichern, damit der aktuelle Stand mit drin ist.
-        self.save(false);
+        // Speichern, damit der aktuelle Stand mit drin ist (Entwürfe haben noch keinen Ort).
+        self.finish_edits();
+        if !self.tab.draft {
+            self.save_now();
+        }
+        let saved = self.storage.barrier();
         let backups = crate::library::backup_dir(&root);
         let shown = dest.display().to_string();
         self.folder_backup = Some(std::thread::spawn(move || {
+            // Erst packen, wenn alle laufenden Speicheraufträge fertig sind.
+            let _ = saved.recv();
             ink_format::archive::zip_folder(&root, &dest, &|rel| root.join(rel) == backups)
                 .map(|n| (n, shown))
                 .map_err(|e| e.to_string())
