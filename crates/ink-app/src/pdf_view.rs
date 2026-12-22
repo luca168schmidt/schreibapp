@@ -76,7 +76,8 @@ pub struct PdfView {
     failed: HashMap<AssetId, String>,
     requested_open: HashSet<AssetId>,
     tiles: HashMap<TileKey, CachedTile>,
-    in_flight: HashSet<TileKey>,
+    /// Nicht renderbare Kacheln: nicht in jedem Frame erneut anfordern.
+    failed_tiles: HashSet<TileKey>,
     /// Wünsche dieses Frames: (Priorität, Kachel, Seitengröße).
     wanted: Vec<(u8, f32, TileKey, (f32, f32))>,
     frame: u64,
@@ -110,7 +111,7 @@ impl PdfView {
             failed: HashMap::new(),
             requested_open: HashSet::new(),
             tiles: HashMap::new(),
-            in_flight: HashSet::new(),
+            failed_tiles: HashSet::new(),
             wanted: Vec::new(),
             frame: 0,
             texture_bytes: 0,
@@ -146,6 +147,7 @@ impl PdfView {
     pub fn document_changed(&mut self) {
         self.hits.clear();
         self.hit_cursor = 0;
+        self.failed_tiles.clear();
     }
 
     /// Ergebnisse des Dienstes abholen. Zu Beginn jedes Frames aufrufen.
@@ -170,7 +172,6 @@ impl PdfView {
                     }
                 },
                 ServiceEvent::Tile(img) => {
-                    self.in_flight.remove(&img.key);
                     let size = [img.width as usize, img.height as usize];
                     if img.rgba.len() != size[0] * size[1] * 4 {
                         continue;
@@ -198,8 +199,8 @@ impl PdfView {
                     }
                 }
                 ServiceEvent::TileFailed(key, e) => {
-                    self.in_flight.remove(&key);
                     tracing::warn!("Kachel fehlgeschlagen: {e}");
+                    self.failed_tiles.insert(key);
                 }
                 ServiceEvent::Exported { path, result } => {
                     self.exporting = self.exporting.saturating_sub(1);
@@ -327,7 +328,7 @@ impl PdfView {
                 painter.image(t.tex.id(), rect, uv, Color32::WHITE);
             }
             None => {
-                if !self.in_flight.contains(key) {
+                if !self.failed_tiles.contains(key) {
                     self.wanted
                         .push((priority, distance, key.clone(), ctx.size));
                 }
