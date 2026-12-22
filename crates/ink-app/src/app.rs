@@ -1332,7 +1332,12 @@ impl SchreibApp {
                     }
                     self.tab.dirty = true;
                     self.pump_journal();
-                    self.storage.discard(l.path);
+                    if applied == n {
+                        self.storage.discard(l.path);
+                    } else {
+                        // Rest nicht anwendbar: Journal aufheben statt löschen.
+                        crate::storage::set_aside(&self.storage.recovery_dir, &l.path);
+                    }
                     active_path = Some(file);
                     let changes = |k: usize| {
                         if k == 1 {
@@ -1348,14 +1353,7 @@ impl SchreibApp {
                     });
                 }
                 Err(e) => {
-                    let failed = self.storage.recovery_dir.join("nicht-wiederherstellbar");
-                    let moved = std::fs::create_dir_all(&failed).and_then(|()| {
-                        let name = l.path.file_name().unwrap_or_default();
-                        std::fs::rename(&l.path, failed.join(name))
-                    });
-                    if let Err(me) = moved {
-                        tracing::warn!("Journal konnte nicht beiseitegelegt werden: {me}");
-                    }
+                    crate::storage::set_aside(&self.storage.recovery_dir, &l.path);
                     self.set_status(
                         format!("Wiederherstellung von „{title}“ nicht möglich: {e}"),
                         true,
