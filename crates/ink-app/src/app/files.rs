@@ -391,6 +391,64 @@ impl SchreibApp {
         true
     }
 
+    /// Wartet auf laufende Speicheraufträge und übernimmt deren Ergebnisse.
+    /// Nötig, bevor eine Datei umbenannt, verschoben oder weggelegt wird.
+    pub(crate) fn settle_saves(&mut self) {
+        self.storage.flush();
+        self.handle_storage_events();
+    }
+
+    /// Speichert den Tab `i` vor dem Schließen. Das Ergebnis wird in
+    /// `closing` abgewartet; ist Speichern gerade nicht möglich, entsteht
+    /// sofort eine Kopie im Speicherordner.
+    pub(super) fn save_closing(&mut self, i: usize) {
+        if let Some(t) = self.tab_mut(i) {
+            t.doc.title = t.title();
+        }
+        let Some(t) = self.tab_ref(i) else { return };
+        if !t.dirty && !t.saving {
+            return;
+        }
+        let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
+            return;
+        };
+        let (key, seq) = (j.key, j.seq);
+        let job = self.save_job_for(t, path.clone(), seq);
+        if t.read_only || t.save_block == SaveBlock::Paused {
+            self.rescue_closed(key, job, &SaveError::Conflict);
+            return;
+        }
+        if t.dirty {
+            self.storage.save(key, self.save_job_for(t, path, seq));
+        }
+        self.closing.push(ClosingSave { key, job });
+    }
+
+    /// Ein geschlossener Tab ließ sich nicht speichern: Kopie anlegen und melden.
+    fn rescue_closed(&mut self, key: u64, job: SaveJob, error: &SaveError) {
+        let name = display_name(&job.file);
+        if let Some(copy) = self.rescue_copy(job) {
+            if journal_useless_after_rescue(error) {
+                self.storage.discard_closed(key);
+            }
+            self.set_status(
+                format!(
+                    "„{name}“ konnte nicht gespeichert werden. Deine Änderungen liegen in {}",
+                    copy.display()
+                ),
+                true,
+            );
+            self.library.refresh();
+        } else {
+            self.set_status(
+                format!(
+                    "„{name}“ konnte nicht gespeichert werden. Der Absturzschutz bleibt erhalten."
+                ),
+                true,
+            );
+        }
+    }
+
     /// Fragt nach Ort und Format (Notiz oder PDF) und stellt den Tab dorthin um.
     fn save_as_dialog(&mut self) -> bool {
         let current = self.tab.path.clone();
@@ -559,6 +617,8 @@ impl SchreibApp {
                 return;
             }
             self.close_tab_now(i, true);
+            // Ein noch laufendes Autosave würde den gelöschten Entwurf neu anlegen.
+            self.settle_saves();
             if let Some(p) = path {
                 let _ = std::fs::remove_file(p);
             }
@@ -701,6 +761,7 @@ impl SchreibApp {
             DraftChoice::Discard => {
                 let path = self.tab_ref(i).and_then(|t| t.path.clone());
                 self.close_tab_now(i, true);
+                self.settle_saves();
                 if let Some(p) = path {
                     let _ = std::fs::remove_file(p);
                 }

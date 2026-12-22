@@ -1149,7 +1149,7 @@ impl SchreibApp {
                 .to_owned();
             tab.path = Some(moved.clone());
             // Neuer Titel steht erst nach dem nächsten Speichern in der Datei.
-            tab.dirty = true;
+            tab.dirty = !tab.read_only;
             if let Some(j) = &tab.journal {
                 retarget.push((j.key, moved, tab.doc.title.clone()));
             }
