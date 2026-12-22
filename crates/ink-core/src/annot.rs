@@ -252,6 +252,45 @@ pub fn collect(doc: &Document) -> Vec<Annotation> {
     out
 }
 
+/// Platzhalter für Text unter einer Schwärzung.
+pub const REDACTED_TEXT: &str = "[geschwärzt]";
+
+/// Wie [`collect`], aber für den Export: Texte von Markierungen und Notizen,
+/// die unter einer Schwärzung liegen, werden durch [`REDACTED_TEXT`] ersetzt.
+#[must_use]
+pub fn collect_for_export(doc: &Document) -> Vec<Annotation> {
+    let mut clean = doc.clone();
+    for page in &mut clean.pages {
+        let rects = crate::redact::redaction_rects(page);
+        if rects.is_empty() {
+            continue;
+        }
+        let covered = |it: &Item| rects.iter().any(|r| r.intersects(&it.bounds()));
+        // Markierungen über mehrere Zeilen: eine verdeckte Zeile genügt.
+        let groups: Vec<ItemId> = page
+            .visible_items()
+            .filter(|it| covered(it))
+            .filter_map(|it| it.extra().group())
+            .collect();
+        for it in page.layers.iter_mut().flat_map(|l| &mut l.items) {
+            if !covered(it) && !it.extra().group().is_some_and(|g| groups.contains(&g)) {
+                continue;
+            }
+            match it {
+                Item::Stroke(s) => {
+                    if let Some(mut m) = s.extra.markup().cloned() {
+                        REDACTED_TEXT.clone_into(&mut m.text);
+                        s.extra.set_markup(Some(m));
+                    }
+                }
+                Item::Text(t) => REDACTED_TEXT.clone_into(&mut t.text),
+                Item::Image(_) => {}
+            }
+        }
+    }
+    collect(&clean)
+}
+
 /// Ausgabeformat des Anmerkungs-Exports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {
@@ -402,6 +441,26 @@ mod tests {
         doc.pages[0].title = "Einleitung".into();
         doc.pages[1].marks = vec![PageMark::Exam];
         doc
+    }
+
+    #[test]
+    fn export_hides_text_under_redactions() {
+        let mut doc = doc_with_markup();
+        // Deckt nur die zweite Zeile der Markierung „Hallo Welt“.
+        doc.pages[1]
+            .active_layer_mut()
+            .items
+            .push(Item::Stroke(crate::redact::redaction(
+                crate::geom::Rect::new(Point::new(0.0, 118.0), Point::new(90.0, 130.0)),
+            )));
+        let texts = |l: Vec<Annotation>| l.into_iter().map(|a| a.text).collect::<Vec<_>>();
+        let shown = texts(collect_for_export(&doc));
+        assert!(!shown.iter().any(|t| t.contains("Welt")), "{shown:?}");
+        assert!(shown.iter().any(|t| t == REDACTED_TEXT));
+        assert!(shown.iter().any(|t| t == "Merken!"));
+        assert!(shown.iter().any(|t| t.contains("zitiert")));
+        // In der App bleibt der Text sichtbar.
+        assert!(texts(collect(&doc)).iter().any(|t| t.contains("Welt")));
     }
 
     #[test]

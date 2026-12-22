@@ -61,3 +61,33 @@ fn svg_of_pdf_page_and_of_selection() {
     assert!(e.export_svg(&doc, 0, Some(&[])).is_err());
     assert!(e.export_svg(&doc, 5, None).is_err());
 }
+
+/// Eine geschwärzte Seite steckt nur als Bild in der SVG, nicht als Striche.
+#[test]
+fn svg_does_not_leak_redacted_strokes() {
+    let mut e = match Engine::new() {
+        Ok(e) => e,
+        Err(err) => {
+            eprintln!("SVG-Test übersprungen: {err}");
+            return;
+        }
+    };
+    let mut doc = Document::new("Test");
+    let secret = line(400.0);
+    let id = secret.id();
+    doc.pages[0].active_layer_mut().items.push(secret);
+    doc.pages[0]
+        .active_layer_mut()
+        .items
+        .push(Item::Stroke(ink_core::redact::redaction(
+            ink_core::geom::Rect::new(
+                ink_core::Point::new(80.0, 380.0),
+                ink_core::Point::new(320.0, 420.0),
+            ),
+        )));
+    let svg = String::from_utf8(e.export_svg(&doc, 0, None).unwrap()).unwrap();
+    assert_eq!(svg.matches("<path").count(), 0);
+    assert!(svg.contains("data:image/png;base64,iVBOR"));
+    // Der verdeckte Strich allein darf auch nicht heraus.
+    assert!(e.export_svg(&doc, 0, Some(&[id])).is_err());
+}

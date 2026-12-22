@@ -10,7 +10,9 @@ use crate::color::Rgba;
 use crate::document::{Item, Page};
 use crate::fill::{FillPattern, ShapeFill};
 use crate::geom::{Point, Rect};
+use crate::id::ItemId;
 use crate::stroke::{PenKind, Stroke, StrokePoint, StrokeStyle};
+use std::collections::HashSet;
 
 /// Schwärzung über `r` (Seitenpunkte).
 #[must_use]
@@ -45,6 +47,27 @@ pub fn is_redaction(item: &Item) -> bool {
 #[must_use]
 pub fn page_has_redaction(page: &Page) -> bool {
     page.visible_items().any(is_redaction)
+}
+
+/// Rechtecke aller sichtbaren Schwärzungen der Seite.
+#[must_use]
+pub fn redaction_rects(page: &Page) -> Vec<Rect> {
+    page.visible_items()
+        .filter(|it| is_redaction(it))
+        .map(Item::bounds)
+        .collect()
+}
+
+/// Liegt eines der Elemente `ids` (selbst keine Schwärzung) ganz oder teilweise
+/// unter einer Schwärzung? Dann darf es nicht einzeln exportiert werden.
+#[must_use]
+pub fn hides_any(page: &Page, ids: &HashSet<ItemId>) -> bool {
+    let rects = redaction_rects(page);
+    !rects.is_empty()
+        && page
+            .visible_items()
+            .filter(|it| ids.contains(&it.id()) && !is_redaction(it))
+            .any(|it| rects.iter().any(|r| r.intersects(&it.bounds())))
 }
 
 /// Rechteck um mehrere Elemente (leer: `None`).
@@ -99,6 +122,30 @@ mod tests {
         assert!(!e.is_empty());
         e.set_redact(false);
         assert!(e.is_empty());
+    }
+
+    #[test]
+    fn items_under_a_redaction_are_found() {
+        let line = |y: f32| {
+            let mut s = Stroke::new(StrokeStyle::default());
+            s.push(StrokePoint::new(20.0, y, 1.0), 0.0);
+            s.push(StrokePoint::new(90.0, y, 1.0), 1.0);
+            Item::Stroke(s)
+        };
+        let (hidden, free) = (line(30.0), line(200.0));
+        let black = Item::Stroke(redaction(Rect::new(
+            Point::new(10.0, 20.0),
+            Point::new(110.0, 40.0),
+        )));
+        let mut page = Page::new(PageSize::A4, Background::Paper(PaperTemplate::blank()));
+        let ids = |it: &Item| HashSet::from([it.id()]);
+        page.active_layer_mut().items.push(hidden.clone());
+        assert!(!hides_any(&page, &ids(&hidden)), "noch keine Schwärzung");
+        page.active_layer_mut().items.push(free.clone());
+        page.active_layer_mut().items.push(black.clone());
+        assert!(hides_any(&page, &ids(&hidden)));
+        assert!(!hides_any(&page, &ids(&free)));
+        assert!(!hides_any(&page, &ids(&black)));
     }
 
     #[test]

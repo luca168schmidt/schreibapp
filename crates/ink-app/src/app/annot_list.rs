@@ -90,7 +90,7 @@ impl SchreibApp {
 
     /// Anmerkungen als TXT/CSV/Markdown speichern (Dateidialog).
     pub(crate) fn export_annotations(&mut self, format: ExportFormat) {
-        let list = annot::collect(&self.tab.doc);
+        let list = annot::collect_for_export(&self.tab.doc);
         if list.is_empty() {
             self.set_status("Dieses Dokument hat noch keine Anmerkungen", false);
             return;

@@ -26,10 +26,28 @@ impl Engine {
         ))?;
         if let Some(ids) = items {
             let ids: HashSet<ItemId> = ids.iter().copied().collect();
+            if ink_core::redact::hides_any(page, &ids) {
+                return Err(PdfError::Image(
+                    "Die Auswahl liegt unter einer Schwärzung. Bitte die ganze Seite exportieren"
+                        .into(),
+                ));
+            }
             let items = ink_core::selection::collect_items(page, &ids);
             return ink_core::svg::items_svg(doc, &items)
                 .map(String::into_bytes)
                 .ok_or_else(|| PdfError::Image("Die Auswahl ist leer".into()));
+        }
+        if ink_core::redact::page_has_redaction(page) {
+            // Wie beim PDF-Export: nur als Bild, sonst stünde der Inhalt unter der
+            // Schwärzung (PDF-Bild und Striche) weiter lesbar in der SVG.
+            let (w, h) = page.size.dimensions();
+            let scale = PDF_SCALE.min(PDF_MAX_PX / w.max(h).max(1.0));
+            let png = self.export_png(doc, page_index, scale * 72.0)?;
+            let mut flat = page.clone();
+            for layer in &mut flat.layers {
+                layer.items.clear();
+            }
+            return Ok(ink_core::svg::page_svg(doc, &flat, Some(&png)).into_bytes());
         }
         let png = match page.background.pdf() {
             Some((id, src_page)) => {
