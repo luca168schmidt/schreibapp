@@ -166,7 +166,7 @@ impl Change {
             | Self::SetPageMarks { .. }
             | Self::SetPageTitle { .. }
             | Self::SetPageBookmarkColor { .. } => None,
-            | Self::SetPageScale { .. } => None,
+            Self::SetPageScale { .. } => None,
         }
     }
 
