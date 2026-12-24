@@ -30,15 +30,30 @@ fn bounds(items: &[Item]) -> ink_core::Rect {
     r
 }
 
-/// Vorschau der Elemente, eingepasst in `area`.
-fn preview(painter: &egui::Painter, area: Rect, items: &[Item]) {
+/// Text der leeren Vorschau: Ohne Eingabe ist noch nichts falsch.
+fn empty_text(tpl: &Template) -> &'static str {
+    let expr = match tpl {
+        Template::Logic(l) => &l.expr,
+        Template::Calc(c) => &c.expr,
+        _ => return "Ungültige Werte",
+    };
+    if expr.trim().is_empty() {
+        "Vorschau erscheint nach der Eingabe"
+    } else {
+        "Ungültiger Ausdruck"
+    }
+}
+
+/// Vorschau der Elemente, eingepasst in `area`; `empty` steht dort, wenn es
+/// nichts zu zeigen gibt.
+fn preview(painter: &egui::Painter, area: Rect, items: &[Item], empty: &str) {
     painter.rect_filled(area, 6.0, Color32::WHITE);
     let b = bounds(items);
     if b.is_empty() {
         painter.text(
             area.center(),
             egui::Align2::CENTER_CENTER,
-            "Ungültige Werte",
+            empty,
             egui::FontId::proportional(14.0),
             Color32::GRAY,
         );
@@ -373,7 +388,7 @@ impl SchreibApp {
                         ui.add(
                             crate::theme::text_field(&mut l.expr)
                                 .hint_text("z. B. Y = A·B + !C")
-                                .desired_width(300.0),
+                                .min_size(vec2(300.0, 0.0)),
                         );
                         ui.end_row();
                         if let Err(e) = ink_core::logic::parse(&l.expr) {
@@ -424,7 +439,7 @@ impl SchreibApp {
                         let r = ui.add(
                             crate::theme::text_field(&mut c.expr)
                                 .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
-                                .desired_width(300.0),
+                                .min_size(vec2(300.0, 0.0)),
                         );
                         if c.expr.is_empty() && !r.has_focus() {
                             r.request_focus();
@@ -467,7 +482,7 @@ impl SchreibApp {
             ui.add_space(6.0);
             let items = tpl.build();
             let (rect, _) = ui.allocate_exact_size(vec2(600.0, 260.0), egui::Sense::hover());
-            preview(ui.painter(), rect, &items);
+            preview(ui.painter(), rect, &items, empty_text(&tpl));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 let ok = !items.is_empty();
