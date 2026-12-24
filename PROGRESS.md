@@ -1,5 +1,35 @@
 # Fortschritt
 
+## Durchsicht 24.12.: Anzeigefehler in Menüs, Fenstern und Leisten
+
+**Kurz:** Jedes Menü, jedes Fenster und jedes Werkzeug in der laufenden App geöffnet und angesehen: hell und dunkel,
+1440 bis 456 Punkte breit, Hochformat 912 × 1368, 200 % Skalierung, Maus und nachgestellte Berührung. Behoben sind
+die Punkte unten (je Fix ein Commit). Dateiformat unverändert. Tests: 468 (18 neu). Geprüft unter Linux, **auf dem
+Surface mit Stift und Finger noch nicht.**
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Leere Kästchen statt Pfeilen, Haken und Abspielsymbolen | Die Schriften enthielten diese Zeichen nicht | „⋯“ → „Lernen“, Strich-Replay, Messen |
+| Lange Menüs ragten aus dem Fenster, Text klebte am Rand, Hinweise hatten große Lücken | egui begrenzt Menüs nicht in der Höhe, gibt 2 Punkte Rand und setzt Menütext im Blocksatz | „⋯“ und Seiten-Menü in einem niedrigen Fenster öffnen |
+| Inhalt schien durch Menüs und Leisten | Flächen waren leicht durchsichtig | Menü über einer beschriebenen Seite öffnen |
+| Manche Menüs und Fenster öffneten zu klein und sprangen | Der Rollbereich merkte sich die Höhe der vorigen Öffnung | „Koordinaten, Funktion, Tabelle …“, zwischen den Reitern wechseln |
+| Knöpfe der Werkzeugleiste lagen übereinander | Bei wenig Breite wurde nichts ausgeblendet | Fenster schmal ziehen: Überzähliges steht oben im „⋯“-Menü |
+| Leisten am unteren Rand verdeckten sich | Jede hatte einen festen Platz | Messen, Zoom-Box und Suche zusammen öffnen |
+| Lange Dateinamen schoben die Tabs aus dem Bild | Titel waren unbegrenzt breit | Mehrere PDFs mit langen Namen öffnen; Mausrad über den Tabs |
+| Bibliothek: Namen lagen auf dem Datum, Knöpfe auf dem Ordnerpfad | Namen durften beliebig viele Zeilen haben, die Kopfzeile brach nicht um | Notiz mit langem Namen, Unterordner, schmales Fenster |
+| Seitenleiste schnitt Knöpfe ab; beim Auswählen rutschten die Vorschauen weg | Zu wenig Platz; Leiste erschien erst mit der ersten Auswahl | „Auswählen“ antippen, Seiten anhaken |
+| Finger-Menü: Einträge liefen über den Rand | Menü war schmaler als die längsten Texte | Mit dem Finger lange auf eine Auswahl drücken |
+| Textfeld ging beim Loslassen wieder zu, Text dunkel auf dunkel | egui nimmt nach einem Klick auf die Fläche den Fokus weg; Schreibmarke hatte die Designfarbe | Textwerkzeug, auf die Seite tippen, schreiben |
+| PDF-Suche: erst ins Feld klicken, Treffer blieben nach dem Schließen stehen | Fokus und Trefferliste wurden nicht gesetzt | Strg+F, tippen, Esc |
+| Farbwähler änderte Farben schon beim Öffnen und war englisch | Rundung im egui-Farbwähler | „+“ neben den Farben, wieder schließen |
+| Zahlenfelder nahmen kein Komma an | egui kennt nur den Punkt | Liniendicke „1,5“ eintippen |
+| Rechnung: Schriftgröße ließ sich nicht eintippen | Das Ausdruck-Feld holte sich den Fokus zurück | „⋯“ → „Rechnen …“, Schriftgröße antippen |
+| Lineal: Winkel und Drehknopf lagen auf der Skala | Feste Plätze ohne Rücksicht auf die Zahlen | Lineal einblenden und drehen |
+| Esc schloss manche Rückfragen nicht | Nicht abgefragt | Neue Notiz beschreiben, Tab schließen, Esc |
+| Kleineres | Regler-Füllung ragte heraus, Rot und Grün im dunklen Design schlecht lesbar, Zeichenhilfen-Menü sprang beim Umschalten, Vorschlag beim neuen Ordner musste erst gelöscht werden, Auswahl-Menü blieb hinter der Sticker-Vorschau offen, „1 Einträge“ | – |
+
 ## Durchsicht 22.12.: Fehler und Ruckler
 
 **Kurz:** Kompletter Code noch einmal gelesen, Schwerpunkt Datensicherheit. Behoben sind die Punkte unten (je Fix ein
