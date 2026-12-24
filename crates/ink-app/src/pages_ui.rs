@@ -316,9 +316,14 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .on_hover_text("Nur markierte Seiten zeigen");
     });
     let selected = app.tab.page_selection.len();
-    if selected > 0 {
+    // Im Auswahlmodus steht die Leiste von Anfang an da. Erschiene sie erst mit der
+    // ersten Seite, rutschten die Seiten unter dem Finger weg.
+    if selected > 0 || app.select_mode {
         ui.label(format!("{selected} ausgewählt"));
         ui.horizontal_wrapped(|ui| {
+            if selected == 0 {
+                ui.disable();
+            }
             if ui.small_button("Duplizieren").clicked() {
                 action = Some(PageAction::DuplicateSelection);
             }
