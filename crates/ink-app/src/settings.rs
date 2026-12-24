@@ -132,7 +132,8 @@ pub struct Settings {
     pub library_sort: LibrarySort,
     /// Zuletzt geöffnet: Pfad → Unix-Sekunden (für die Sortierung).
     pub opened_at: std::collections::BTreeMap<String, u64>,
-    /// Vor dem ersten Überschreiben einer fremden PDF `Name.original.pdf` anlegen.
+    /// Vor dem ersten Überschreiben einer fremden PDF deren Original aufheben
+    /// (im App-Ordner, siehe `library::originals_dir`).
     pub keep_pdf_original: bool,
     /// Windows: im Explorer für PDFs und `.snote` anbieten (nur auf Wunsch).
     pub file_association: bool,

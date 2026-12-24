@@ -49,6 +49,11 @@ pub(crate) fn backup_dir(library: &Path) -> PathBuf {
     app_dir(library).join("backups")
 }
 
+/// Unbeschriebene Fassungen fremder PDFs, in die geschrieben wurde.
+pub(crate) fn originals_dir(library: &Path) -> PathBuf {
+    app_dir(library).join("originale")
+}
+
 pub(crate) fn trash_dir(library: &Path) -> PathBuf {
     app_dir(library).join("papierkorb")
 }

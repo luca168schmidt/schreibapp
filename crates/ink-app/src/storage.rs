@@ -659,7 +659,7 @@ mod tests {
                             seq,
                             backup_dir: None,
                             expect: None,
-                            keep_original: false,
+                            originals_dir: None,
                         },
                     )
                     .unwrap();
@@ -747,7 +747,7 @@ mod tests {
                 seq: 0,
                 backup_dir: None,
                 expect: crate::docfile::stamp(&file),
-                keep_original: false,
+                originals_dir: None,
             },
         );
         storage.flush();
@@ -782,7 +782,7 @@ mod tests {
             seq: 0,
             backup_dir: None,
             expect,
-            keep_original: false,
+            originals_dir: None,
         };
         let opened = crate::docfile::stamp(&a);
         storage.save_blocking(key, job(&a, opened)).unwrap();

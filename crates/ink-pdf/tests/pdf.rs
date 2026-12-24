@@ -8,8 +8,8 @@ use ink_core::asset::{Asset, AssetKind};
 use ink_core::document::{Document, Item, Page, PageSize};
 use ink_core::paper::{Background, PaperKind, PaperTemplate};
 use ink_core::{PenKind, Rgba, Stroke, StrokePoint, StrokeStyle};
-use lopdf::dictionary;
 use ink_pdf::{Engine, ExportOptions, Outside, PixelRegion, TILE_PX, TileKey};
+use lopdf::dictionary;
 
 fn engine() -> Option<Engine> {
     match Engine::new() {

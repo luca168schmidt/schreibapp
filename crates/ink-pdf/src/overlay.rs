@@ -182,9 +182,7 @@ pub(crate) fn append_notes(
         };
         let open = inc.new_document.add_object(plain_stream(b"q\n"));
         let tail = format!("\nQ\nq /{name} Do Q\n");
-        let close = inc
-            .new_document
-            .add_object(plain_stream(tail.as_bytes()));
+        let close = inc.new_document.add_object(plain_stream(tail.as_bytes()));
         let mut contents = vec![Object::Reference(open)];
         contents.extend(old_contents);
         contents.push(Object::Reference(close));

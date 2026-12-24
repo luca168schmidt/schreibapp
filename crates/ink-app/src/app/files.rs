@@ -398,7 +398,12 @@ impl SchreibApp {
             seq,
             backup_dir,
             expect: tab.disk,
-            keep_original: tab.foreign_pdf && self.settings.keep_pdf_original,
+            originals_dir: (tab.foreign_pdf && self.settings.keep_pdf_original)
+                .then(|| {
+                    self.library_root()
+                        .map(|r| crate::library::originals_dir(&r))
+                })
+                .flatten(),
         }
     }
 
@@ -843,7 +848,7 @@ impl SchreibApp {
         let job = SaveJob {
             file: target.clone(),
             expect: None,
-            keep_original: false,
+            originals_dir: None,
             backup_dir: None,
             ..job
         };

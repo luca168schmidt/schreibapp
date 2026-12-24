@@ -123,9 +123,15 @@ impl SchreibApp {
                     if ui
                         .checkbox(
                             &mut self.settings.keep_pdf_original,
-                            "Vor dem ersten Speichern in eine fremde PDF eine Kopie „Name.original.pdf“ \
-                             daneben anlegen",
+                            "Vor dem ersten Speichern in eine fremde PDF das Original aufheben",
                         )
+                        .on_hover_text(format!(
+                            "Im Ordner der PDF gibt es nur die eine Datei. Das Original liegt in {}",
+                            self.library_root().map_or_else(
+                                || "–".to_owned(),
+                                |r| crate::library::originals_dir(&r).display().to_string()
+                            )
+                        ))
                         .changed()
                     {
                         self.settings_changed();
