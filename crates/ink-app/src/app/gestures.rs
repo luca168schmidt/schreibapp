@@ -6,17 +6,14 @@
 //! und den Schwung beim Loslassen. [`Kinetic`] rechnet den Schwung und den
 //! Gummiband-Effekt an den Dokumenträndern. Beides ist ohne Fenster testbar.
 
+use crate::press::LONG_PRESS_SECS;
 use egui::{Pos2, Vec2};
 use std::collections::VecDeque;
 
-/// So lange muss ein Finger ruhig liegen, bis es als langes Drücken gilt (s).
-pub(crate) const LONG_PRESS_SECS: f64 = 0.5;
 /// Bewegung unterhalb dieses Radius (Bildschirmpunkte) gilt als Stillhalten.
 pub(crate) const SLOP: f32 = 10.0;
 /// Längste Dauer eines Zwei-/Drei-Finger-Tipps (erster Kontakt bis letztes Abheben).
 pub(crate) const MULTI_TAP_SECS: f64 = 0.25;
-/// Ab hier zeigt sich der wachsende Ring beim Halten (kein Flackern beim Scrollen).
-pub(crate) const RING_DELAY_SECS: f64 = 0.12;
 /// Zeitfenster für die Geschwindigkeit beim Loslassen (s).
 const VELOCITY_WINDOW: f64 = 0.08;
 /// Zeitkonstante des Schwung-Abklingens (iOS/Android ≈ 0,325 s).
@@ -147,12 +144,8 @@ impl Gestures {
         if !self.holding() {
             return None;
         }
-        let t = now - self.started;
-        if t < RING_DELAY_SECS {
-            return None;
-        }
-        let p = ((t - RING_DELAY_SECS) / (LONG_PRESS_SECS - RING_DELAY_SECS)).clamp(0.0, 1.0);
-        self.fingers.first().map(|f| (f.start, p as f32))
+        let p = crate::press::progress(now - self.started)?;
+        self.fingers.first().map(|f| (f.start, p))
     }
 
     /// Bis wann spätestens neu gezeichnet werden muss (Haltering, langes Drücken).

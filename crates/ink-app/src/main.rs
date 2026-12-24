@@ -20,6 +20,7 @@ mod menu_ui;
 mod pages_ui;
 mod pdf_view;
 mod pen_lines;
+mod press;
 mod settings;
 mod shortcuts;
 mod storage;

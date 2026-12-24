@@ -112,8 +112,9 @@ pub(crate) fn note(ui: &mut Ui, text: impl Into<egui::RichText>) {
     ui.vertical(|ui| ui.label(text.into().weak()));
 }
 
-/// Kontextmenü (Rechtsklick, langes Drücken).
+/// Kontextmenü (Rechtsklick, langes Drücken mit Finger oder Stift).
 pub(crate) fn context_menu(resp: &egui::Response, content: impl FnOnce(&mut Ui)) {
+    crate::press::opens_menu(resp);
     Popup::context_menu(resp)
         .style(style)
         .show(|ui| fit(ui, None, content));

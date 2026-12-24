@@ -3421,6 +3421,7 @@ impl eframe::App for SchreibApp {
             self.debug.record_frame(now, cpu);
         }
 
+        crate::press::begin_frame(&ctx);
         self.handle_storage_events();
         self.watch_clipboard(&ctx);
         self.file_dialogs_ui(&ctx);
