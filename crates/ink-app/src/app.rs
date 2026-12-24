@@ -759,7 +759,10 @@ impl SchreibApp {
         }
         self.apply(Transaction::new(changes), "PDF importieren");
         self.scroll_to_page(at);
-        self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+        self.set_status(
+            format!("PDF importiert: {name} ({})", count(n, "Seite", "Seiten")),
+            false,
+        );
     }
 
     /// Export als PDF oder PNG im Hintergrund.
@@ -949,7 +952,10 @@ impl SchreibApp {
             return;
         };
         match handle.join() {
-            Ok(Ok((n, path))) => self.set_status(format!("{n} Dateien gesichert in {path}"), false),
+            Ok(Ok((n, path))) => self.set_status(
+                format!("{} gesichert in {path}", count(n, "Datei", "Dateien")),
+                false,
+            ),
             Ok(Err(e)) => self.set_status(format!("Sicherung fehlgeschlagen: {e}"), true),
             Err(_) => self.set_status("Sicherung abgebrochen", true),
         }
@@ -3312,6 +3318,11 @@ impl SchreibApp {
     pub(crate) fn active_points(&self) -> usize {
         self.active.as_ref().map_or(0, |a| a.stroke.points.len())
     }
+}
+
+/// Anzahl mit passender Ein- oder Mehrzahl: „1 Seite“, „2 Seiten“.
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
 }
 
 fn file_name_of(path: &Path, fallback: &str) -> String {

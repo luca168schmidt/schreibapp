@@ -42,7 +42,12 @@ impl SchreibApp {
         let mut export: Option<ExportFormat> = None;
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(format!("{} Einträge", self.annot_list.cache.len())).small(),
+                egui::RichText::new(super::count(
+                    self.annot_list.cache.len(),
+                    "Eintrag",
+                    "Einträge",
+                ))
+                .small(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 crate::menu_ui::menu_button(ui, egui::RichText::new("Exportieren").small(), |ui| {
