@@ -85,7 +85,7 @@ impl SchreibApp {
     /// Untermenü „Lernen“ im ⋯-Menü. `true` = Menü schließen.
     pub(crate) fn learn_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let mut close = false;
-        ui.menu_button("Lernen", |ui| {
+        crate::menu_ui::menu_button(ui, "Lernen", |ui| {
             ui.label(egui::RichText::new("Haftnotiz einfügen").small().weak());
             ui.horizontal(|ui| {
                 for (name, c) in NOTE_COLORS {

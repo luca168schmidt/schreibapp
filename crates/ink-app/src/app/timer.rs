@@ -75,7 +75,7 @@ impl SchreibApp {
     /// Menüeinträge zum Starten (im „⋯“-Menü).
     pub(crate) fn timer_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let mut started = false;
-        ui.menu_button("Prüfungs-Timer", |ui| {
+        crate::menu_ui::menu_button(ui, "Prüfungs-Timer", |ui| {
             for m in [10, 15, 30, 45, 60, 90, 120] {
                 if ui.button(format!("{m} Minuten")).clicked() {
                     self.start_timer(m);
@@ -131,7 +131,7 @@ impl SchreibApp {
                 format_clock(t.total)
             ));
         let mut stop = false;
-        egui::Popup::menu(&resp).show(|ui| {
+        crate::menu_ui::menu(&resp, |ui| {
             if !done
                 && ui
                     .button(if t.running() { "Pause" } else { "Fortsetzen" })

@@ -15,6 +15,7 @@ mod instance;
 mod latency;
 mod library;
 mod library_pins;
+mod menu_ui;
 mod pages_ui;
 mod pdf_view;
 mod pen_lines;

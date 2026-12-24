@@ -766,7 +766,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
             Action::Open(e.path.clone())
         });
     }
-    resp.context_menu(|ui| {
+    crate::menu_ui::context_menu(&resp, |ui| {
         if e.is_dir {
             ui.label(egui::RichText::new("Farbe").small().weak());
             ui.horizontal(|ui| {
@@ -821,7 +821,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
             });
             ui.close();
         }
-        ui.menu_button("Verschieben nach", |ui| {
+        crate::menu_ui::menu_button(ui, "Verschieben nach", |ui| {
             let root = folders.first().cloned().unwrap_or_default();
             let here = e.path.parent().map(Path::to_path_buf);
             for f in folders {

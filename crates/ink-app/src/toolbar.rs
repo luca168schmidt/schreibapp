@@ -3,7 +3,7 @@
 use crate::app::{PendingAction, SchreibApp};
 use crate::settings::{Preset, Tool};
 use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
-use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
+use egui::{Color32, Sense, Vec2};
 use ink_core::eraser::{EraserFilter, EraserMode};
 use ink_core::{PenKind, Rgba};
 use std::time::Duration;
@@ -42,14 +42,9 @@ fn pen_icon(pen: PenKind, tip: Color32) -> Icon {
     }
 }
 
-/// Popover unter einem Knopf; bleibt offen, bis daneben getippt wird.
+/// Popover unter einem Knopf der Leiste.
 fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Popup::menu(resp)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(260.0);
-            content(ui);
-        });
+    crate::menu_ui::popover(resp, 260.0, content);
 }
 
 /// Eine schlanke Werkzeugleiste: links Ansicht/Rückgängig, Mitte Werkzeuge und
@@ -811,7 +806,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
     let cur = app.tab.current_page;
     let sel = app.selected_indices();
     ui.add_enabled_ui(ok, |ui| {
-        ui.menu_button("Exportieren", |ui| {
+        crate::menu_ui::menu_button(ui, "Exportieren", |ui| {
             if ui.button("Als PDF (alle Seiten)").clicked() {
                 app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default()));
                 *close = true;
@@ -978,6 +973,8 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 fn lasso_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    // Breit genug für alle Filter in einer Zeile.
+    ui.set_min_width(330.0);
     ui.strong("Lasso");
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -1538,7 +1535,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         } else if label_resp.clicked() {
                             activate = Some(i);
                         }
-                        label_resp.context_menu(|ui| {
+                        crate::menu_ui::context_menu(&label_resp, |ui| {
                             if ui.button("Schwebend öffnen").clicked() {
                                 float = Some(i);
                                 ui.close();

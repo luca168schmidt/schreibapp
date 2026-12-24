@@ -261,7 +261,7 @@ impl SchreibApp {
     /// Menü „Bild“ in der Auswahlleiste (genau ein Bild ausgewählt).
     pub(crate) fn image_edit_ui(&mut self, ui: &mut egui::Ui) {
         let armed = self.image_edit.free_crop.is_some();
-        ui.menu_button("Bild", |ui| {
+        crate::menu_ui::menu_button(ui, "Bild", |ui| {
             if ui
                 .selectable_label(armed, "Frei zuschneiden")
                 .on_hover_text("Danach den gewünschten Bereich mit dem Lasso umfahren")

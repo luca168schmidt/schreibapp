@@ -374,7 +374,7 @@ impl SchreibApp {
     /// Eintrag „Schwebendes Dokument“ im „⋯“-Menü. `true`, wenn etwas gewählt wurde.
     pub(crate) fn float_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let mut chosen = false;
-        ui.menu_button("Schwebendes Dokument", |ui| {
+        crate::menu_ui::menu_button(ui, "Schwebendes Dokument", |ui| {
             let mut tab = None;
             for i in 0..self.tab_count() {
                 if Some(i) == self.active_tab {
