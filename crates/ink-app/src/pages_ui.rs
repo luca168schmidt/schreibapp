@@ -171,10 +171,11 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
                     let n = sel.len();
                     app.apply(tx, "Seiten löschen");
                     app.tab.page_selection.clear();
-                    app.set_status(
-                        format!("{n} Seite(n) gelöscht (Rückgängig mit Strg+Z)"),
-                        false,
-                    );
+                    app.set_status_undo(if n == 1 {
+                        "1 Seite gelöscht".to_owned()
+                    } else {
+                        format!("{n} Seiten gelöscht")
+                    });
                 }
                 None => app.set_status("Mindestens eine Seite muss bleiben", true),
             }
@@ -193,7 +194,7 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
         PageAction::Delete(i) => match pages::delete_at(&app.tab.doc, i) {
             Some(tx) => {
                 app.apply(tx, "Seite löschen");
-                app.set_status("Seite gelöscht (Rückgängig mit Strg+Z)", false);
+                app.set_status_undo("Seite gelöscht");
             }
             None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
         },

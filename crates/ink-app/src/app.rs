@@ -3,7 +3,7 @@
 mod aids;
 mod annot_list;
 mod barrel;
-mod bottom;
+pub(crate) mod bottom;
 mod buttons_ui;
 mod callout;
 mod cover;
@@ -40,6 +40,7 @@ mod snap;
 mod snip;
 pub(crate) mod stamps;
 mod stickers;
+pub(crate) mod take_back;
 pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
@@ -477,6 +478,10 @@ pub struct SchreibApp {
     /// Finger: Gesten, Schwung, Ziel.
     touch: touch::TouchState,
     pub(crate) status: Option<(String, bool, Instant)>,
+    /// Was der Knopf in der gezeigten Meldung zurücknimmt.
+    take_back: Option<take_back::TakeBack>,
+    /// Fläche dieses Knopfs: Dort bedient der Stift ihn, statt zu schreiben.
+    pub(crate) take_back_button: Option<Rect>,
     window_title: String,
     pub(crate) debug: DebugInfo,
     /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
@@ -621,6 +626,8 @@ impl SchreibApp {
             touch_active: false,
             touch: touch::TouchState::default(),
             status: None,
+            take_back: None,
+            take_back_button: None,
             window_title: String::new(),
             debug: DebugInfo::default(),
             hex_input: String::new(),
@@ -707,6 +714,7 @@ impl SchreibApp {
             tracing::info!("{msg}");
         }
         self.status = Some((msg, error, Instant::now()));
+        self.take_back = None;
     }
 
     /// Ist das Dokument leer und unverändert (eine leere Seite)?
@@ -1901,10 +1909,13 @@ impl SchreibApp {
                 Ok(pages) => {
                     self.invalidate(&pages);
                     self.tab.dirty = true;
-                    self.set_status(
-                        format!("Durchstreichen: {removed} Strich(e) gelöscht"),
-                        false,
-                    );
+                    // Ohne Knopf: Mitten im Schreiben soll nichts auf der Seite im Weg sein.
+                    let msg = if removed == 1 {
+                        "Durchstreichen: 1 Strich gelöscht".to_owned()
+                    } else {
+                        format!("Durchstreichen: {removed} Striche gelöscht")
+                    };
+                    self.set_status(msg, false);
                 }
                 Err(e) => self.set_status(format!("Durchstreichen fehlgeschlagen: {e}"), true),
             }
@@ -2107,6 +2118,8 @@ impl SchreibApp {
         };
         // Schwebendes Dokument: dort wirkt der Stift wie eine Maus.
         holes.extend(self.float_capture_hole(canvas_rect, ppp));
+        let button = self.take_back_button.map(|r| (egui::Order::Foreground, r));
+        holes.extend(menus::capture_holes(button, canvas_rect, ppp));
         pen.set_capture_holes(&holes);
         let samples: Vec<PenSample> = pen.drain().collect();
         for (k, &s) in samples.iter().enumerate() {

@@ -1989,33 +1989,67 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
         return;
     }
     let (msg, err) = (msg.clone(), *err);
-    egui::Area::new(egui::Id::unique("meldung"))
-        .anchor(egui::Align2::CENTER_BOTTOM, app.bottom.offset(18.0))
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("meldung"));
+    let mut offset = app.bottom.offset(18.0);
+    offset.x = crate::app::bottom::beside_menu(ctx, layer);
+    let tapped = egui::Area::new(layer.id)
+        .anchor(egui::Align2::CENTER_BOTTOM, offset)
         .interactable(true)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let fill = if err {
-                Color32::from_rgb(0xB3, 0x26, 0x1E)
-            } else {
-                Color32::from_rgb(0x2B, 0x2D, 0x33)
-            };
-            let resp = egui::Frame::new()
-                .fill(fill.gamma_multiply(0.94))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    ui.set_max_width(640.0);
-                    ui.add(egui::Label::new(
-                        egui::RichText::new(msg).color(Color32::WHITE),
-                    ));
-                })
-                .response
-                .interact(Sense::click());
-            if resp.clicked() {
-                app.status = None;
-            }
-        });
+        .order(layer.order)
+        .show(ctx, |ui| message(ui, &msg, err, app.take_back_label()))
+        .inner;
+    app.take_back_button = tapped.button;
+    if tapped.take_back {
+        app.take_back();
+    } else if tapped.dismiss {
+        app.status = None;
+    }
     ctx.request_repaint_after(Duration::from_millis(500));
+}
+
+/// Was mit der Meldung passiert ist.
+#[derive(Debug, Default, PartialEq)]
+struct Tapped {
+    /// Fläche des Knopfs „Zurückholen“ oder „Rückgängig“.
+    button: Option<egui::Rect>,
+    take_back: bool,
+    /// Meldung angetippt: Sie verschwindet.
+    dismiss: bool,
+}
+
+/// Inhalt der Meldung: Text und, wenn es etwas zurückzunehmen gibt, ein Knopf.
+fn message(ui: &mut egui::Ui, msg: &str, err: bool, button: Option<&str>) -> Tapped {
+    let fill = if err {
+        Color32::from_rgb(0xB3, 0x26, 0x1E)
+    } else {
+        Color32::from_rgb(0x2B, 0x2D, 0x33)
+    };
+    let mut tapped = Tapped::default();
+    let frame = egui::Frame::new()
+        .fill(fill.gamma_multiply(0.94))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.set_max_width(640.0);
+            let text = egui::Label::new(egui::RichText::new(msg).color(Color32::WHITE));
+            let Some(button) = button else {
+                ui.add(text);
+                return;
+            };
+            ui.horizontal(|ui| {
+                tapped.dismiss = ui.add(text.sense(Sense::click())).clicked();
+                ui.add_space(6.0);
+                let label = egui::RichText::new(button).strong().color(Color32::WHITE);
+                let button = ui.add(egui::Button::new(label).fill(Color32::from_white_alpha(38)));
+                tapped.button = Some(button.rect);
+                tapped.take_back = button.clicked();
+            });
+        });
+    // Läge die ganze Fläche über dem Knopf, bekäme sie dessen Klick.
+    if button.is_none() {
+        tapped.dismiss = frame.response.interact(Sense::click()).clicked();
+    }
+    tapped
 }
 
 #[cfg(test)]

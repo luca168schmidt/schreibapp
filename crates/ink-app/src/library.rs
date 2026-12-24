@@ -5,6 +5,7 @@
 //! `.schreibapp/backups` und `.schreibapp/papierkorb`.
 
 use crate::app::SchreibApp;
+use crate::app::take_back::TakeBack;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -253,6 +254,20 @@ pub(crate) fn move_into(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     let target = unique_path(dir, stem, ext);
     crate::filelock::relocate(path, || {
         std::fs::rename(path, &target).map(|()| target.clone())
+    })
+}
+
+/// Legt eine verschobene Notiz (oder einen Ordner) an ihren alten Platz `before`
+/// zurück. Ist er inzwischen besetzt, bekommt sie daneben einen freien Namen.
+pub(crate) fn put_back(now: &Path, before: &Path) -> std::io::Result<PathBuf> {
+    if before.exists() {
+        let dir = before
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Der alte Ordner fehlt"))?;
+        return move_into(now, dir);
+    }
+    crate::filelock::relocate(now, || {
+        std::fs::rename(now, before).map(|()| before.to_path_buf())
     })
 }
 
@@ -1198,20 +1213,40 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
         Action::Move(path, to) => {
             app.settle_openings();
             app.settle_saves();
-            move_into(&path, &to).map(|new| app.path_moved(&path, &new))
+            move_into(&path, &to).map(|new| {
+                app.path_moved(&path, &new);
+                let name = |p: &Path| {
+                    let n = if p.is_dir() {
+                        p.file_name()
+                    } else {
+                        p.file_stem()
+                    };
+                    n.map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                };
+                let target = if to == root {
+                    "Alle Notizen".to_owned()
+                } else {
+                    name(&to)
+                };
+                let msg = format!("„{}“ nach „{target}“ verschoben", name(&new));
+                let what = TakeBack::File {
+                    now: new,
+                    before: path.clone(),
+                };
+                app.set_status_with(msg, what);
+            })
         }
         Action::Trash(path) => {
             app.settle_openings();
             app.close_tabs_under(&path);
             app.settle_saves();
-            move_to_trash(root, &path).map(|_| {
-                app.set_status(
-                    format!(
-                        "In den Papierkorb gelegt (wiederherstellbar in {})",
-                        trash_dir(root).display()
-                    ),
-                    false,
+            move_to_trash(root, &path).map(|now| {
+                let msg = format!(
+                    "In den Papierkorb gelegt (wiederherstellbar in {})",
+                    trash_dir(root).display()
                 );
+                let before = path.clone();
+                app.set_status_with(msg, TakeBack::File { now, before });
             })
         }
         Action::ChooseLibrary => {

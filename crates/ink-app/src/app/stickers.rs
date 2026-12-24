@@ -6,6 +6,7 @@
 //! Sticker liegen lokal neben den Notizen (werden mitgesichert).
 
 use super::SchreibApp;
+use super::take_back::TakeBack;
 use ink_core::asset::Asset;
 use ink_core::selection::{self, Affine};
 use ink_core::{Document, Item, Page, PageSize, Point};
@@ -288,11 +289,15 @@ impl SchreibApp {
         let Some(root) = self.library_root() else {
             return;
         };
-        if let Err(e) = crate::library::move_into(&s.path, &crate::library::trash_dir(&root)) {
-            self.set_status(format!("Sticker nicht gelöscht: {e}"), true);
-            self.stickers.list = None;
-        } else {
-            self.set_status("Sticker in den Papierkorb gelegt", false);
+        match crate::library::move_to_trash(&root, &s.path) {
+            Ok(now) => {
+                let before = s.path.clone();
+                self.set_status_with("Sticker gelöscht", TakeBack::File { now, before });
+            }
+            Err(e) => {
+                self.set_status(format!("Sticker nicht gelöscht: {e}"), true);
+                self.stickers.list = None;
+            }
         }
     }
 }
