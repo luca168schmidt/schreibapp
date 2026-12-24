@@ -113,6 +113,12 @@ fn key_of(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// Esc in einer Rückfrage: wählt wie überall die harmlose Antwort und wird
+/// verbraucht, damit dahinter nichts weiter darauf reagiert.
+fn escape(ui: &egui::Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
 impl SchreibApp {
     /// Ordner für Entwürfe (neue Dokumente, die noch keinen Ort haben).
     pub(crate) fn drafts_dir(&self) -> PathBuf {
@@ -298,7 +304,7 @@ impl SchreibApp {
                 if ui.button("Als Kopie öffnen").clicked() {
                     choice = Some(LockChoice::Copy);
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked() || escape(ui) {
                     choice = Some(LockChoice::Cancel);
                 }
             });
@@ -735,7 +741,7 @@ impl SchreibApp {
                 if missing && folder_exists && ui.button("Am alten Ort neu anlegen").clicked() {
                     choice = Some(ProblemChoice::Recreate);
                 }
-                if ui.button("Später").clicked() {
+                if ui.button("Später").clicked() || escape(ui) {
                     choice = Some(ProblemChoice::Later);
                 }
             });
@@ -794,7 +800,7 @@ impl SchreibApp {
                 if ui.button("Verwerfen").clicked() {
                     choice = Some(DraftChoice::Discard);
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked() || escape(ui) {
                     choice = Some(DraftChoice::Cancel);
                 }
             });
