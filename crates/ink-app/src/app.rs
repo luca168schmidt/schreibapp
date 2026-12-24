@@ -1099,6 +1099,11 @@ impl SchreibApp {
         self.remember_tabs();
     }
 
+    /// Notiz, zu der das Bibliothek-Symbol zurückführt, solange die Bibliothek offen ist.
+    pub(crate) fn note_behind_library(&self) -> Option<usize> {
+        self.active_tab.filter(|_| self.show_library)
+    }
+
     /// Vor dem Wechsel weg vom aktiven Tab: alles abschließen und speichern.
     fn leave_tab(&mut self) {
         self.finish_edits();

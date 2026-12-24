@@ -669,7 +669,7 @@ impl SchreibApp {
             let key = t.journal.as_ref().map(|j| j.key);
             let path = t.path.clone();
             if !empty && let Some(k) = key {
-                self.draft_close = Some(k);
+                self.draft_close.get_or_insert(k);
                 return;
             }
             self.close_tab_now(i, true);

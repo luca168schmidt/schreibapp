@@ -1917,7 +1917,7 @@ fn tab_title_width(free: f32, tabs: usize) -> f32 {
 /// Tab-Leiste: Bibliothek, offene Notizen (umsortierbar per Ziehen, schließbar), „+“.
 pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut activate = None;
-    let mut close = None;
+    let mut close: Vec<usize> = Vec::new();
     let mut new_note = false;
     let mut library = false;
     let mut float = None;
@@ -1926,7 +1926,11 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if icon_button_sized(ui, Icon::Library, app.show_library, 36.0)
-            .on_hover_text("Bibliothek: alle Notizen und Ordner")
+            .on_hover_text(if app.note_behind_library().is_some() {
+                "Zurück zur Notiz"
+            } else {
+                "Bibliothek: alle Notizen und Ordner"
+            })
             .clicked()
         {
             library = true;
@@ -1943,7 +1947,10 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.data_mut(|d| d.insert_temp(seen_id, state));
         // Das Mausrad scrollt auch ohne Umschalttaste.
         ui.style_mut().always_scroll_the_only_direction = true;
+        let salt = "tab-leiste";
+        let area = crate::press::scroll_area_id(ui, salt);
         egui::ScrollArea::horizontal()
+            .id_salt(salt)
             .auto_shrink([true, true])
             .max_width(free)
             .show(ui, |ui| {
@@ -1982,12 +1989,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 let r = ui
                                     .scope(|ui| {
                                         ui.set_max_width(title_width);
-                                        ui.add(
-                                            egui::Label::new(text)
-                                                .truncate()
-                                                .selectable(false)
-                                                .sense(Sense::click_and_drag()),
-                                        )
+                                        ui.add(egui::Label::new(text).truncate().selectable(false))
                                     })
                                     .inner;
                                 let x = icon_button_sized(ui, Icon::Close, false, 24.0)
@@ -2000,8 +2002,22 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             })
                             .inner
                         });
-                        let (label_resp, close_resp) = inner.inner;
+                        let (label, close_resp) = inner.inner;
                         let rect = inner.response.rect;
+                        // Der ganze Tab reagiert, nicht nur die Schrift.
+                        let mut grip = rect;
+                        grip.max.x = close_resp.rect.left();
+                        let mut label_resp = ui.interact(
+                            grip,
+                            egui::Id::unique(("tab-griff", i)),
+                            Sense::click_and_drag(),
+                        );
+                        if label
+                            .intrinsic_size()
+                            .is_some_and(|s| s.x > label.rect.width() + 1.0)
+                        {
+                            label_resp = label_resp.on_hover_text(&title);
+                        }
                         if t > 0.0 {
                             let y = rect.bottom() - 3.0;
                             let half = 10.0 * t;
@@ -2018,7 +2034,7 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             ui.scroll_to_rect(rect.expand2(egui::vec2(24.0, 0.0)), None);
                         }
                         if close_resp.clicked() || label_resp.middle_clicked() {
-                            close = Some(i);
+                            close = vec![i];
                         } else if label_resp.clicked() {
                             activate = Some(i);
                         }
@@ -2027,8 +2043,27 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 float = Some(i);
                                 ui.close();
                             }
+                            ui.separator();
+                            if ui.button("Schließen").clicked() {
+                                close = vec![i];
+                                ui.close();
+                            }
+                            let others = app.tab_count() > 1;
+                            if ui
+                                .add_enabled(others, egui::Button::new("Andere schließen"))
+                                .clicked()
+                            {
+                                activate = Some(i);
+                                close = (0..app.tab_count()).filter(|k| *k != i).collect();
+                                ui.close();
+                            }
                         });
-                        if label_resp.drag_started() {
+                        let swiped = crate::press::swipe_scrolls(&label_resp, area);
+                        let lifted = crate::press::lifted(&label_resp);
+                        if lifted {
+                            egui::Popup::close_all(ui.ctx());
+                        }
+                        if lifted || (label_resp.drag_started() && !swiped) {
                             app.tab_drag = Some(i);
                             activate = Some(i);
                         }
@@ -2043,12 +2078,15 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     });
 
+    // Vor dem Umsortieren: Danach steht an dieser Stelle schon ein anderer Tab.
+    if let Some(i) = activate {
+        app.activate(i);
+    }
     // Umsortieren: gezogenen Tab an die Stelle des Tabs unter dem Zeiger setzen.
     if let Some(from) = app.tab_drag {
         if ui.input(|i| i.pointer.any_down()) {
             if let Some(p) = pointer
-                && let Some(&(to, _)) = rects.iter().find(|(_, r)| r.x_range().contains(p.x))
-                && to != from
+                && let Some(to) = tab_drop(&rects, from, p.x)
             {
                 app.move_tab(from, to);
                 app.tab_drag = Some(to);
@@ -2059,12 +2097,15 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 
     if library {
-        app.open_library();
+        match app.note_behind_library() {
+            Some(i) => app.activate(i),
+            None => app.open_library(),
+        }
     }
-    if let Some(i) = activate {
-        app.activate(i);
-    }
-    if let Some(i) = close {
+    // Von hinten, damit die übrigen Stellen gültig bleiben. Fragt ein Entwurf nach,
+    // bleiben weitere Entwürfe offen: Es gibt immer nur eine Rückfrage.
+    close.sort_unstable();
+    for i in close.into_iter().rev() {
         app.close_tab(i);
     }
     if let Some(i) = float {
@@ -2076,8 +2117,22 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Stelle, an die der gezogene Tab `from` rückt. Erst wenn er dort auch unter dem
+/// Zeiger liegt, sonst sprängen ein schmaler und ein breiter Tab hin und her.
+fn tab_drop(tabs: &[(usize, egui::Rect)], from: usize, x: f32) -> Option<usize> {
+    let width = tabs.iter().find(|(i, _)| *i == from)?.1.width();
+    let (to, over) = tabs.iter().find(|(_, r)| r.x_range().contains(x))?;
+    let reached = match to.cmp(&from) {
+        std::cmp::Ordering::Less => x <= over.left() + width,
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Greater => x >= over.right() - width,
+    };
+    reached.then_some(*to)
+}
+
 /// Meldung unten in der Mitte, verschwindet nach 6 s (Fehler nach 10 s).
 pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
+    app.take_back_button = None;
     let Some((msg, err, at)) = &app.status else {
         return;
     };
@@ -2175,6 +2230,71 @@ mod tests {
         own.picked = Some(Rgba::rgb(29, 255, 3));
         assert!(!own.settle(&mut settings));
         assert_eq!(settings.favorites.len(), before + 12);
+    }
+
+    #[test]
+    fn the_button_in_the_message_gets_its_own_click() {
+        let tap = |button: Option<&str>, on_button: bool| {
+            let ctx = egui::Context::default();
+            let (mut seen, mut at) = (super::Tapped::default(), egui::pos2(30.0, 20.0));
+            for n in 0..5 {
+                let press = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let input = egui::RawInput {
+                    time: Some(f64::from(n) / 60.0),
+                    events: match n {
+                        2 => vec![egui::Event::PointerMoved(at), press(true)],
+                        3 => vec![press(false)],
+                        _ => Vec::new(),
+                    },
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let now = super::message(ui, "Farbe gelöscht", false, button);
+                    seen.take_back |= now.take_back;
+                    seen.dismiss |= now.dismiss;
+                    seen.button = now.button;
+                });
+                out.textures_delta.clear();
+                if let Some(r) = seen.button.filter(|_| on_button) {
+                    at = r.center();
+                }
+            }
+            (seen.take_back, seen.dismiss)
+        };
+        assert_eq!(tap(Some("Zurückholen"), true), (true, false));
+        assert_eq!(tap(Some("Zurückholen"), false), (false, true));
+        assert_eq!(tap(None, false), (false, true));
+    }
+
+    #[test]
+    fn a_dragged_tab_never_jumps_back_and_forth() {
+        let row = |widths: [f32; 2]| {
+            let mut x = 0.0;
+            let mut tabs = Vec::new();
+            for (i, w) in widths.into_iter().enumerate() {
+                let at = egui::pos2(x, 0.0);
+                tabs.push((i, egui::Rect::from_min_size(at, egui::vec2(w, 40.0))));
+                x += w + 4.0;
+            }
+            tabs
+        };
+        // Schmaler Tab über einen breiten: erst, wenn er danach unter dem Zeiger liegt.
+        let tabs = row([80.0, 200.0]);
+        assert_eq!(super::tab_drop(&tabs, 0, 40.0), None);
+        assert_eq!(super::tab_drop(&tabs, 0, 120.0), None);
+        assert_eq!(super::tab_drop(&tabs, 0, 230.0), Some(1));
+        let swapped = row([200.0, 80.0]);
+        assert_eq!(super::tab_drop(&swapped, 1, 230.0), None);
+        assert_eq!(super::tab_drop(&swapped, 1, 50.0), Some(0));
+        // Ein breiter Tab rückt sofort.
+        assert_eq!(super::tab_drop(&swapped, 0, 210.0), Some(1));
+        // Neben der Leiste passiert nichts.
+        assert_eq!(super::tab_drop(&tabs, 0, 900.0), None);
     }
 
     #[test]
