@@ -467,7 +467,11 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
 /// Farbe des Stifts und ob sie unter den Favoriten ist.
 fn current_color(app: &SchreibApp) -> (Rgba, bool) {
-    let current = app.settings.active_style().color;
+    let current = if app.settings.tool == Tool::Text {
+        app.settings.text_color
+    } else {
+        app.settings.active_style().color
+    };
     let known = app.settings.favorites.iter().any(|f| same_rgb(*f, current));
     (current, known)
 }
@@ -1451,10 +1455,9 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
     if !recent.is_empty() {
         ui.label(egui::RichText::new("Zuletzt verwendet").small().weak());
         ui.horizontal_wrapped(|ui| {
-            let cur = app.settings.active_style().color;
+            let (cur, _) = current_color(app);
             for c in recent {
-                let same = c.r == cur.r && c.g == cur.g && c.b == cur.b;
-                if color_dot(ui, to_color32(c), same, 30.0)
+                if color_dot(ui, to_color32(c), same_rgb(c, cur), 30.0)
                     .on_hover_text(c.to_string())
                     .clicked()
                 {
@@ -1465,13 +1468,13 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.add_space(4.0);
     }
     {
-        let mut c = app.settings.active_style().color;
+        let (mut c, _) = current_color(app);
         if crate::color_ui::color_picker(ui, &mut c) {
             set_color(app, c);
         }
         ui.horizontal(|ui| {
             ui.label("Hex");
-            let current = app.settings.active_style().color.to_string();
+            let current = current_color(app).0.to_string();
             let resp = ui.add(
                 crate::theme::text_field(&mut app.hex_input)
                     .hint_text(current)
@@ -1489,7 +1492,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
         });
         if ui.button("Zu Favoriten hinzufügen").clicked() {
-            let c = app.settings.active_style().color;
+            let (c, _) = current_color(app);
             if app.settings.add_favorite(c) {
                 app.settings_changed();
             }
