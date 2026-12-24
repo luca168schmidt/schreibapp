@@ -253,6 +253,9 @@ fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32
         v.override_text_color = Some(p.ink);
         v.indent_has_left_vline = false;
         v.slider_trailing_fill = true;
+        // Der rechteckige Griff wird mit unseren Radien oval und ist schmaler als
+        // der Überhang der gefüllten Schiene; die ragte rechts heraus.
+        v.handle_shape = egui::style::HandleShape::Circle;
         let r = CornerRadius::same(RADIUS_M);
         for w in [
             &mut v.widgets.noninteractive,
