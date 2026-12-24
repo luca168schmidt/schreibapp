@@ -271,8 +271,8 @@ impl SchreibApp {
     fn cover_bar(&mut self, ctx: &egui::Context) {
         let p = crate::theme::palette(ctx);
         let mut done = false;
-        egui::Area::new(egui::Id::unique("abdeckstift_leiste"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        let bar = egui::Area::new(egui::Id::unique("abdeckstift_leiste"))
+            .anchor(egui::Align2::CENTER_BOTTOM, self.bottom.offset(24.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 crate::theme::float_frame(p)
@@ -299,6 +299,7 @@ impl SchreibApp {
                         });
                     });
             });
+        self.bottom.add(ctx, bar.response.rect.top());
         if done {
             self.set_tool(Tool::Pen);
         }

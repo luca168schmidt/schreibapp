@@ -252,8 +252,8 @@ impl SchreibApp {
     fn measure_bar(&mut self, ctx: &egui::Context, value: Option<String>, scale: &MeasureScale) {
         let p = crate::theme::palette(ctx);
         let mut action = None;
-        egui::Area::new(egui::Id::unique("messwerkzeug"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        let bar = egui::Area::new(egui::Id::unique("messwerkzeug"))
+            .anchor(egui::Align2::CENTER_BOTTOM, self.bottom.offset(24.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 crate::theme::float_frame(p)
@@ -304,6 +304,7 @@ impl SchreibApp {
                         ui.label(egui::RichText::new(m.mode.hint()).small().weak());
                     });
             });
+        self.bottom.add(ctx, bar.response.rect.top());
         match action {
             Some("calib") => self.open_calibration(),
             Some("label") => self.measure_label(ctx),

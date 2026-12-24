@@ -1602,7 +1602,7 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
     }
     let (msg, err) = (msg.clone(), *err);
     egui::Area::new(egui::Id::unique("meldung"))
-        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+        .anchor(egui::Align2::CENTER_BOTTOM, app.bottom.offset(18.0))
         .interactable(true)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {

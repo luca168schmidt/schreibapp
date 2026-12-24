@@ -294,8 +294,8 @@ impl SchreibApp {
         let p = crate::theme::palette(ctx);
         let mut close = false;
         let width = (canvas.width() - 48.0).clamp(280.0, 640.0);
-        egui::Area::new(egui::Id::unique("strich_replay"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        let bar = egui::Area::new(egui::Id::unique("strich_replay"))
+            .anchor(egui::Align2::CENTER_BOTTOM, self.bottom.offset(24.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 crate::theme::float_frame(p)
@@ -374,6 +374,7 @@ impl SchreibApp {
                         });
                     });
             });
+        self.bottom.add(ctx, bar.response.rect.top());
         if close {
             self.stop_replay();
         }

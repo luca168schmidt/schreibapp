@@ -3,6 +3,7 @@
 mod aids;
 mod annot_list;
 mod barrel;
+mod bottom;
 mod buttons_ui;
 mod callout;
 mod cover;
@@ -360,6 +361,8 @@ pub struct SchreibApp {
     pub(crate) page_clipboard: ink_core::pages::PageClipboard,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
+    /// Was am unteren Rand schon belegt ist (Leisten, Zoom-Box).
+    pub(crate) bottom: bottom::BottomStack,
     /// Seitenschieber am Rand.
     scroller: scroller::ScrollerState,
     /// Schwebendes zweites Dokument (Pop-up-Fenster).
@@ -549,6 +552,7 @@ impl SchreibApp {
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
+            bottom: bottom::BottomStack::default(),
             scroller: scroller::ScrollerState::default(),
             float_doc: None,
             images: crate::images::ImageCache::default(),
@@ -2899,6 +2903,11 @@ impl SchreibApp {
                 |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
             );
         }
+        self.bottom.add(&ctx, canvas_rect.max.y);
+        if self.zoom_box.is_some() {
+            let panel = zoom_box::panel_rect(canvas_rect);
+            self.bottom.add(&ctx, panel.min.y);
+        }
         self.cover_overlay(&ctx, &painter, canvas_rect, &slots);
         self.ruler_overlay(&painter, canvas_rect);
         self.measure_ui(&ctx, &painter, canvas_rect, &slots);
@@ -3455,7 +3464,9 @@ impl eframe::App for SchreibApp {
         if self.settings.show_diagnostics {
             egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         }
+        // Die Meldung steht über den Leisten des letzten Bilds; danach neu stapeln.
         crate::toolbar::toast(self, &ctx);
+        self.bottom.clear();
         self.template_dialog_ui(&ctx);
         self.sticker_draft_ui(&ctx);
         self.settings_dialog_ui(&ctx);
