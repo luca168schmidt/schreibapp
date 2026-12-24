@@ -80,6 +80,8 @@ pub struct Settings {
     pub eraser_filter: EraserFilter,
     /// Durchmesser des Radierers in Punkt.
     pub eraser_size: f32,
+    /// Radierer wächst bei schnellem Hin- und Herreiben.
+    pub eraser_grows: bool,
     pub scribble_enabled: bool,
     /// Empfindlichkeit der Durchstreichen-Erkennung `0..=1`.
     pub scribble_sensitivity: f32,
@@ -351,6 +353,7 @@ impl Default for Settings {
             lasso_space: false,
             lasso_filter: ink_core::selection::LassoFilter::All,
             eraser_size: 8.0,
+            eraser_grows: true,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,
             shape_enabled: true,

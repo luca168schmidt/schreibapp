@@ -61,6 +61,7 @@ use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
 use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
 use ink_core::pages;
+use ink_core::rub::Rub;
 use ink_core::shapes::{self, Shape};
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
@@ -122,6 +123,12 @@ struct EraseSession {
     source: InputSource,
     pointer_id: u32,
     stroke: EraseStroke,
+    /// Aufsetzen; Zeitbasis für `rub`.
+    started: Instant,
+    /// Wächst bei schnellem Reiben.
+    rub: Rub,
+    /// Letzte Position auf der Seite.
+    at: Point,
 }
 
 /// Netz einer Seite in Blöcken; `dirty` = beim nächsten Zeichnen abgleichen.
@@ -1960,7 +1967,14 @@ impl SchreibApp {
 
     // ---------------------------------------------------------------- Radieren
 
-    fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
+    fn begin_erase(
+        &mut self,
+        page: usize,
+        source: InputSource,
+        pointer_id: u32,
+        at: Point,
+        now: Instant,
+    ) {
         self.commit_stroke();
         self.end_erase();
         let Some(p) = self.tab.doc.pages.get(page) else {
@@ -1978,17 +1992,44 @@ impl SchreibApp {
             source,
             pointer_id,
             stroke,
+            started: now,
+            rub: Rub::default(),
+            at,
         });
-        self.erase_to(at);
+        self.erase_to(at, now);
+    }
+
+    /// Durchmesser des Radierers in Punkt; beim schnellen Reiben größer als eingestellt.
+    fn eraser_diameter(&self) -> f32 {
+        let size = self.settings.eraser_size;
+        match &self.erasing {
+            Some(e) if self.settings.eraser_grows => {
+                size * e.rub.factor(size / self.units_per_screen_pt())
+            }
+            _ => size,
+        }
+    }
+
+    /// Reibt der Stift gerade? Misst auf dem Bildschirm, unabhängig vom Zoom.
+    fn track_rub(&mut self, at: Point, now: Instant) {
+        let scale = 1.0 / self.units_per_screen_pt();
+        if let Some(e) = &mut self.erasing {
+            e.at = at;
+            let t = now.saturating_duration_since(e.started).as_secs_f32();
+            e.rub.update(t, Point::new(at.x * scale, at.y * scale));
+        }
     }
 
     /// Radiert von der letzten Position bis `to` (Seitenkoordinaten der Startseite).
     /// Der Weg wird als Kapsel geprüft; die Netze werden erst beim Zeichnen
     /// (einmal pro Frame) und nur für geänderte Blöcke neu aufgebaut.
-    fn erase_to(&mut self, to: Point) {
+    fn erase_to(&mut self, to: Point, now: Instant) {
+        self.track_rub(to, now);
+        let radius = self.eraser_diameter() * 0.5;
         let Some(session) = &mut self.erasing else {
             return;
         };
+        session.stroke.set_radius(radius);
         let Some(page) = self.tab.doc.pages.get_mut(session.page) else {
             return;
         };
@@ -2115,7 +2156,13 @@ impl SchreibApp {
                         zoom_box::ZoomDown::Ignored => continue,
                         zoom_box::ZoomDown::Write(page, pt) => {
                             if self.wants_erase(s.eraser) {
-                                self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                                self.begin_erase(
+                                    page,
+                                    InputSource::NativePen,
+                                    s.pointer_id,
+                                    pt,
+                                    s.received,
+                                );
                             } else {
                                 let p = to_stroke_point(pt, &s, 0);
                                 self.begin_stroke(
@@ -2225,7 +2272,13 @@ impl SchreibApp {
                         continue;
                     };
                     if self.wants_erase(s.eraser) {
-                        self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                        self.begin_erase(
+                            page,
+                            InputSource::NativePen,
+                            s.pointer_id,
+                            pt,
+                            s.received,
+                        );
                     } else {
                         let p = to_stroke_point(pt, &s, 0);
                         self.begin_stroke(page, InputSource::NativePen, s.pointer_id, s.time_ms, p);
@@ -2314,7 +2367,7 @@ impl SchreibApp {
                             Some(self.tab.camera.page_point(canvas_rect, slot, screen))
                         }) && s.phase != PenPhase::Cancel
                         {
-                            self.erase_to(pt);
+                            self.erase_to(pt, s.received);
                         }
                         if s.phase != PenPhase::Move {
                             self.end_erase();
@@ -2385,7 +2438,7 @@ impl SchreibApp {
                     false,
                 );
                 if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen) {
-                    self.begin_erase(page, source, s.pointer_id, pt);
+                    self.begin_erase(page, source, s.pointer_id, pt, s.received);
                 }
             }
             barrel::BarrelTool::Action(_) => {}
@@ -2456,7 +2509,13 @@ impl SchreibApp {
                             zoom_box::ZoomDown::Ignored => continue,
                             zoom_box::ZoomDown::Write(page, pt) => {
                                 if self.wants_erase(false) {
-                                    self.begin_erase(page, InputSource::Pointer, 0, pt);
+                                    self.begin_erase(
+                                        page,
+                                        InputSource::Pointer,
+                                        0,
+                                        pt,
+                                        Instant::now(),
+                                    );
                                 } else {
                                     let p = StrokePoint::new(pt.x, pt.y, 1.0);
                                     self.begin_stroke(page, InputSource::Pointer, 0, 0, p);
@@ -2506,7 +2565,7 @@ impl SchreibApp {
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
                         {
                             if self.wants_erase(false) {
-                                self.begin_erase(page, InputSource::Pointer, 0, pt);
+                                self.begin_erase(page, InputSource::Pointer, 0, pt, Instant::now());
                             } else {
                                 self.begin_stroke(
                                     page,
@@ -2597,7 +2656,7 @@ impl SchreibApp {
                             let slot = slots.get(e.page)?;
                             Some(self.tab.camera.page_point(canvas_rect, slot, pos))
                         }) {
-                            self.erase_to(pt);
+                            self.erase_to(pt, Instant::now());
                         }
                         continue;
                     }
@@ -3069,7 +3128,13 @@ impl SchreibApp {
             }
             pos = Some(p + d).filter(|q| canvas_rect.contains(*q)).or(pos);
         }
-        let diameter_pt = (self.settings.eraser_size * self.tab.camera.zoom).max(4.0);
+        // Ruht der Stift, kommen keine neuen Punkte: hier weiterlaufen lassen, damit
+        // ein gewachsener Radierer wieder schrumpft.
+        if let Some(e) = self.erasing.as_ref().filter(|e| e.rub.grown()) {
+            self.track_rub(e.at, Instant::now());
+            ctx.request_repaint();
+        }
+        let diameter_pt = (self.eraser_diameter() / self.units_per_screen_pt()).max(4.0);
         let mut overlay = pos.is_some();
         if let Some(pen) = &self.pen {
             let cursor = match pos {

@@ -1262,6 +1262,16 @@ fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 .max_decimals(0),
         )
         .changed();
+    changed |= ui
+        .checkbox(
+            &mut app.settings.eraser_grows,
+            "Wächst bei schnellem Reiben",
+        )
+        .on_hover_text(
+            "Schnelles Hin und Her macht den Radierer größer, langsamer wieder klein. \
+             Beim Absetzen gilt die eingestellte Größe.",
+        )
+        .changed();
     if changed {
         app.settings_changed();
     }
