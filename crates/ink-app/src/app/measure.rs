@@ -425,7 +425,9 @@ impl SchreibApp {
                 {
                     result = Some(Some(None));
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
                     result = Some(None);
                 }
             });

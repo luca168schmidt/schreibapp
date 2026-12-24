@@ -5,7 +5,7 @@
 use super::{InputSource, SchreibApp};
 use crate::canvas::PageSlot;
 use crate::settings::Tool;
-use egui::{Color32, Pos2, Rect, Stroke, vec2};
+use egui::{Pos2, Rect, Stroke, vec2};
 use ink_core::document::{Item, TextItem};
 use ink_core::{ItemId, Point, Rgba};
 
@@ -235,8 +235,8 @@ impl SchreibApp {
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let green = Color32::from_rgb(0x2E, 0x7D, 0x32);
-                            let red = Color32::from_rgb(0xC6, 0x28, 0x28);
+                            let green = crate::theme::success(ui);
+                            let red = crate::theme::danger(ui);
                             if ui
                                 .add(
                                     egui::Button::new(

@@ -212,7 +212,7 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
         if !f.expr.trim().is_empty()
             && let Err(e) = ink_core::templates::parse_function(&f.expr)
         {
-            ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
+            ui.colored_label(crate::theme::danger(ui), e);
         }
     }
     if let Some(i) = remove {
@@ -413,7 +413,7 @@ impl SchreibApp {
                             ui.end_row();
                             if let Err(e) = ink_core::logic::parse(&l.expr) {
                                 ui.label("");
-                                ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e.to_string());
+                                ui.colored_label(crate::theme::danger(ui), e.to_string());
                                 ui.end_row();
                             } else if l.kind == LogicKind::KMap
                                 && ink_core::logic::parse(&l.expr)
@@ -421,7 +421,7 @@ impl SchreibApp {
                             {
                                 ui.label("");
                                 ui.colored_label(
-                                    Color32::from_rgb(0xC6, 0x28, 0x28),
+                                    crate::theme::danger(ui),
                                     "KV-Diagramm: 1 bis 4 Variablen",
                                 );
                                 ui.end_row();
@@ -474,7 +474,7 @@ impl SchreibApp {
                                         ui.strong(v);
                                     }
                                     Err(e) => {
-                                        ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
+                                        ui.colored_label(crate::theme::danger(ui), e);
                                     }
                                 }
                             }

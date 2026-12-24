@@ -153,6 +153,24 @@ pub(crate) fn pal(ui: &egui::Ui) -> &'static Palette {
     }
 }
 
+/// Rot für Fehlertexte und „falsch“; im dunklen Design heller, damit es lesbar ist.
+pub(crate) fn danger(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0xFF, 0x8A, 0x80)
+    } else {
+        Color32::from_rgb(0xC6, 0x28, 0x28)
+    }
+}
+
+/// Grün für „richtig“; im dunklen Design heller.
+pub(crate) fn success(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0x81, 0xD4, 0x8A)
+    } else {
+        Color32::from_rgb(0x2E, 0x7D, 0x32)
+    }
+}
+
 /// Weicher Schatten schwebender Flächen.
 pub(crate) fn float_shadow(p: &Palette) -> egui::Shadow {
     egui::Shadow {
