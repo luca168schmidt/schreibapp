@@ -327,6 +327,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = false;
     egui::Grid::new("stift-einstellungen")
         .num_columns(2)
+        .min_col_width(crate::pen_lines::LABEL_COL)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             let style = app.settings.active_style_mut();
