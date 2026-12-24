@@ -77,8 +77,10 @@ Einstellungen (Stifte, Favoriten, Presets, Glättung, Erscheinungsbild, Tastenk�
 `%APPDATA%\Schreibapp\Schreibapp\config\settings.json`.
 
 Notizen liegen standardmäßig in `Dokumente\Schreibapp-Notizen` (änderbar in der Bibliothek) und
-werden automatisch gespeichert. Absturz-Journale liegen unter
-`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\`, Backups, Papierkorb und Sticker unter
+werden automatisch gespeichert. Aus anderen Ordnern geöffnete Dateien werden genau dort geändert;
+Änderungen durch andere Programme übernimmt die App. Absturz-Journale liegen unter
+`%LOCALAPPDATA%\Schreibapp\Schreibapp\data\recovery\`, Backups, Papierkorb, Sticker und
+unbeschriebene Originale von PDFs unter
 `<Speicherordner>\.schreibapp\`.
 
 Eine `.snote`- oder `.pdf`-Datei kann auch direkt beim Start übergeben werden:

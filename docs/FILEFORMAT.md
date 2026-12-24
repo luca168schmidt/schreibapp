@@ -133,11 +133,14 @@ Handschrift.
 Eine geöffnete PDF wird wieder als PDF gespeichert. Zeigt das Dokument die Seiten der
 Original-PDF 1:1, beginnt die Datei mit der Original-PDF **Byte für Byte**; dahinter folgt eine
 PDF-Erweiterung (inkrementelle Aktualisierung) mit je beschrifteter Seite einem Form-XObject
-`/SchreibappNotizen`, den geänderten Seitenobjekten (Originalinhalt in `q … Q`, nicht neu
+`/SchreibappNotizen<Seite>` (ältere Dateien: ohne Seitenzahl), den geänderten Seitenobjekten (Originalinhalt in `q … Q`, nicht neu
 kodiert) und der eingebetteten Datei `schreibapp-notizen.snote`, deren PDF-Asset per
-`host_len` auf den Dateianfang verweist. Schreibt ein anderes Programm die PDF komplett neu,
-passt die Prüfsumme nicht mehr: Die Notizen bleiben sichtbar, sind aber nicht mehr als
-Striche bearbeitbar (die App meldet das).
+`host_len` auf den Dateianfang verweist.
+
+Ändert ein anderes Programm die PDF (angehängt oder komplett neu geschrieben), entfernt die App
+beim Laden ihre Aufrufe `/SchreibappNotizen… Do` und die eingebettete Datei; das Ergebnis ersetzt
+das PDF-Asset, die Striche kommen aus der eingebetteten Notiz. Nur wenn das nicht geht (Seiten
+umsortiert, Notizen eingebrannt), sind sie nicht mehr als Striche bearbeitbar (die App meldet das).
 
 ## Speichern
 
