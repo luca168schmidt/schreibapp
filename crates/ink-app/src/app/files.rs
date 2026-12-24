@@ -6,6 +6,7 @@ use super::SchreibApp;
 use super::loading::OpenAs;
 use crate::docfile::{self, FileKind, SaveError, SaveJob, Stamp};
 use ink_core::Document;
+use ink_pdf::Outside;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -52,6 +53,8 @@ pub(super) const fn journal_useless_after_rescue(e: &SaveError) -> bool {
 #[derive(Clone, Copy)]
 enum ProblemChoice {
     Overwrite,
+    /// Eigene Änderungen verwerfen, Stand der Datei laden.
+    TakeFile,
     SaveAs,
     Recreate,
     Later,
@@ -210,15 +213,25 @@ impl SchreibApp {
             marker,
             embedded,
             notes_lost,
+            outside,
         } = loaded;
         let known = self.settings.file_stamps.get(&key_of(path)).copied();
-        // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
-        // Stand als die Datei: dann vor dem Überschreiben fragen.
-        let changed_outside = kind == FileKind::Pdf
-            && embedded
-            && matches!((known, now), (Some(k), Some(n)) if k != n);
+        // Fremde Änderung, die sich nicht übernehmen ließ: Die App zeigt einen
+        // älteren Stand als die Datei und fragt vor dem Überschreiben.
+        let changed_outside = match outside {
+            Outside::Hidden => true,
+            Outside::Unknown => {
+                matches!((known, now), (Some(k), Some(n)) if k.len != n.len)
+            }
+            Outside::Unchanged | Outside::Merged => false,
+        };
         self.add_tab(doc, path.to_path_buf(), marker);
-        self.tab.disk = if changed_outside { known } else { now };
+        self.tab.disk = if changed_outside {
+            Some(Stamp::NEVER)
+        } else {
+            now
+        };
+        self.tab.seen = now;
         self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
         self.tab.draft = self.is_draft_path(path);
         if !self.tab.draft {
@@ -239,6 +252,15 @@ impl SchreibApp {
                 format!(
                     "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
                      Vor dem Überschreiben fragt die App nach.",
+                    display_name(path)
+                ),
+                false,
+            );
+        } else if outside == Outside::Merged {
+            self.set_status(
+                format!(
+                    "„{}“ wurde in einem anderen Programm geändert – die Änderungen sind \
+                     übernommen, deine Notizen bleiben bearbeitbar",
                     display_name(path)
                 ),
                 false,
@@ -419,6 +441,7 @@ impl SchreibApp {
         }
         self.finish_edits();
         self.tab.save_block = SaveBlock::None;
+        self.tab.announce_save = true;
         self.save_now();
         true
     }
@@ -540,6 +563,7 @@ impl SchreibApp {
             self.tab.read_only = false;
             // Eine bestehende Datei hat der Dialog schon zum Überschreiben bestätigt.
             self.tab.disk = docfile::stamp(&p);
+            self.tab.seen = self.tab.disk;
             self.tab.foreign_pdf = docfile::kind_of(&p) == FileKind::Pdf
                 && p.exists()
                 && !self.settings.file_stamps.contains_key(&key_of(&p));
@@ -577,6 +601,8 @@ impl SchreibApp {
             }
         }
         let idx = self.tab_index_by_key(key);
+        let session = self.storage.session.clone();
+        let mut announce = false;
         match result {
             Ok(stamp) => {
                 tracing::debug!(?file, seq, "gespeichert");
@@ -587,6 +613,9 @@ impl SchreibApp {
                             tracing::warn!(?file, "Datei nicht gesperrt: {e}");
                         }
                         t.disk = Some(stamp);
+                        t.seen = Some(stamp);
+                        t.marker = Some(ink_format::SaveMarker { session, seq });
+                        announce = std::mem::take(&mut t.announce_save);
                         t.foreign_pdf = false;
                         t.save_block = SaveBlock::None;
                         if let Some(old) = t.old_draft.take() {
@@ -598,6 +627,9 @@ impl SchreibApp {
                 if !self.is_draft_path(file) {
                     self.settings.remember_stamp(file, stamp);
                     self.settings_changed();
+                }
+                if announce {
+                    self.set_status(format!("Gespeichert in {}", file.display()), false);
                 }
                 self.library.refresh();
             }
@@ -635,14 +667,49 @@ impl SchreibApp {
                     ),
                     _ => {
                         self.set_status(format!("„{name}“ nicht gespeichert: {error}"), true);
-                        self.save_problem = Some(SaveProblem {
-                            key,
-                            file: file.to_path_buf(),
-                            error,
-                        });
+                        self.ask_save_problem(key, file, error);
                     }
                 }
             }
+        }
+    }
+
+    /// Zeigt die Rückfrage zu einem Speicherproblem.
+    pub(super) fn ask_save_problem(&mut self, key: u64, file: &Path, error: SaveError) {
+        self.save_problem = Some(SaveProblem {
+            key,
+            file: file.to_path_buf(),
+            error,
+        });
+    }
+
+    /// Ordner für frühere Fassungen von `file` (`None`: Backups sind aus).
+    fn versions_dir(&self, file: &Path) -> Option<PathBuf> {
+        let root = self.library_root().filter(|_| self.settings.backups)?;
+        Some(crate::library::backup_dir(&root).join(file.file_stem()?))
+    }
+
+    /// Hebt die ungespeicherte Fassung des aktiven Tabs bei den Backups auf,
+    /// bevor der Stand der Datei sie ersetzt.
+    fn keep_own_version(&mut self, file: &Path) {
+        let Some(dir) = self.versions_dir(file) else {
+            return;
+        };
+        let seq = self.tab.journal.as_ref().map_or(0, |j| j.seq);
+        let when = chrono::Local::now().format("%Y-%m-%d %H-%M-%S");
+        let ext = file.extension().unwrap_or_default().to_string_lossy();
+        let target = dir.join(format!("{} {when}.{ext}", self.tab.title()));
+        let job = SaveJob {
+            expect: None,
+            backup_dir: None,
+            originals_dir: None,
+            ..self.save_job(target, seq)
+        };
+        let kept = std::fs::create_dir_all(&dir)
+            .map_err(|e| e.to_string())
+            .and_then(|()| docfile::write(&job, None, None, &mut None).map_err(|e| e.to_string()));
+        if let Err(e) = kept {
+            tracing::warn!(?file, "Eigene Fassung nicht aufgehoben: {e}");
         }
     }
 
@@ -700,7 +767,8 @@ impl SchreibApp {
                 "Datei wurde extern geändert",
                 format!(
                     "„{name}“ wurde geändert, seit du sie hier geöffnet hast (z. B. in einem \
-                     anderen Programm oder per OneDrive). Überschreiben ersetzt diese Änderungen."
+                     anderen Programm oder per OneDrive). Überschreiben behält deine Fassung, \
+                     „Datei neu laden“ die aus dem Ordner."
                 ),
             ),
             SaveError::Missing => (
@@ -737,6 +805,9 @@ impl SchreibApp {
                 if conflict && ui.button("Überschreiben").clicked() {
                     choice = Some(ProblemChoice::Overwrite);
                 }
+                if conflict && ui.button("Datei neu laden").clicked() {
+                    choice = Some(ProblemChoice::TakeFile);
+                }
                 if missing && folder_exists && ui.button("Am alten Ort neu anlegen").clicked() {
                     choice = Some(ProblemChoice::Recreate);
                 }
@@ -756,7 +827,20 @@ impl SchreibApp {
         };
         self.activate(i);
         match choice {
+            ProblemChoice::TakeFile => {
+                self.finish_edits();
+                self.keep_own_version(&p.file);
+                self.begin_open(&p.file, OpenAs::Discard);
+            }
             ProblemChoice::Overwrite | ProblemChoice::Recreate => {
+                // Die fremde Fassung bleibt bei den Backups.
+                if p.file.exists()
+                    && let Some(dir) = self.versions_dir(&p.file)
+                    && let Some(backups) = dir.parent()
+                    && let Err(e) = crate::storage::backup(&p.file, backups)
+                {
+                    tracing::warn!("Fremde Fassung nicht aufgehoben: {e}");
+                }
                 self.tab.disk = None;
                 self.tab.save_block = SaveBlock::None;
                 self.save_now();

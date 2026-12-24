@@ -7,6 +7,7 @@
 
 use ink_core::Document;
 use ink_format::SaveMarker;
+use ink_pdf::Outside;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -31,6 +32,14 @@ pub(crate) struct Stamp {
     pub len: u64,
     /// Millisekunden seit 1970 (0, wenn unbekannt).
     pub modified_ms: u64,
+}
+
+impl Stamp {
+    /// Passt zu keiner Datei: Vor dem Überschreiben wird immer gefragt.
+    pub(crate) const NEVER: Self = Self {
+        len: u64::MAX,
+        modified_ms: 0,
+    };
 }
 
 pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
@@ -190,10 +199,34 @@ pub(crate) struct Loaded {
     /// Bei PDFs: Die Notizen wurden von einem anderen Programm „eingebrannt“
     /// (PDF komplett neu geschrieben) und sind nicht mehr als Striche bearbeitbar.
     pub notes_lost: bool,
+    /// Bei PDFs mit Notizen: Was andere Programme seitdem geändert haben.
+    pub outside: Outside,
 }
 
 /// Lädt eine Notiz oder PDF.
 pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Loaded, String> {
+    load_as(path, engine, false)
+}
+
+/// Lädt eine geänderte Datei neu (`before`: ihr voriger Stand). Anders als
+/// [`load`] nie den Stand vor einer fremden Änderung: Lässt sie sich nicht mit
+/// den Strichen zusammenführen, zählt die Datei, wie andere Programme sie zeigen.
+pub(crate) fn load_changed(path: &Path, before: Option<Stamp>) -> Result<Loaded, String> {
+    let loaded = load(path, None)?;
+    let stale = match loaded.outside {
+        Outside::Hidden => true,
+        Outside::Unknown => before.map(|s| s.len) != stamp(path).map(|s| s.len),
+        Outside::Unchanged | Outside::Merged => false,
+    };
+    if stale {
+        load_as(path, None, true)
+    } else {
+        Ok(loaded)
+    }
+}
+
+/// `plain`: eine in die PDF eingebettete Notiz nicht beachten.
+fn load_as(path: &Path, engine: Option<&ink_pdf::Engine>, plain: bool) -> Result<Loaded, String> {
     match kind_of(path) {
         FileKind::Note => ink_format::load_marked(path)
             .map(|(doc, marker)| Loaded {
@@ -201,6 +234,7 @@ pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Load
                 marker,
                 embedded: true,
                 notes_lost: false,
+                outside: Outside::Unchanged,
             })
             .map_err(|e| e.to_string()),
         FileKind::Pdf => {
@@ -220,14 +254,18 @@ pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Load
                     &owned
                 }
             };
-            let l = engine
-                .load_pdf_document(bytes, &title, &name)
-                .map_err(|e| e.to_string())?;
+            let l = if plain {
+                engine.load_pdf_plain(bytes, &title, &name)
+            } else {
+                engine.load_pdf_document(bytes, &title, &name)
+            }
+            .map_err(|e| e.to_string())?;
             Ok(Loaded {
                 doc: l.doc,
                 marker: l.marker,
                 embedded: l.embedded,
                 notes_lost: l.notes_lost,
+                outside: l.outside,
             })
         }
     }
@@ -409,6 +447,35 @@ mod tests {
             vec!["Übung 5 Fourier.pdf".to_owned()],
             "im Ordner gibt es nur die eine Datei"
         );
+    }
+
+    #[test]
+    fn reloading_a_changed_pdf_never_shows_an_older_state_than_the_file() {
+        let Ok(engine) = ink_pdf::Engine::new() else {
+            eprintln!("übersprungen: pdfium fehlt");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Skript.pdf");
+        let original = ink_pdf::sample_pdf(&["Eins", "Zwei"], false).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        let mut doc = with_stroke(load(&file, Some(&engine)).unwrap().doc);
+        // Seiten umsortiert: Die Datei wird neu zusammengesetzt, fremde
+        // Änderungen lassen sich dann nicht mit den Strichen zusammenführen.
+        doc.pages.swap(0, 1);
+        let mut engine = Some(engine);
+        let saved = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
+        let own = load_changed(&file, Some(saved)).unwrap();
+        assert!(own.embedded, "unverändert: Striche bleiben bearbeitbar");
+
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes.extend_from_slice(b"\nstartxref\n0\n%%EOF\n");
+        std::fs::write(&file, &bytes).unwrap();
+        let first = load(&file, None).unwrap();
+        assert!(first.embedded, "beim Öffnen zuerst die bearbeitbare Notiz");
+        let changed = load_changed(&file, Some(saved)).unwrap();
+        assert!(!changed.embedded, "neu laden zeigt die Datei selbst");
+        assert_eq!(changed.doc.pages.len(), 2);
     }
 
     #[test]

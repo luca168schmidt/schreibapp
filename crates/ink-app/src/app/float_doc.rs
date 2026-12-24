@@ -50,6 +50,17 @@ pub(super) struct FloatDoc {
     window: Option<Rect>,
 }
 
+impl FloatDoc {
+    /// Der gezeigte Tab hat ein neues Journal (Datei neu geladen).
+    pub(super) fn rebind(&mut self, old: u64, new: u64) {
+        if let Source::Tab(key) = &mut self.source
+            && *key == old
+        {
+            *key = new;
+        }
+    }
+}
+
 /// Eigene Kamera des Fensters.
 struct View {
     camera: Camera,
