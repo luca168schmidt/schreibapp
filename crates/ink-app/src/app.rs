@@ -481,6 +481,8 @@ pub struct SchreibApp {
     pub(crate) search_input: String,
     /// Suchfeld in der Werkzeugleiste sichtbar.
     pub(crate) search_open: bool,
+    /// Das Suchfeld soll den Tastaturfokus bekommen.
+    pub(crate) search_focus: bool,
     /// Fokus/Zwischenablage für das automatische Einfügen von Ausschnitten.
     pub(crate) clip_watch: snip::ClipWatch,
 }
@@ -618,6 +620,7 @@ impl SchreibApp {
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
             search_open: false,
+            search_focus: false,
             clip_watch: snip::ClipWatch::default(),
         };
         crate::theme::install_fonts(&cc.egui_ctx);
@@ -794,6 +797,20 @@ impl SchreibApp {
         match self.pdf.export(self.tab.doc.clone(), kind, path) {
             Ok(()) => self.set_status("Exportiere …", false),
             Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
+        }
+    }
+
+    /// Suchfeld ein- oder ausblenden; geschlossen verschwinden auch die Treffer.
+    pub(crate) fn toggle_search(&mut self) {
+        self.search_open = !self.search_open;
+        self.search_focus = self.search_open;
+        if !self.search_open {
+            self.pdf.clear_search();
+        } else if !self.search_input.trim().is_empty() {
+            let q = self.search_input.clone();
+            if let Err(e) = self.pdf.search(&self.tab.doc, &q) {
+                self.set_status(e, true);
+            }
         }
     }
 

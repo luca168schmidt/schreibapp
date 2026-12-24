@@ -456,6 +456,14 @@ impl PdfView {
         Ok(())
     }
 
+    /// Suche beenden; ein noch laufendes Ergebnis wird verworfen.
+    pub fn clear_search(&mut self) {
+        self.query.clear();
+        self.hits.clear();
+        self.hit_cursor = 0;
+        self.searching = false;
+    }
+
     fn why(&self) -> String {
         self.unavailable
             .clone()

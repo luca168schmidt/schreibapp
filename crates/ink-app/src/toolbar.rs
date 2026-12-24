@@ -240,7 +240,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 let search =
                     icon_button(ui, Icon::Search, app.search_open).on_hover_text("Im PDF suchen");
                 if search.clicked() {
-                    app.search_open = !app.search_open;
+                    app.toggle_search();
                 }
             }
             crate::pages_ui::page_menu(app, ui);
@@ -306,7 +306,9 @@ impl FoldWidths {
             colors: 0.0,
         };
         if searching {
-            w.search = width_of(ui, "suche", |ui| search_controls(app, ui)) + GAP;
+            w.search = width_of(ui, "suche", |ui| {
+                search_field(app, ui);
+            }) + GAP;
         }
         if selecting {
             let menu = width_of(ui, "auswahl-menü", |ui| selection_menu(app, ui));
@@ -465,7 +467,8 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Farbe des Stifts und ob sie unter den Favoriten ist.
+/// Farbe des Stifts (beim Textwerkzeug: des Textes) und ob sie unter den
+/// Favoriten ist.
 fn current_color(app: &SchreibApp) -> (Rgba, bool) {
     let current = if app.settings.tool == Tool::Text {
         app.settings.text_color
@@ -1146,6 +1149,16 @@ pub(crate) fn parse_page_range(text: &str, pages: usize) -> Result<Vec<usize>, S
 
 /// Suchfeld mit Trefferzahl (rechts in der Leiste, von rechts nach links aufgebaut).
 fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let resp = search_field(app, ui);
+    // Beim Öffnen gleich tippen können.
+    if app.search_focus && resp.has_focus() {
+        app.search_focus = false;
+    } else if app.search_focus {
+        resp.request_focus();
+    }
+}
+
+fn search_field(app: &mut SchreibApp, ui: &mut egui::Ui) -> egui::Response {
     let n = app.pdf.hits.len();
     if app.pdf.searching {
         ui.spinner();
@@ -1179,6 +1192,7 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.set_status(e, true);
         }
     }
+    resp
 }
 
 fn lasso_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
