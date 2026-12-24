@@ -41,12 +41,21 @@ pub(super) fn button_grid(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 binding = binding.with_kind(kind, fallback);
                 ui.horizontal(|ui| match &mut binding {
                     ButtonBinding::Color(c) => {
-                        for &fav in &app.settings.favorites {
-                            if crate::toolbar::swatch(ui, fav, rgb_eq(fav, *c), 18.0).clicked() {
-                                *c = fav;
-                            }
-                        }
                         crate::color_ui::color_button(ui, c, "Eigene Farbe");
+                        // Reihen zu neun, damit viele Favoriten im Fenster bleiben.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().interact_size.y = 20.0;
+                            for row in app.settings.favorites.chunks(9) {
+                                ui.horizontal(|ui| {
+                                    for &fav in row {
+                                        let same = rgb_eq(fav, *c);
+                                        if crate::toolbar::swatch(ui, fav, same, 18.0).clicked() {
+                                            *c = fav;
+                                        }
+                                    }
+                                });
+                            }
+                        });
                     }
                     ButtonBinding::Action(a) => {
                         egui::ComboBox::from_id_salt(("taste-aktion", button.label()))

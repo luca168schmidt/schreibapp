@@ -207,6 +207,11 @@ impl EraseStroke {
         self
     }
 
+    /// Radius ab der nächsten Bewegung (mitwachsender Radierer).
+    pub const fn set_radius(&mut self, radius: f32) {
+        self.radius = radius;
+    }
+
     #[must_use]
     pub const fn page(&self) -> PageId {
         self.page

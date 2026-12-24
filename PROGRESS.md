@@ -15,6 +15,20 @@ Surface noch nicht**. Gründe in `DECISIONS.md`, letzter Abschnitt.
 | Offene Datei wird von außen geändert: neuer Stand erscheint nach wenigen Sekunden | Unter Windows sperrt die App offene Dateien, deshalb nur bei „Schreibgeschützt öffnen“ sichtbar |
 | Speichern über eine Verknüpfung (Symlink) ändert die Datei dahinter | – |
 
+## Rückmeldung vom Surface 24.12.: Radierer und Stiftfarben
+
+| Wunsch | Ursache oder Umsetzung | Testen |
+|---|---|---|
+| Radierer wird beim schnellen Hin und Her größer | Gab es noch nicht. Neues Modul `ink_core::rub`: Ab zwei Richtungswechseln in 0,6 s wächst der Kreis mit der Geschwindigkeit, höchstens auf das Sechsfache; langsamer werden oder absetzen macht ihn wieder klein | Mit Radierer oder Stift-Rückseite schnell über eine beschriebene Stelle reiben. Danach langsam eine Linie radieren: Größe bleibt. Abschalten: Radierer antippen → „Wächst bei schnellem Reiben“ |
+| Beliebig viele eigene Stiftfarben | Fehler: Das „+“-Menü schloss sich nach der ersten eigenen Farbe (die Kennung des Knopfs hing von der Zahl der Farbpunkte ab), und die nächste Farbe ersetzte die vorige | „+“ → Farbe wählen → daneben tippen: Der Punkt bleibt. Mehrere hintereinander: „Behalten und weitere wählen“. Entfernen: „+“ → „Bearbeiten“ → Farbe antippen |
+
+Mit 40 Farben geprüft: Passen nicht alle Punkte in die Leiste, stehen dort die ersten und die aktuelle Farbe, im „+“-Menü
+alle. Werkzeuge klappen dafür nicht ein. Tests: 477 (9 neu). In der laufenden App unter Linux mit der Maus geprüft, das
+Gefühl beim Reiben mit dem Stift zeigt erst das Surface.
+
+Gemessen mit `erase_profile` (volle Seite, 1.728 Striche, 80 pt Radius, im Container): schlechtester Frame 4,9 ms beim
+Teilradieren, 2,7 ms bei ganzen Strichen. Der größte Kreis bleibt damit unter den 8,3 ms eines 120-Hz-Bilds.
+
 ## Durchsicht 24.12.: Anzeigefehler in Menüs, Fenstern und Leisten
 
 **Kurz:** Jedes Menü, jedes Fenster und jedes Werkzeug in der laufenden App geöffnet und angesehen: hell und dunkel,

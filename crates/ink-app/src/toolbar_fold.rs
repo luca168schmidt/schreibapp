@@ -102,9 +102,50 @@ pub(crate) fn plan(full: f32, free: f32, before: Folded, saving: impl Fn(Fold) -
     }
 }
 
+/// So viele Farbpunkte bleiben stehen, bevor andere Knöpfe einklappen.
+const DOTS_KEPT: usize = 5;
+
+/// Wie viele von `dots` Farbpunkten (je `width` breit) nicht mehr in die Leiste
+/// passen, damit `full` in `free` passt. Mehr eigene Farben verdrängen so keine
+/// Werkzeuge; im „+“-Menü stehen immer alle.
+pub(crate) fn hidden_dots(full: f32, free: f32, dots: usize, width: f32, before: usize) -> usize {
+    let need = |free: f32| {
+        let count = ((full - free).max(0.0) / width).ceil() as usize;
+        count.min(dots.saturating_sub(DOTS_KEPT))
+    };
+    // Wie bei `plan`: erst mit etwas Luft wieder mehr zeigen.
+    before.clamp(need(free), need(free - SLACK))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_colors_never_push_out_tools() {
+        // Alles passt: alle Punkte zu sehen.
+        assert_eq!(hidden_dots(1000.0, 1100.0, 20, 30.0, 0), 0);
+        // 100 zu breit: vier Punkte weniger, dann passt es ohne Einklappen.
+        assert_eq!(hidden_dots(1000.0, 900.0, 20, 30.0, 0), 4);
+        assert_eq!(
+            plan(1000.0 - 4.0 * 30.0, 900.0, Folded::default(), saving),
+            Folded::default()
+        );
+        // Fünf Punkte bleiben, erst danach klappen Knöpfe ein.
+        assert_eq!(hidden_dots(1000.0, 300.0, 20, 30.0, 0), 15);
+        assert_eq!(hidden_dots(1000.0, 300.0, 5, 30.0, 0), 0);
+        assert_eq!(hidden_dots(1000.0, 300.0, 0, 30.0, 3), 0);
+    }
+
+    #[test]
+    fn the_number_of_dots_does_not_flicker_at_the_limit() {
+        for before in [0, 1] {
+            let hidden = hidden_dots(1000.0, 1000.4, 12, 30.0, before);
+            assert_eq!(hidden, before);
+            assert_eq!(hidden_dots(1000.0, 1000.4, 12, 30.0, hidden), hidden);
+        }
+        assert_eq!(hidden_dots(1000.0, 1002.0, 12, 30.0, 1), 0);
+    }
 
     fn saving(f: Fold) -> f32 {
         match f {

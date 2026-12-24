@@ -87,6 +87,7 @@ impl SchreibApp {
             Some(c) => {
                 let opaque = Rgba::rgb(c.r, c.g, c.b);
                 crate::toolbar::set_color(self, opaque);
+                self.own_colors.picked = Some(opaque);
                 self.set_status(
                     format!("Farbe übernommen: #{:02X}{:02X}{:02X}", c.r, c.g, c.b),
                     false,

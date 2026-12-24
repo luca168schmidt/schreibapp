@@ -80,6 +80,8 @@ pub struct Settings {
     pub eraser_filter: EraserFilter,
     /// Durchmesser des Radierers in Punkt.
     pub eraser_size: f32,
+    /// Radierer wächst bei schnellem Hin- und Herreiben.
+    pub eraser_grows: bool,
     pub scribble_enabled: bool,
     /// Empfindlichkeit der Durchstreichen-Erkennung `0..=1`.
     pub scribble_sensitivity: f32,
@@ -352,6 +354,7 @@ impl Default for Settings {
             lasso_space: false,
             lasso_filter: ink_core::selection::LassoFilter::All,
             eraser_size: 8.0,
+            eraser_grows: true,
             scribble_enabled: true,
             scribble_sensitivity: 0.5,
             shape_enabled: true,
@@ -647,8 +650,14 @@ impl Settings {
     }
 
     /// Fügt eine Favoriten-Farbe hinzu (ohne Duplikate). Gibt `true` zurück, wenn sie neu war.
+    /// Die Deckkraft gehört zum Stift und zählt nicht zur Farbe.
     pub fn add_favorite(&mut self, c: Rgba) -> bool {
-        if self.favorites.contains(&c) {
+        let c = Rgba::rgb(c.r, c.g, c.b);
+        if self
+            .favorites
+            .iter()
+            .any(|f| (f.r, f.g, f.b) == (c.r, c.g, c.b))
+        {
             return false;
         }
         self.favorites.push(c);
@@ -830,6 +839,10 @@ mod tests {
         };
         assert!(s.add_favorite(Rgba::rgb(1, 2, 3)));
         assert!(!s.add_favorite(Rgba::rgb(1, 2, 3)));
+        assert!(!s.add_favorite(Rgba::with_alpha(1, 2, 3, 110)));
+        for i in 0..40 {
+            assert!(s.add_favorite(Rgba::rgb(i, 200, 90)), "beliebig viele");
+        }
         s.presets.push(Preset {
             name: "Rot fein".into(),
             style: StrokeStyle::default_for(PenKind::Ballpoint),

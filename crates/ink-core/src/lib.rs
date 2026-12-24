@@ -27,6 +27,7 @@ pub mod outline;
 pub mod pages;
 pub mod paper;
 pub mod redact;
+pub mod rub;
 pub mod scribble;
 pub mod selection;
 pub mod shapes;
