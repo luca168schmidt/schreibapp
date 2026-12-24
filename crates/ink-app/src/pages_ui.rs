@@ -898,14 +898,14 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.label("Eigenes Maß");
             let [w, h] = &mut app.custom_size_mm;
             ui.add(
-                egui::DragValue::new(w)
+                crate::theme::number(w)
                     .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
                     .speed(1.0)
                     .suffix(" mm"),
             );
             ui.label("×");
             ui.add(
-                egui::DragValue::new(h)
+                crate::theme::number(h)
                     .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
                     .speed(1.0)
                     .suffix(" mm"),

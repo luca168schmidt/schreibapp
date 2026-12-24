@@ -115,7 +115,7 @@ impl SchreibApp {
                     ui.label("Abstand");
                     let mut mm = tpl.spacing_mm;
                     let r = ui.add(
-                        egui::DragValue::new(&mut mm)
+                        crate::theme::number(&mut mm)
                             .range(SPACING_MM)
                             .speed(0.05)
                             .max_decimals(2)
@@ -153,7 +153,7 @@ impl SchreibApp {
                             ui.label(label);
                             edited |= ui
                                 .add(
-                                    egui::DragValue::new(v)
+                                    crate::theme::number(v)
                                         .range(0.0..=Margins::MAX_MM)
                                         .speed(0.2)
                                         .max_decimals(1)

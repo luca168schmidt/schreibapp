@@ -116,7 +116,7 @@ fn num(
 ) {
     ui.label(label);
     ui.add(
-        egui::DragValue::new(v)
+        crate::theme::number(v)
             .speed(speed)
             .range(range)
             .max_decimals(2),
@@ -128,7 +128,7 @@ fn cm(ui: &mut egui::Ui, label: &str, v: &mut f32, range: std::ops::RangeInclusi
     ui.label(label);
     if ui
         .add(
-            egui::DragValue::new(&mut c)
+            crate::theme::number(&mut c)
                 .speed(0.05)
                 .range(range)
                 .suffix(" cm")
@@ -177,7 +177,7 @@ fn coord_fields(ui: &mut egui::Ui, c: &mut CoordSystem) {
 fn decades(ui: &mut egui::Ui, label: &str, d: &mut u32, start: &mut i32) {
     ui.label(label);
     ui.add(
-        egui::DragValue::new(d)
+        crate::theme::number(d)
             .range(0..=8)
             .custom_formatter(|v, _| {
                 if v < 0.5 {
@@ -188,7 +188,7 @@ fn decades(ui: &mut egui::Ui, label: &str, d: &mut u32, start: &mut i32) {
             }),
     );
     ui.label("ab 10^");
-    ui.add(egui::DragValue::new(start).range(-12..=12));
+    ui.add(crate::theme::number(start).range(-12..=12));
     ui.end_row();
 }
 
@@ -234,7 +234,7 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
         }
         ui.label("Strichstärke");
         ui.add(
-            egui::DragValue::new(&mut p.width)
+            crate::theme::number(&mut p.width)
                 .speed(0.05)
                 .range(0.3..=8.0)
                 .suffix(" pt")
@@ -376,9 +376,9 @@ impl SchreibApp {
                     }
                     Template::Table(t) => {
                         ui.label("Zeilen");
-                        ui.add(egui::DragValue::new(&mut t.rows).range(1..=60));
+                        ui.add(crate::theme::number(&mut t.rows).range(1..=60));
                         ui.label("Spalten");
-                        ui.add(egui::DragValue::new(&mut t.cols).range(1..=30));
+                        ui.add(crate::theme::number(&mut t.cols).range(1..=30));
                         ui.end_row();
                         cm(ui, "Zellbreite", &mut t.cell_w, 0.3..=15.0);
                         cm(ui, "Zellhöhe", &mut t.cell_h, 0.3..=10.0);

@@ -276,7 +276,7 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let mut size = app.settings.text_size;
             if ui
                 .add(
-                    egui::Slider::new(&mut size, 8.0..=72.0)
+                    crate::theme::slider(&mut size, 8.0..=72.0)
                         .suffix(" pt")
                         .max_decimals(0)
                         .text("Größe"),
@@ -334,7 +334,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.label("Breite");
             changed |= ui
                 .add(
-                    egui::Slider::new(&mut style.width, 0.3..=max)
+                    crate::theme::slider(&mut style.width, 0.3..=max)
                         .suffix(" pt")
                         .max_decimals(1),
                 )
@@ -342,7 +342,10 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.end_row();
             ui.label("Druck");
             changed |= ui
-                .add(egui::Slider::new(&mut style.pressure_sensitivity, 0.0..=1.0).max_decimals(2))
+                .add(
+                    crate::theme::slider(&mut style.pressure_sensitivity, 0.0..=1.0)
+                        .max_decimals(2),
+                )
                 .on_hover_text("0 = gleichmäßige Breite, 1 = Breite folgt vollständig dem Druck")
                 .changed();
             ui.end_row();
@@ -351,7 +354,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let mut opacity = f32::from(style.color.a) / 255.0 * 100.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut opacity, 10.0..=100.0)
+                    crate::theme::slider(&mut opacity, 10.0..=100.0)
                         .suffix(" %")
                         .max_decimals(0),
                 )
@@ -366,7 +369,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let mut pct = extra.smoothing * 100.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                    crate::theme::slider(&mut pct, 0.0..=100.0)
                         .suffix(" %")
                         .max_decimals(0),
                 )
@@ -1026,7 +1029,7 @@ fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.label("Größe");
     changed |= ui
         .add(
-            egui::Slider::new(&mut app.settings.eraser_size, 2.0..=60.0)
+            crate::theme::slider(&mut app.settings.eraser_size, 2.0..=60.0)
                 .suffix(" pt")
                 .max_decimals(0),
         )
@@ -1047,7 +1050,7 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let mut pct = app.settings.scribble_sensitivity * 100.0;
         if ui
             .add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
+                crate::theme::slider(&mut pct, 0.0..=100.0)
                     .suffix(" %")
                     .max_decimals(0),
             )
@@ -1206,7 +1209,7 @@ fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let mut pct = app.settings.shape_tolerance * 100.0;
         if ui
             .add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
+                crate::theme::slider(&mut pct, 0.0..=100.0)
                     .suffix(" %")
                     .max_decimals(0),
             )
@@ -1302,10 +1305,10 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             for st in recent {
                 let tip = to_color32(st.color).to_opaque();
                 let r = icon_button(ui, pen_icon(st.pen, tip), false).on_hover_text(format!(
-                    "{} · {} · {:.1} pt",
+                    "{} · {} · {} pt",
                     st.pen.label(),
                     st.color,
-                    st.width
+                    crate::theme::decimal(st.width, 1)
                 ));
                 if r.clicked() {
                     app.settings.apply_preset(&Preset {
@@ -1332,10 +1335,10 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 swatch(ui, p.style.color, false, 14.0);
                 let label = format!(
-                    "{} · {} · {:.1} pt",
+                    "{} · {} · {} pt",
                     p.name,
                     p.style.pen.label(),
-                    p.style.width
+                    crate::theme::decimal(p.style.width, 1)
                 );
                 if ui.button(label).clicked() {
                     apply = Some(i);

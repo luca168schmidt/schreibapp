@@ -541,8 +541,14 @@ impl SchreibApp {
                                     close = true;
                                 }
                                 ui.centered_and_justified(|ui| {
-                                    ui.label(egui::RichText::new(format!("{mag:.1}×")).small())
-                                        .on_hover_text("Vergrößerung");
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{}×",
+                                            crate::theme::decimal(mag, 1)
+                                        ))
+                                        .small(),
+                                    )
+                                    .on_hover_text("Vergrößerung");
                                 });
                                 ui.end_row();
                                 if btn(ui, "−", "Weniger vergrößern") {

@@ -191,7 +191,7 @@ fn fill_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
                 let mut pct = extra.fill_opacity * 100.0;
                 if ui
                     .add(
-                        egui::Slider::new(&mut pct, 5.0..=100.0)
+                        crate::theme::slider(&mut pct, 5.0..=100.0)
                             .suffix(" %")
                             .max_decimals(0),
                     )

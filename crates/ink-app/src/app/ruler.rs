@@ -190,7 +190,7 @@ impl SchreibApp {
                 let mut cm = r.radius / PT_PER_CM;
                 if ui
                     .add(
-                        egui::DragValue::new(&mut cm)
+                        crate::theme::number(&mut cm)
                             .range(
                                 aids::COMPASS_MIN_R / PT_PER_CM..=aids::COMPASS_MAX_R / PT_PER_CM,
                             )

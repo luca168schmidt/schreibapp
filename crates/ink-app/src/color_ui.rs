@@ -149,7 +149,7 @@ pub(crate) fn color_picker(ui: &mut Ui, color: &mut Rgba) -> bool {
         let mut typed = false;
         for (label, value) in [("R ", &mut r), ("G ", &mut g), ("B ", &mut b)] {
             typed |= ui
-                .add(egui::DragValue::new(value).speed(0.5).prefix(label))
+                .add(crate::theme::number(value).speed(0.5).prefix(label))
                 .on_hover_text("Ziehen oder antippen und Zahl eingeben (0 bis 255)")
                 .changed();
         }

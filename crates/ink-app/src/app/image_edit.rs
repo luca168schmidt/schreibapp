@@ -300,7 +300,7 @@ impl SchreibApp {
                 let mut pct = self.image_edit.tolerance * 100.0;
                 if ui
                     .add(
-                        egui::Slider::new(&mut pct, 1.0..=60.0)
+                        crate::theme::slider(&mut pct, 1.0..=60.0)
                             .suffix(" %")
                             .max_decimals(0),
                     )

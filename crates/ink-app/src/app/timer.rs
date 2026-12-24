@@ -86,7 +86,7 @@ impl SchreibApp {
             ui.horizontal(|ui| {
                 ui.label("Eigene");
                 ui.add(
-                    egui::DragValue::new(&mut self.timer_custom_min)
+                    crate::theme::number(&mut self.timer_custom_min)
                         .range(1..=600)
                         .suffix(" min"),
                 );

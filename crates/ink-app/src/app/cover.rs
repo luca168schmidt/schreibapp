@@ -288,7 +288,7 @@ impl SchreibApp {
                             ui.separator();
                             ui.label("Breite");
                             ui.add(
-                                egui::Slider::new(&mut self.cover.thickness, THICKNESS_RANGE)
+                                crate::theme::slider(&mut self.cover.thickness, THICKNESS_RANGE)
                                     .suffix(" pt")
                                     .max_decimals(0),
                             );

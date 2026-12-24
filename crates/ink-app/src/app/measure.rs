@@ -355,7 +355,7 @@ impl SchreibApp {
                 ui.horizontal(|ui| {
                     ui.label("1 :");
                     ui.add(
-                        egui::DragValue::new(&mut f.ratio)
+                        crate::theme::number(&mut f.ratio)
                             .range(0.001..=1_000_000.0)
                             .speed(1.0),
                     );
@@ -383,7 +383,7 @@ impl SchreibApp {
                     });
                     ui.horizontal(|ui| {
                         ui.add(
-                            egui::DragValue::new(&mut f.ref_value)
+                            crate::theme::number(&mut f.ref_value)
                                 .range(0.000_001..=1e9)
                                 .speed(0.1),
                         );

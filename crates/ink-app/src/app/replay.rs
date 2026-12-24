@@ -353,7 +353,7 @@ impl SchreibApp {
                             ui.label(format!("{shown} / {}", r.timeline.len()));
                             let mut secs = r.t as f32 / 1000.0;
                             let slider = ui.add(
-                                egui::Slider::new(&mut secs, 0.0..=total as f32 / 1000.0)
+                                crate::theme::slider(&mut secs, 0.0..=total as f32 / 1000.0)
                                     .show_value(false),
                             );
                             if slider.changed() {

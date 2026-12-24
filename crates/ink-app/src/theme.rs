@@ -211,6 +211,38 @@ pub(crate) fn text_field(text: &mut String) -> egui::TextEdit<'_> {
         .margin(egui::Margin::symmetric(10, 4))
 }
 
+/// Zahl aus einem Eingabefeld; Komma und Punkt gelten beide als Dezimalzeichen.
+fn parse_number(text: &str) -> Option<f64> {
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            ',' => '.',
+            '−' => '-',
+            c => c,
+        })
+        .collect();
+    text.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// Zahlenfeld (ziehen oder tippen) mit deutscher Schreibweise.
+pub(crate) fn number<N: egui::emath::Numeric>(value: &mut N) -> egui::DragValue<'_> {
+    egui::DragValue::new(value).custom_parser(parse_number)
+}
+
+/// Schieberegler; seine Zahl lässt sich ebenfalls mit Komma eintippen.
+pub(crate) fn slider<N: egui::emath::Numeric>(
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).custom_parser(parse_number)
+}
+
+/// Kommazahl als Text, z. B. „2,2“.
+pub(crate) fn decimal(value: f32, places: usize) -> String {
+    format!("{value:.places$}").replace('.', ",")
+}
+
 /// Schriften einrichten (einmal beim Start).
 ///
 /// Die Standardschrift kennt weder Pfeile noch „⋯“; sie erschienen als leere
@@ -232,6 +264,9 @@ fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32
     let acc = accent();
     ctx.style_mut_of(theme, |style| {
         style.animation_time = anim;
+        style.number_formatter = egui::style::NumberFormatter::new(|v, decimals| {
+            egui::emath::format_with_decimals_in_range(v, decimals).replace('.', ",")
+        });
         let v = &mut style.visuals;
         v.panel_fill = p.bar;
         v.window_fill = p.window;
@@ -1018,6 +1053,15 @@ mod tests {
     fn text_scanner_skips_comments_and_single_characters() {
         let src = "let a = \"x → y\"; // Pfeil ↑\nmatch c { '\"' => \"✔\", '√' => 1 }\n/// ß";
         assert_eq!(text_chars(src), [(1, '→'), (2, '✔')]);
+    }
+
+    #[test]
+    fn numbers_accept_comma_and_point() {
+        assert_eq!(super::parse_number(" 2,5 "), Some(2.5));
+        assert_eq!(super::parse_number("−0.75"), Some(-0.75));
+        assert_eq!(super::parse_number("zwei"), None);
+        assert_eq!(super::parse_number("inf"), None);
+        assert_eq!(super::decimal(2.25, 1), "2,2");
     }
 
     /// Jedes Zeichen der Oberfläche muss in den Schriften vorkommen, sonst

@@ -387,7 +387,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if app.settings.preview == PreviewMode::Prognose {
             ui.label("Vorlauf");
             ui.add(
-                egui::DragValue::new(&mut app.settings.predict_ms)
+                crate::theme::number(&mut app.settings.predict_ms)
                     .range(0.0..=60.0)
                     .speed(0.5)
                     .suffix(" ms"),
