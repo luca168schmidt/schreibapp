@@ -1295,7 +1295,7 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
 }
 
 /// Breite von `content`, ohne es zu zeigen oder bedienbar zu machen.
-fn width_of(ui: &mut egui::Ui, salt: &str, content: impl FnOnce(&mut egui::Ui)) -> f32 {
+pub(crate) fn width_of(ui: &mut egui::Ui, salt: &str, content: impl FnOnce(&mut egui::Ui)) -> f32 {
     let mut probe = ui.new_child(
         egui::UiBuilder::new()
             .id_salt(("breite", salt))
