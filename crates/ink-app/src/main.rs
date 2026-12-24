@@ -7,6 +7,7 @@ mod app;
 mod assoc;
 mod buttons;
 mod canvas;
+mod color_ui;
 mod docfile;
 mod filelock;
 mod gpl;

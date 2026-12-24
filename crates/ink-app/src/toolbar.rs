@@ -12,11 +12,6 @@ pub(crate) fn to_color32(c: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
 }
 
-fn from_color32(c: Color32) -> Rgba {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    Rgba::with_alpha(r, g, b, a)
-}
-
 /// Kleines Farbfeld; gibt die Antwort zurück (für Klick/Rechtsklick).
 pub(crate) fn swatch(ui: &mut egui::Ui, c: Rgba, selected: bool, size: f32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
@@ -1267,9 +1262,9 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.add_space(4.0);
     }
     {
-        let mut c = to_color32(app.settings.active_style().color);
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            set_color(app, from_color32(c));
+        let mut c = app.settings.active_style().color;
+        if crate::color_ui::color_picker(ui, &mut c) {
+            set_color(app, c);
         }
         ui.horizontal(|ui| {
             ui.label("Hex");

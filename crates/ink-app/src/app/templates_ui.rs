@@ -182,11 +182,7 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
     let n = p.functions.len();
     for (i, f) in p.functions.iter_mut().enumerate() {
         ui.horizontal(|ui| {
-            let mut c = to_color32(f.color);
-            if ui.color_edit_button_srgba(&mut c).changed() {
-                let [r, g, b, _] = c.to_array();
-                f.color = ink_core::Rgba::rgb(r, g, b);
-            }
+            crate::color_ui::color_button(ui, &mut f.color, "Farbe der Funktion");
             ui.label("f(x) =");
             ui.add(
                 crate::theme::text_field(&mut f.expr)

@@ -853,13 +853,8 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             } else {
                 tpl.paper_color
             };
-            let mut c = to_color32(current);
-            if egui::color_picker::color_picker_color32(
-                ui,
-                &mut c,
-                egui::color_picker::Alpha::Opaque,
-            ) {
-                let picked = Rgba::rgb(c.r(), c.g(), c.b());
+            let mut picked = current;
+            if crate::color_ui::color_picker(ui, &mut picked) {
                 let t = if lines {
                     PaperTemplate {
                         line_color: picked,

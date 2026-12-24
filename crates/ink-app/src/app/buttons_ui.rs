@@ -46,17 +46,7 @@ pub(super) fn button_grid(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 *c = fav;
                             }
                         }
-                        let mut c32 = egui::Color32::from_rgb(c.r, c.g, c.b);
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut c32,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .on_hover_text("Eigene Farbe")
-                        .changed()
-                        {
-                            *c = Rgba::rgb(c32.r(), c32.g(), c32.b());
-                        }
+                        crate::color_ui::color_button(ui, c, "Eigene Farbe");
                     }
                     ButtonBinding::Action(a) => {
                         egui::ComboBox::from_id_salt(("taste-aktion", button.label()))

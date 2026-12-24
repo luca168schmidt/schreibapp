@@ -63,16 +63,9 @@ impl SchreibApp {
                                 self.settings_changed();
                             }
                         }
-                        let mut c = egui::Color32::from_rgb(cur.r, cur.g, cur.b);
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut c,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .on_hover_text("Eigene Akzentfarbe")
-                        .changed()
-                        {
-                            self.settings.accent = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                        let mut c = cur;
+                        if crate::color_ui::color_button(ui, &mut c, "Eigene Akzentfarbe") {
+                            self.settings.accent = c;
                             crate::theme::apply(ui.ctx(), &self.settings);
                             self.settings_changed();
                         }
