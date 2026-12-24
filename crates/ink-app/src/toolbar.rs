@@ -1,6 +1,8 @@
 //! Werkzeugleisten und Statusleiste.
 
+use crate::app::take_back::TakeBack;
 use crate::app::{PendingAction, SchreibApp};
+use crate::canvas::ZoomTo;
 use crate::settings::{Preset, Tool};
 use crate::theme::{ICON_BUTTON, Icon, color_dot, divider, icon_button, icon_button_sized};
 use crate::toolbar_fold::{Fold, Folded};
@@ -366,7 +368,8 @@ impl FoldWidths {
     }
 }
 
-/// Zoomanzeige; Antippen passt die Seite auf die Breite ein.
+/// Zoomanzeige; Antippen passt die Seite auf die Breite ein, langes Drücken zeigt
+/// alle Stufen.
 fn zoom_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let zoom = ui
         .add(egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false))
@@ -376,8 +379,23 @@ fn zoom_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
             crate::shortcuts::Action::FitWidth,
         ));
     if zoom.clicked() {
-        app.tab.needs_fit = true;
+        app.tab.zoom_to = Some(ZoomTo::Width);
     }
+    crate::menu_ui::context_menu(&zoom, |ui| {
+        for (label, to) in [
+            ("Seitenbreite", ZoomTo::Width),
+            ("Ganze Seite", ZoomTo::Page),
+            ("50 %", ZoomTo::Factor(0.5)),
+            ("100 %", ZoomTo::Factor(1.0)),
+            ("150 %", ZoomTo::Factor(1.5)),
+            ("200 %", ZoomTo::Factor(2.0)),
+        ] {
+            if ui.button(label).clicked() {
+                app.tab.zoom_to = Some(to);
+                ui.close();
+            }
+        }
+    });
 }
 
 /// Eingeklappte Knöpfe der Leiste, oben im „⋯“-Menü.
@@ -440,7 +458,7 @@ fn folded_entries(app: &mut SchreibApp, ui: &mut egui::Ui, folded: Folded, close
         );
         let fit = egui::Button::new(zoom).shortcut_text(key_hint(app, Action::FitWidth));
         if ui.add(fit).clicked() {
-            app.tab.needs_fit = true;
+            app.tab.zoom_to = Some(ZoomTo::Width);
             *close = true;
         }
     }

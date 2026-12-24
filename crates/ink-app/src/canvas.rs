@@ -124,6 +124,17 @@ impl Default for Camera {
     }
 }
 
+/// Zoomstufe, die in der Leiste gewählt wurde.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ZoomTo {
+    /// Seitenbreite einpassen.
+    Width,
+    /// Die ganze aktuelle Seite zeigen.
+    Page,
+    /// Fester Faktor (1.0 = 100 %).
+    Factor(f32),
+}
+
 impl Camera {
     #[must_use]
     pub fn doc_to_screen(&self, canvas: Rect, p: Pos2) -> Pos2 {
@@ -150,6 +161,21 @@ impl Camera {
         }
         self.zoom = (canvas.width() / doc_size.x).clamp(MIN_ZOOM, MAX_ZOOM);
         self.offset = Vec2::ZERO;
+        self.clamp(canvas, doc_size);
+    }
+
+    /// Zoomt auf Wunsch aus der Leiste; die Mitte der Ansicht bleibt dabei stehen.
+    pub fn zoom_to(&mut self, canvas: Rect, doc_size: Vec2, page: Vec2, to: ZoomTo) {
+        if doc_size.x <= 0.0 || page.y <= 0.0 || canvas.width() <= 0.0 || self.zoom <= 0.0 {
+            return;
+        }
+        let width = canvas.width() / doc_size.x;
+        let zoom = match to {
+            ZoomTo::Width => width,
+            ZoomTo::Page => width.min(canvas.height() / (page.y + PAGE_GAP)),
+            ZoomTo::Factor(f) => f,
+        };
+        self.zoom_around(canvas, canvas.center(), zoom / self.zoom);
         self.clamp(canvas, doc_size);
     }
 
@@ -246,6 +272,35 @@ mod tests {
         assert!((before - after).length() < 1e-3);
         cam.zoom_around(canvas(), anchor, 1000.0);
         assert!((cam.zoom - MAX_ZOOM).abs() < 1e-6);
+    }
+
+    /// Einpassen mitten im Dokument springt nicht an den Anfang zurück.
+    #[test]
+    fn zooming_from_the_toolbar_stays_at_the_same_place() {
+        let mut doc = Document::new("t");
+        for _ in 0..20 {
+            doc.pages.push(Page::default().into());
+        }
+        let slots = layout_pages(&doc);
+        let size = document_size(&slots);
+        let page = slots[10].rect.size();
+        for to in [ZoomTo::Width, ZoomTo::Page, ZoomTo::Factor(2.0)] {
+            let mut cam = Camera {
+                offset: Vec2::new(0.0, -slots[10].rect.min.y * 0.9),
+                zoom: 0.9,
+            };
+            cam.clamp(canvas(), size);
+            let before = cam.screen_to_doc(canvas(), canvas().center());
+            cam.zoom_to(canvas(), size, page, to);
+            let after = cam.screen_to_doc(canvas(), canvas().center());
+            assert!((before.y - after.y).abs() < 1.0, "{to:?}");
+            let shown = page * cam.zoom;
+            match to {
+                ZoomTo::Width => assert!((size.x * cam.zoom - 800.0).abs() < 0.1),
+                ZoomTo::Page => assert!(shown.y <= 600.0 && shown.y > 540.0, "{shown:?}"),
+                ZoomTo::Factor(f) => assert!((cam.zoom - f).abs() < 1e-4),
+            }
+        }
     }
 
     #[test]

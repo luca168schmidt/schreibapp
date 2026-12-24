@@ -164,6 +164,8 @@ pub(crate) struct DocTab {
     pub(crate) history: History,
     pub(crate) camera: Camera,
     pub(crate) needs_fit: bool,
+    /// Zoomstufe aus der Leiste, beim nächsten Bild anzuwenden.
+    pub(crate) zoom_to: Option<canvas::ZoomTo>,
     /// Seiten nebeneinander (1, 2 oder 4), siehe `app/page_view.rs`.
     pub(crate) columns: usize,
     meshes: HashMap<PageId, PageMesh>,
@@ -209,6 +211,7 @@ impl DocTab {
             history: History::default(),
             camera: Camera::default(),
             needs_fit: true,
+            zoom_to: None,
             columns: 1,
             meshes: HashMap::new(),
             current_page: 0,
@@ -2778,6 +2781,15 @@ impl SchreibApp {
             self.tab.camera.fit_width(canvas_rect, doc_size);
             self.tab.needs_fit = false;
         }
+        if let Some(to) = self.tab.zoom_to.take() {
+            let page = slots
+                .get(self.tab.current_page)
+                .map_or(Vec2::ZERO, |s| s.rect.size());
+            self.tab.camera.zoom_to(canvas_rect, doc_size, page, to);
+            if to == canvas::ZoomTo::Page {
+                self.tab.scroll_target = Some(self.tab.current_page);
+            }
+        }
         self.present_fit(canvas_rect, &slots);
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
@@ -3349,7 +3361,7 @@ impl SchreibApp {
                     self.close_tab(a);
                 }
             }
-            Action::FitWidth => self.tab.needs_fit = true,
+            Action::FitWidth => self.tab.zoom_to = Some(canvas::ZoomTo::Width),
             Action::Present => {
                 if in_note || self.presenting() {
                     self.toggle_presentation(ctx);
