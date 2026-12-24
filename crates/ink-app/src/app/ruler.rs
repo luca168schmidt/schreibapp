@@ -14,6 +14,8 @@ const SNAP_SCREEN: f32 = 18.0;
 const KNOB_R: f32 = 14.0;
 /// Fangradius der Zirkel-Mitte (Bildschirmpunkte).
 const PIN_R: f32 = 22.0;
+/// Breite des Menüs der Zeichenhilfen.
+const AID_MENU_W: f32 = 330.0;
 /// Platz um die Winkelangabe in der Mitte des Lineals (Bildschirm-Punkte).
 const ANGLE_LABEL_R: f32 = 24.0;
 
@@ -170,6 +172,9 @@ impl SchreibApp {
 
     /// Inhalt des Popovers am Lineal-Knopf: Auswahl der Zeichenhilfe.
     pub(crate) fn aid_menu(&mut self, ui: &mut egui::Ui) {
+        // Feste Breite: Mit dem Hinweistext wanderten sonst die Knöpfe unter dem Finger weg.
+        ui.set_max_width(AID_MENU_W);
+        ui.set_min_width(AID_MENU_W);
         ui.strong("Zeichenhilfe");
         ui.horizontal_wrapped(|ui| {
             for k in AidKind::ALL {
