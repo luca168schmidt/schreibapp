@@ -941,6 +941,17 @@ fn draw_note(painter: &egui::Painter, r: Rect, tex: Option<&egui::TextureHandle>
     );
 }
 
+/// Ganzen Text eines Eingabefelds markieren.
+fn select_all(ctx: &egui::Context, field: egui::Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::TextEdit::load_state(ctx, field).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+    state.store(ctx, field);
+}
+
 fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut Option<Action>) {
     if let Some(Dialog::Versions { path, list }) = &app.library.dialog {
         let mut close = false;
@@ -1001,9 +1012,13 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
             Dialog::Versions { .. } => return,
         };
         ui.heading(title);
-        let edit = ui.text_edit_singleline(name);
+        let edit = ui.add(crate::theme::text_field(name));
         if !edit.has_focus() && !edit.lost_focus() {
             edit.request_focus();
+            // Vorgeschlagenen Namen markieren, damit Tippen ihn ersetzt.
+            if !is_tags {
+                select_all(ui.ctx(), edit.id, name);
+            }
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if is_tags {
