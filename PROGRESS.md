@@ -1,5 +1,41 @@
 # Fortschritt
 
+## Bedienung 24.12. (abends): langes Drücken, Wischen, Zurückholen
+
+**Kurz:** Lucas Wunsch, eigene Farben durch langes Drücken zu löschen, und dieselbe Frage für die ganze App: Wo erwartet
+man eine direkte Bedienung und bekommt keine? „Lange drücken“ heißt überall 0,5 s halten, ein Ring schließt sich dabei.
+Es geht mit Finger, Stift und Maus. Dateiformat unverändert. Tests: 495 (18 neu). Geprüft unter Linux mit Maus und
+nachgestelltem Finger, **auf dem Surface mit Stift und Finger noch nicht.**
+
+### Neu
+
+| Funktion | Testen |
+|---|---|
+| Eigene Stiftfarbe löschen, Standardfarben bleiben | Farbe in der Leiste oder im „+“-Menü lange drücken. Mit Dunkelblau, Blau, Rot, Grün oder Schwarz: Hinweis, nichts passiert. Fehlt eine Standardfarbe von früher: „+“ → „Bearbeiten“ → „Standardfarben zurückholen“ |
+| „Zurückholen“ oder „Rückgängig“ direkt in der Meldung | Nach dem Löschen einer Farbe, eines Stickers, einer Seite oder Auswahl, nach dem Verschieben einer Notiz unten auf den Knopf tippen (6 s lang) |
+| Sticker, Preset, eigene Seitenvorlage, „Zuletzt benutzt“ löschen | Eintrag im jeweiligen Menü lange drücken |
+| Einstellungen eines Werkzeugs öffnen | Stift, Radierer, Lasso, Text oder Lineal lange drücken, auch wenn es nicht gewählt ist |
+| Rückgängig und Wiederholen laufen weiter | Knopf gedrückt halten |
+| Zoomstufen | Zoomanzeige lange drücken oder rechts klicken |
+| Notizen auf Ordner ziehen | Bibliothek: Kachel mit der Maus auf einen Ordner oder den Pfad oben ziehen. Mit Finger und Stift erst kurz halten |
+| Seite auch hinter eine andere legen | Seitenleiste: Seite auf die untere Hälfte einer anderen ziehen |
+| Text bearbeiten ohne Text-Werkzeug | Mit dem Finger doppelt auf ein Textfeld tippen |
+| Tab-Menü mit „Schließen“ und „Andere schließen“ | Tab lange drücken |
+| Zuletzt geöffnete Datei aus der Liste nehmen | Bibliothek: Eintrag lange drücken |
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Wischen in der Seitenleiste verschob Seiten im Dokument | Jede Berührung mit Bewegung galt als Ziehen | Mit dem Finger über die Seiten wischen: Sie rollen. Halten und dann ziehen sortiert um |
+| Wischen über die Tabs sortierte sie um | Dieselbe Ursache | Über die Tabs wischen |
+| Zoomanzeige antippen sprang auf Seite 1 | Einpassen setzte auch die Position zurück | Auf Seite 5 die Zoomanzeige antippen |
+| Langes Drücken löschte auch Standardfarben, ohne Meldung | Die Farbleiste hatte keinen Schutz | – |
+| Sticker ließ sich nicht löschen („No such file“) | Der Papierkorb-Ordner entsteht erst mit der ersten gelöschten Notiz | nur bei leerem Papierkorb |
+| Am Rand eines Tabs passierte beim Antippen nichts | Nur die Schrift reagierte | Tab links neben dem Namen antippen |
+| Beim schnellen Ziehen wurde der falsche Tab aktiv, schmale und breite Tabs sprangen hin und her | Aktiviert wurde erst nach dem Umsortieren | Tab mit der Maus zügig wegziehen |
+| Bibliothek-Symbol tat beim zweiten Antippen nichts | Es öffnete nur | Symbol zweimal antippen: zurück in der Notiz |
+
 ## Rückmeldung vom Surface 24.12.: Radierer und Stiftfarben
 
 | Wunsch | Ursache oder Umsetzung | Testen |

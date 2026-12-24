@@ -254,6 +254,15 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - **Bibliothek:** Namen höchstens zwei Zeilen. Nur Ordner mit langen Namen bekommen 14 Punkte höhere Kacheln, sonst bleibt das Raster gleich.
 - **Esc in Rückfragen** wählt immer die harmlose Antwort („Abbrechen“, „Später“), nie „Verwerfen“ oder „Überschreiben“.
 
+## Bedienung (24.12., Lucas Rückmeldung)
+- **Langes Drücken läuft überall über `press.rs`:** 0,5 s wie auf der Seite, mit demselben Ring (rot, wenn es löscht). egui selbst kennt es erst nach 0,8 s und nur für Berührung. Loslassen danach ist kein Klick. Neue Listen und Knöpfe bitte darüber bauen.
+- **Standardfarben sind geschützt (Lucas Vorgabe):** die fünf aus `STANDARD_COLORS`, in Leiste und „+“-Menü, auch per Rechtsklick und „Bearbeiten“.
+- **In aufgeklappten Menüs löscht langes Drücken sofort**, statt ein weiteres Menü zu öffnen: egui kann immer nur ein Menü offen halten, das erste ginge zu. Außerhalb (Seiten, Tabs, Kacheln) öffnet es das Kontextmenü.
+- **Knopf in der Meldung statt Rückfrage:** Gelöschtes kommt mit einem Tipp zurück, das Löschen selbst bleibt schnell. Bei Schritten im Dokument verschwindet der Knopf, sobald danach etwas anderes geschah. Nach dem Durchstreichen gibt es keinen Knopf, er läge beim Weiterschreiben im Weg.
+- **Meldung und Stift:** Nur der Knopf ist aus der Schreibfläche ausgespart, neben und auf dem Text der Meldung lässt sich weiterschreiben. Verdeckt ein offenes Menü die Meldung, rückt sie daneben.
+- **Finger und Stift wischen zum Rollen, Halten und Weiterziehen sortiert um.** Die Maus zieht wie bisher direkt, sie hat zum Rollen das Mausrad.
+- **Zoomanzeige:** Einpassen und Stufen behalten die Stelle in der Bildmitte. Doppeltipp zum Zoomen gibt es bewusst nicht, er käme beim Schreiben zu leicht aus Versehen.
+
 ## Radierer und Stiftfarben (24.12., Lucas Rückmeldung)
 - **Mitwachsender Radierer (`ink_core::rub`):** Gemessen wird auf dem Bildschirm (Punkte und Sekunden), damit sich das Reiben in jeder Zoomstufe gleich anfühlt. Zählt nur bei zwei Richtungswechseln in 0,6 s, damit schnelle gerade Züge und sorgfältiges Radieren die eingestellte Größe behalten. Wachstum ab 250, volle Größe ab 1200 Punkten je Sekunde; Obergrenze das Sechsfache, auf dem Bildschirm 48 bis 160 Punkte. Standard an, abschaltbar im Radierer-Menü (`eraser_grows`). Gilt auch für die Stift-Rückseite und beide Radiermodi.
 - **Eigene Farben bleiben von selbst:** Was im „+“-Menü oder mit der Pipette gewählt wird, kommt beim Schließen des Menüs zu den Favoriten, nicht schon beim Ziehen im Farbfeld. Keine Obergrenze.

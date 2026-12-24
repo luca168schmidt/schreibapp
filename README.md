@@ -65,7 +65,10 @@ inspiriert von GoodNotes. Alle Daten bleiben lokal.
 | Rückgängig / Wiederholen | Strg+Z / Strg+Y oder Strg+Umschalt+Z |
 | Lasso-Auswahl kopieren / ausschneiden / einfügen / duplizieren | Strg+C / Strg+X / Strg+V / Strg+D |
 | Lasso-Auswahl löschen / aufheben | Entf / Esc |
-| Favoriten-Farbe entfernen | Rechtsklick auf das Farbfeld |
+| Eigene Farbe, Sticker, Preset oder Vorlage löschen | lange drücken (0,5 s) oder Rechtsklick; Standardfarben bleiben |
+| Menü für Seite, Tab oder Notiz; Einstellungen eines Werkzeugs | lange drücken oder Rechtsklick |
+| Seiten und Tabs umsortieren, Notiz in einen Ordner | mit der Maus ziehen; mit Finger oder Stift halten, dann ziehen |
+| Textfeld bearbeiten | Doppeltipp mit dem Finger oder Text-Werkzeug |
 | Radieren | Stift umdrehen (Radierer-Rückseite) oder Werkzeug „Radierer“ |
 | Striche löschen per Geste | Schnell hin und her über das Geschriebene kritzeln |
 | Gerade Linie | Lineal einblenden und an seiner Kante entlang schreiben, oder Strich zeichnen und kurz halten |
