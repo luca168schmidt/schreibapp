@@ -52,7 +52,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = GAP;
         use crate::toolbar_profiles::ToolbarItem;
         let fold_id = egui::Id::unique("werkzeugleiste-eingeklappt");
-        let folded: Folded = ui.data(|d| d.get_temp(fold_id)).unwrap_or_default();
+        let (folded, hidden): (Folded, usize) = ui.data(|d| d.get_temp(fold_id)).unwrap_or_default();
         let (start, free) = (ui.cursor().min.x, ui.available_width());
         if app.toolbar_shows(ToolbarItem::Sidebar)
             && icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
@@ -203,7 +203,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if colors && folded.has(Fold::Colors) {
             color_menu(app, ui);
         } else if colors {
-            color_row(app, ui);
+            color_row(app, ui, hidden);
         }
         if selecting && folded.has(Fold::Selection) {
             selection_menu(app, ui);
@@ -259,11 +259,23 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         });
 
         // Für das nächste Bild: Wie breit wäre die Leiste ganz ausgeklappt?
-        let widths = FoldWidths::measure(app, ui, colors, selecting, searching);
+        let mut widths = FoldWidths::measure(app, ui, selecting, searching);
+        // Zuerst die Farbpunkte, die nicht mehr hineinpassen, dann ganze Teile.
+        let dots = if colors { color_count(app) } else { 0 };
+        let dot = DOT + GAP;
+        let missing = if folded.has(Fold::Colors) { dots } else { hidden.min(dots) };
+        let full =
+            left + right.inner + folded.saved(|f| widths.saving(app, f)) + missing as f32 * dot;
+        let next_hidden = crate::toolbar_fold::hidden_dots(full, free, dots, dot, hidden);
+        // Alle übrigen Punkte und das Plus gegen einen einzigen Punkt.
+        widths.colors = (dots - next_hidden) as f32 * dot;
         let saving = |f| widths.saving(app, f);
-        let full = left + right.inner + folded.saved(saving);
-        let next = crate::toolbar_fold::plan(full, free, folded, saving);
-        if next != folded {
+        let full = full - next_hidden as f32 * dot;
+        let next = (
+            crate::toolbar_fold::plan(full, free, folded, saving),
+            next_hidden,
+        );
+        if next != (folded, hidden) {
             ui.data_mut(|d| d.insert_temp(fold_id, next));
             // Dieses Bild noch einmal aufbauen, damit nichts übereinander aufblitzt.
             ui.ctx().request_discard("Werkzeugleiste klappt um");
@@ -271,6 +283,9 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
         searching && folded.has(Fold::Search)
     });
+    if app.own_colors.settle(&mut app.settings) {
+        app.settings_changed();
+    }
     if search_below.inner {
         let row = Vec2::new(ui.available_width(), crate::theme::CONTROL_H);
         let layout = egui::Layout::right_to_left(egui::Align::Center);
@@ -283,6 +298,12 @@ const GAP: f32 = 2.0;
 /// Größe eines Farbpunkts samt Rand.
 const DOT: f32 = 28.0;
 
+/// Anzahl der Farbpunkte: Favoriten und die aktuelle Farbe, falls sie fehlt.
+fn color_count(app: &SchreibApp) -> usize {
+    let (_, in_favorites) = current_color(app);
+    app.settings.favorites.len() + usize::from(!in_favorites)
+}
+
 /// Wie viel Breite das Einklappen je Teil spart, soweit sie vom Inhalt abhängt.
 struct FoldWidths {
     search: f32,
@@ -292,13 +313,7 @@ struct FoldWidths {
 }
 
 impl FoldWidths {
-    fn measure(
-        app: &mut SchreibApp,
-        ui: &mut egui::Ui,
-        colors: bool,
-        selecting: bool,
-        searching: bool,
-    ) -> Self {
+    fn measure(app: &mut SchreibApp, ui: &mut egui::Ui, selecting: bool, searching: bool) -> Self {
         let mut w = Self {
             search: 0.0,
             selection: 0.0,
@@ -315,12 +330,6 @@ impl FoldWidths {
             // Ohne Auswahl fällt auch der Abstand davor weg.
             let gap = if menu > 0.0 { 0.0 } else { GAP };
             w.selection = width_of(ui, "auswahl", |ui| selection_actions(app, ui)) + gap - menu;
-        }
-        if colors {
-            // Alle Punkte und das Plus gegen einen einzigen Punkt.
-            let (_, in_favorites) = current_color(app);
-            let dots = app.settings.favorites.len() + usize::from(!in_favorites);
-            w.colors = dots as f32 * (DOT + GAP);
         }
         w
     }
@@ -484,10 +493,53 @@ fn same_rgb(a: Rgba, b: Rgba) -> bool {
     (a.r, a.g, a.b) == (b.r, b.g, b.b)
 }
 
-/// Aktuelle Farbe (öffnet den Farbwähler) und Favoriten.
-fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    color_dots(app, ui);
-    let picker = icon_button_sized(ui, Icon::Plus, false, DOT).on_hover_text("Eigene Farbe wählen");
+/// Eigene Farben: Was im „+“-Menü oder mit der Pipette gewählt wird, bleibt als
+/// Farbpunkt in der Leiste, sobald das Menü zu ist.
+#[derive(Default)]
+pub(crate) struct OwnColors {
+    /// Zuletzt gewählte Farbe, noch nicht unter den Favoriten.
+    pub picked: Option<Rgba>,
+    /// Ist das Menü in diesem Bild zu sehen?
+    open: bool,
+    /// Platz des „+“ beim Öffnen: Kommen Farbpunkte dazu, wandert der Knopf,
+    /// das Menü soll aber unter dem Stift stehen bleiben.
+    anchor: Option<egui::Rect>,
+    /// Antippen entfernt Farben.
+    editing: bool,
+}
+
+impl OwnColors {
+    /// Einmal je Bild nach der Leiste: übernimmt die gewählte Farbe in die
+    /// Favoriten, sobald das Menü geschlossen ist. Vorher nicht, sonst entstünde
+    /// beim Ziehen im Farbfeld mit jedem Bild eine. `true` = Favorit dazugekommen.
+    fn settle(&mut self, settings: &mut crate::settings::Settings) -> bool {
+        if std::mem::take(&mut self.open) {
+            return false;
+        }
+        self.editing = false;
+        self.anchor = None;
+        self.picked.take().is_some_and(|c| settings.add_favorite(c))
+    }
+}
+
+/// Favoriten und „+“ für eigene Farben. `hidden` Punkte passen gerade nicht hinein.
+fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui, hidden: usize) {
+    color_dots(app, ui, hidden);
+    let tip = if hidden > 0 {
+        "Alle Farben zeigen und eigene hinzufügen"
+    } else {
+        "Eigene Farbe hinzufügen"
+    };
+    // Feste Kennung: Sonst hängt sie an der Zahl der Farbpunkte davor, und das Menü
+    // schließt sich, sobald eine neue Farbe einen Punkt dazubringt.
+    let fixed = egui::UiBuilder::new().scope_id(egui::Id::unique("eigene-farbe"));
+    let mut picker = ui
+        .scope_builder(fixed, |ui| icon_button_sized(ui, Icon::Plus, false, DOT))
+        .inner
+        .on_hover_text(tip);
+    let place = *app.own_colors.anchor.get_or_insert(picker.rect);
+    picker.rect = place;
+    picker.interact_rect = place;
     popover(&picker, |ui| color_picker(app, ui));
 }
 
@@ -496,21 +548,24 @@ fn color_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let (current, _) = current_color(app);
     let dot =
         color_dot(ui, to_color32(current).to_opaque(), true, DOT).on_hover_text("Farbe wählen");
-    popover(&dot, |ui| {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = GAP;
-            color_dots(app, ui);
-        });
-        ui.separator();
-        color_picker(app, ui);
-    });
+    popover(&dot, |ui| color_picker(app, ui));
 }
 
-/// Favoriten als Farbpunkte, dahinter die aktuelle Farbe, falls sie fehlt.
-fn color_dots(app: &mut SchreibApp, ui: &mut egui::Ui) {
+/// Favoriten als Farbpunkte, dahinter die aktuelle Farbe, falls sie fehlt. Sind
+/// `hidden` Punkte zu viel, fehlen die letzten, aber nie die aktuelle Farbe.
+fn color_dots(app: &mut SchreibApp, ui: &mut egui::Ui, hidden: usize) {
     let (current, in_favorites) = current_color(app);
     let favorites = app.settings.favorites.clone();
+    let shown = favorites.len().saturating_sub(hidden);
+    let at = favorites.iter().position(|f| same_rgb(*f, current));
     for (i, fav) in favorites.iter().enumerate() {
+        let visible = match at {
+            Some(at) if at >= shown => i + 1 < shown || i == at,
+            _ => i < shown,
+        };
+        if !visible {
+            continue;
+        }
         let same = same_rgb(*fav, current);
         let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, DOT)
             .on_hover_text(format!("{fav} – Rechtsklick entfernt"));
@@ -1472,7 +1527,75 @@ pub(crate) fn set_color(app: &mut SchreibApp, c: Rgba) {
     app.settings_changed();
 }
 
+/// Alle eigenen Farben im „+“-Menü; „Bearbeiten“ entfernt sie durch Antippen.
+fn my_colors(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if app.settings.favorites.is_empty() {
+        return;
+    }
+    let editing = app.own_colors.editing;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Meine Farben").small().weak());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = if editing { "Fertig" } else { "Bearbeiten" };
+            if ui.small_button(label).clicked() {
+                app.own_colors.editing = !editing;
+            }
+        });
+    });
+    let (current, _) = current_color(app);
+    let favorites = app.settings.favorites.clone();
+    let mut remove = None;
+    // Sieben je Reihe, ab der fünften Reihe rollen: Der Farbwähler darunter soll
+    // auch bei vielen Farben zu sehen bleiben.
+    const SIZE: f32 = 34.0;
+    let height = (SIZE + GAP) * favorites.len().div_ceil(7).min(4) as f32;
+    let list = egui::ScrollArea::vertical()
+        .id_salt("meine-farben")
+        .max_height(height)
+        .min_scrolled_height(height);
+    let mut dots = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        for (i, fav) in favorites.iter().enumerate() {
+            let same = !editing && same_rgb(*fav, current);
+            let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, SIZE);
+            if editing {
+                let c = resp.rect.right_top() + egui::vec2(-8.0, 8.0);
+                ui.painter()
+                    .circle_filled(c, 7.0, Color32::from_rgb(0xC6, 0x28, 0x28));
+                ui.painter().text(
+                    c,
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+            }
+            let resp = resp.on_hover_text(if editing {
+                format!("{fav} entfernen")
+            } else {
+                fav.to_string()
+            });
+            if resp.clicked() && editing {
+                remove = Some(i);
+            } else if resp.clicked() {
+                set_color(app, *fav);
+            }
+        }
+    };
+    list.show(ui, |ui| ui.horizontal_wrapped(|ui| dots(ui)));
+    if let Some(i) = remove {
+        let gone = app.settings.favorites.remove(i);
+        // Sonst käme sie beim Schließen gleich wieder dazu.
+        app.own_colors.picked.take_if(|c| same_rgb(*c, gone));
+        app.settings_changed();
+    }
+    ui.add_space(4.0);
+}
+
 fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    app.own_colors.open = true;
+    ui.set_max_width(260.0);
+    my_colors(app, ui);
     if ui
         .button("Pipette")
         .on_hover_text("Farbe von einem Strich, Text oder Bild auf der Seite übernehmen")
@@ -1492,6 +1615,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     .clicked()
                 {
                     set_color(app, c);
+                    app.own_colors.picked = Some(c);
                 }
             }
         });
@@ -1501,6 +1625,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let (mut c, _) = current_color(app);
         if crate::color_ui::color_picker(ui, &mut c) {
             set_color(app, c);
+            app.own_colors.picked = Some(c);
         }
         ui.horizontal(|ui| {
             ui.label("Hex");
@@ -1515,17 +1640,24 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 match app.hex_input.parse::<Rgba>() {
                     Ok(c) => {
                         set_color(app, c);
+                        app.own_colors.picked = Some(c);
                         app.hex_input.clear();
                     }
                     Err(e) => app.set_status(e.to_string(), true),
                 }
             }
         });
-        if ui.button("Zu Favoriten hinzufügen").clicked() {
-            let (c, _) = current_color(app);
-            if app.settings.add_favorite(c) {
-                app.settings_changed();
-            }
+        let (c, known) = current_color(app);
+        if ui
+            .add_enabled(!known, egui::Button::new("Behalten und weitere wählen"))
+            .on_hover_text(
+                "Die gewählte Farbe bleibt auch so in der Leiste, sobald du das Menü schließt",
+            )
+            .clicked()
+            && app.settings.add_favorite(c)
+        {
+            app.own_colors.picked = None;
+            app.settings_changed();
         }
     }
 }
@@ -1888,7 +2020,30 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_page_range, tab_title_width};
+    use super::{OwnColors, parse_page_range, tab_title_width};
+    use ink_core::Rgba;
+
+    #[test]
+    fn every_color_picked_in_the_menu_stays() {
+        let mut settings = crate::settings::Settings::default();
+        let before = settings.favorites.len();
+        let mut own = OwnColors::default();
+        for i in 0..12_u8 {
+            // Ziehen im Farbfeld: viele Zwischenfarben, nur die letzte zählt.
+            for step in 0..30 {
+                own.picked = Some(Rgba::rgb(step, 255, i));
+                own.open = true;
+                assert!(!own.settle(&mut settings));
+            }
+            assert!(own.settle(&mut settings), "Menü zu");
+            assert!(!own.settle(&mut settings), "nur einmal");
+        }
+        assert_eq!(settings.favorites.len(), before + 12);
+        // Eine vorhandene Farbe kommt nicht doppelt dazu.
+        own.picked = Some(Rgba::rgb(29, 255, 3));
+        assert!(!own.settle(&mut settings));
+        assert_eq!(settings.favorites.len(), before + 12);
+    }
 
     #[test]
     fn tab_titles_shrink_with_the_number_of_tabs() {

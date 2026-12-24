@@ -39,8 +39,10 @@ pub(super) fn button_grid(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         }
                     });
                 binding = binding.with_kind(kind, fallback);
-                ui.horizontal(|ui| match &mut binding {
+                ui.horizontal_wrapped(|ui| match &mut binding {
                     ButtonBinding::Color(c) => {
+                        // Viele Favoriten brechen um, statt aus dem Fenster zu laufen.
+                        ui.set_max_width(240.0);
                         for &fav in &app.settings.favorites {
                             if crate::toolbar::swatch(ui, fav, rgb_eq(fav, *c), 18.0).clicked() {
                                 *c = fav;

@@ -481,6 +481,7 @@ pub struct SchreibApp {
     pub(crate) debug: DebugInfo,
     /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
     pub(crate) hex_input: String,
+    pub(crate) own_colors: crate::toolbar::OwnColors,
     pub(crate) preset_name: String,
     /// PDF-Hintergründe, Import/Export/Suche.
     pub(crate) pdf: crate::pdf_view::PdfView,
@@ -623,6 +624,7 @@ impl SchreibApp {
             window_title: String::new(),
             debug: DebugInfo::default(),
             hex_input: String::new(),
+            own_colors: crate::toolbar::OwnColors::default(),
             preset_name: String::new(),
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),

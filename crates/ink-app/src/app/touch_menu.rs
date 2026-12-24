@@ -1007,27 +1007,34 @@ impl SchreibApp {
                 }
             }
             Sub::Colors => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let mut seen: Vec<Rgba> = Vec::new();
-                    for c in self
-                        .settings
-                        .favorites
-                        .iter()
-                        .chain(&self.settings.recent_colors)
-                    {
-                        if seen.contains(c) || seen.len() >= 18 {
-                            continue;
-                        }
-                        seen.push(*c);
-                        let col = Color32::from_rgb(c.r, c.g, c.b);
-                        if theme::color_dot(ui, col, false, 40.0)
-                            .on_hover_text(c.to_string())
-                            .clicked()
+                /// Höhe von sechs Reihen; mehr Farben rollen.
+                const MAX_H: f32 = 240.0;
+                let list = egui::ScrollArea::vertical()
+                    .max_height(MAX_H)
+                    .min_scrolled_height(MAX_H);
+                list.show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        let mut seen: Vec<Rgba> = Vec::new();
+                        for c in self
+                            .settings
+                            .favorites
+                            .iter()
+                            .chain(&self.settings.recent_colors)
                         {
-                            out = Some(Pick::Color(*c));
+                            if seen.contains(c) {
+                                continue;
+                            }
+                            seen.push(*c);
+                            let col = Color32::from_rgb(c.r, c.g, c.b);
+                            if theme::color_dot(ui, col, false, 40.0)
+                                .on_hover_text(c.to_string())
+                                .clicked()
+                            {
+                                out = Some(Pick::Color(*c));
+                            }
                         }
-                    }
+                    })
                 });
             }
             Sub::Width => {
