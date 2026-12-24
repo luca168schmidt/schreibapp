@@ -7,7 +7,7 @@
 //! - je beschriftete Seite ein Form-XObject mit den Notizen (von pdfium als
 //!   eigene kleine PDF gezeichnet, Schriften und Bilder darin),
 //! - die geänderten Seitenobjekte: Inhalt `q … Q` um den Originalinhalt,
-//!   danach `/SchreibappNotizen Do`; die Original-Inhaltsströme werden nur
+//!   danach `/SchreibappNotizen<Seite> Do`; die Original-Inhaltsströme werden nur
 //!   referenziert, nicht neu kodiert,
 //! - die eingebettete Notizdatei samt geänderter Katalog-/Namensbaum-Objekte.
 //!
@@ -20,8 +20,11 @@ use crate::{PdfError, Result};
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream, StringFormat};
 use std::collections::HashMap;
 
-/// Name des Form-XObjects mit den Notizen in den Seitenressourcen.
-const XOBJECT_NAME: &[u8] = b"SchreibappNotizen";
+/// Name des Form-XObjects mit den Notizen in den Seitenressourcen, gefolgt von
+/// der Seitennummer: Viele PDFs teilen ein Ressourcen-Objekt zwischen Seiten, ein
+/// gemeinsamer Name zeigte dann auf allen Seiten die Notizen der letzten.
+/// (Dateien vor dem 24.12.2026: ohne Nummer.)
+const XOBJECT_NAME: &str = "SchreibappNotizen";
 
 fn err(e: impl std::fmt::Display) -> PdfError {
     PdfError::Pdfium(format!("PDF-Erweiterung: {e}"))
@@ -160,7 +163,8 @@ pub(crate) fn append_notes(
         );
         form.compress().map_err(err)?;
         let form_id = inc.new_document.add_object(form);
-        inc.add_xobject(page_id, XOBJECT_NAME, form_id)
+        let name = format!("{XOBJECT_NAME}{}", p.original + 1);
+        inc.add_xobject(page_id, name.as_bytes(), form_id)
             .map_err(err)?;
 
         // Seiteninhalt: q <Original> Q q /SchreibappNotizen Do Q
@@ -177,10 +181,10 @@ pub(crate) fn append_notes(
             }
         };
         let open = inc.new_document.add_object(plain_stream(b"q\n"));
-        let mut tail = b"\nQ\nq /".to_vec();
-        tail.extend_from_slice(XOBJECT_NAME);
-        tail.extend_from_slice(b" Do Q\n");
-        let close = inc.new_document.add_object(plain_stream(&tail));
+        let tail = format!("\nQ\nq /{name} Do Q\n");
+        let close = inc
+            .new_document
+            .add_object(plain_stream(tail.as_bytes()));
         let mut contents = vec![Object::Reference(open)];
         contents.extend(old_contents);
         contents.push(Object::Reference(close));

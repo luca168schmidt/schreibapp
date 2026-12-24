@@ -559,6 +559,59 @@ fn pdf_with_notes_keeps_original_bytes_and_does_not_embed_it_twice() {
     assert!(!lost.embedded && lost.notes_lost);
 }
 
+/// PDF mit einem Strich auf jeder Seite, gespeichert von der App.
+fn saved_with_strokes(e: &mut Engine, original: Vec<u8>) -> (Document, Vec<u8>) {
+    let mut doc = e
+        .load_pdf_document(original, "Skript", "Skript.pdf")
+        .unwrap()
+        .doc;
+    for (i, page) in doc.pages.iter_mut().enumerate() {
+        let y = 300.0 + 100.0 * i as f32;
+        page.active_layer_mut().items.push(stroke(
+            &[(100.0, y), (300.0, y)],
+            PenKind::Ballpoint,
+            Rgba::BLACK,
+            6.0,
+        ));
+    }
+    let saved = e.pdf_with_notes(&doc, None).unwrap();
+    (doc, saved)
+}
+
+#[test]
+fn pages_sharing_resources_show_their_own_notes() {
+    let Some(mut e) = engine() else { return };
+    // Word, LaTeX und viele andere: ein Ressourcen-Objekt für alle Seiten.
+    let original = ink_pdf::sample_pdf(&["Eins", "Zwei"], false).unwrap();
+    let mut pdf = lopdf::Document::load_mem(&original).unwrap();
+    let pages: Vec<_> = pdf.get_pages().into_values().collect();
+    let shared = pdf
+        .get_dictionary(pages[0])
+        .unwrap()
+        .get(b"Resources")
+        .unwrap()
+        .clone();
+    let shared = match shared {
+        lopdf::Object::Reference(id) => id,
+        direct => pdf.add_object(direct),
+    };
+    for p in pages {
+        pdf.get_dictionary_mut(p)
+            .unwrap()
+            .set("Resources", lopdf::Object::Reference(shared));
+    }
+    let mut original = Vec::new();
+    pdf.save_to(&mut original).unwrap();
+
+    let (_, saved) = saved_with_strokes(&mut e, original);
+    let out = asset(saved);
+    e.open(&out).unwrap();
+    // Strich auf Seite 1 bei y = 300, auf Seite 2 bei y = 400.
+    assert!(dark(pixel(&mut e, &out, 0, 200.0, 300.0)));
+    assert!(!dark(pixel(&mut e, &out, 0, 200.0, 400.0)));
+    assert!(dark(pixel(&mut e, &out, 1, 200.0, 400.0)));
+}
+
 fn noisy_jpeg(w: u32, h: u32) -> Vec<u8> {
     let img = image::RgbImage::from_fn(w, h, |x, y| {
         let v = ((x * 7 + y * 13) ^ (x * y)) as u8;
