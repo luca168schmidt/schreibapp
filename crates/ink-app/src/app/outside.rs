@@ -330,6 +330,32 @@ mod tests {
         assert_eq!(look(), 0, "fehlende Datei meldet das Speichern");
     }
 
+    /// Verschieben und Zurückholen lassen den Dateistand gleich: Danach wird
+    /// nichts neu geladen, eine echte Änderung aber weiter erkannt.
+    #[test]
+    fn moving_and_taking_back_is_no_outside_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Uni");
+        std::fs::create_dir(&dir).unwrap();
+        let before = tmp.path().join("Notiz.snote");
+        std::fs::write(&before, b"eins").unwrap();
+        let seen = docfile::stamp(&before).unwrap();
+        let look = |path: &Path| {
+            let files = vec![(path.to_path_buf(), seen)];
+            let (mut pending, mut reported) = (HashMap::new(), HashMap::new());
+            check(&files, &mut pending, &mut reported);
+            check(&files, &mut pending, &mut reported).len()
+        };
+        let now = crate::library::move_into(&before, &dir).unwrap();
+        assert_eq!(look(&now), 0);
+        assert_eq!(look(&before), 0, "alter Pfad: Datei fehlt, keine Meldung");
+        let back = crate::library::put_back(&now, &before).unwrap();
+        assert_eq!(back, before);
+        assert_eq!(look(&back), 0);
+        std::fs::write(&back, b"von aussen").unwrap();
+        assert_eq!(look(&back), 1);
+    }
+
     #[test]
     fn only_touched_files_are_not_reloaded() {
         let marker = |seq| {

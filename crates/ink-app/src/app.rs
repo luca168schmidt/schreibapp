@@ -3,7 +3,7 @@
 mod aids;
 mod annot_list;
 mod barrel;
-mod bottom;
+pub(crate) mod bottom;
 mod buttons_ui;
 mod callout;
 mod cover;
@@ -41,6 +41,7 @@ mod snap;
 mod snip;
 pub(crate) mod stamps;
 mod stickers;
+pub(crate) mod take_back;
 pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
@@ -164,6 +165,8 @@ pub(crate) struct DocTab {
     pub(crate) history: History,
     pub(crate) camera: Camera,
     pub(crate) needs_fit: bool,
+    /// Zoomstufe aus der Leiste, beim nächsten Bild anzuwenden.
+    pub(crate) zoom_to: Option<canvas::ZoomTo>,
     /// Seiten nebeneinander (1, 2 oder 4), siehe `app/page_view.rs`.
     pub(crate) columns: usize,
     meshes: HashMap<PageId, PageMesh>,
@@ -216,6 +219,7 @@ impl DocTab {
             history: History::default(),
             camera: Camera::default(),
             needs_fit: true,
+            zoom_to: None,
             columns: 1,
             meshes: HashMap::new(),
             current_page: 0,
@@ -492,6 +496,10 @@ pub struct SchreibApp {
     /// Finger: Gesten, Schwung, Ziel.
     touch: touch::TouchState,
     pub(crate) status: Option<(String, bool, Instant)>,
+    /// Was der Knopf in der gezeigten Meldung zurücknimmt.
+    take_back: Option<take_back::TakeBack>,
+    /// Fläche dieses Knopfs: Dort bedient der Stift ihn, statt zu schreiben.
+    pub(crate) take_back_button: Option<Rect>,
     window_title: String,
     pub(crate) debug: DebugInfo,
     /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
@@ -637,6 +645,8 @@ impl SchreibApp {
             touch_active: false,
             touch: touch::TouchState::default(),
             status: None,
+            take_back: None,
+            take_back_button: None,
             window_title: String::new(),
             debug: DebugInfo::default(),
             hex_input: String::new(),
@@ -723,6 +733,7 @@ impl SchreibApp {
             tracing::info!("{msg}");
         }
         self.status = Some((msg, error, Instant::now()));
+        self.take_back = None;
     }
 
     /// Ist das Dokument leer und unverändert (eine leere Seite)?
@@ -1103,6 +1114,11 @@ impl SchreibApp {
         self.show_library = true;
         self.library.refresh();
         self.remember_tabs();
+    }
+
+    /// Notiz, zu der das Bibliothek-Symbol zurückführt, solange die Bibliothek offen ist.
+    pub(crate) fn note_behind_library(&self) -> Option<usize> {
+        self.active_tab.filter(|_| self.show_library)
     }
 
     /// Vor dem Wechsel weg vom aktiven Tab: alles abschließen und speichern.
@@ -1919,10 +1935,13 @@ impl SchreibApp {
                 Ok(pages) => {
                     self.invalidate(&pages);
                     self.tab.dirty = true;
-                    self.set_status(
-                        format!("Durchstreichen: {removed} Strich(e) gelöscht"),
-                        false,
-                    );
+                    // Ohne Knopf: Mitten im Schreiben soll nichts auf der Seite im Weg sein.
+                    let msg = if removed == 1 {
+                        "Durchstreichen: 1 Strich gelöscht".to_owned()
+                    } else {
+                        format!("Durchstreichen: {removed} Striche gelöscht")
+                    };
+                    self.set_status(msg, false);
                 }
                 Err(e) => self.set_status(format!("Durchstreichen fehlgeschlagen: {e}"), true),
             }
@@ -2125,6 +2144,8 @@ impl SchreibApp {
         };
         // Schwebendes Dokument: dort wirkt der Stift wie eine Maus.
         holes.extend(self.float_capture_hole(canvas_rect, ppp));
+        let button = self.take_back_button.map(|r| (egui::Order::Foreground, r));
+        holes.extend(menus::capture_holes(button, canvas_rect, ppp));
         pen.set_capture_holes(&holes);
         let samples: Vec<PenSample> = pen.drain().collect();
         for (k, &s) in samples.iter().enumerate() {
@@ -2783,6 +2804,15 @@ impl SchreibApp {
             self.tab.camera.fit_width(canvas_rect, doc_size);
             self.tab.needs_fit = false;
         }
+        if let Some(to) = self.tab.zoom_to.take() {
+            let page = slots
+                .get(self.tab.current_page)
+                .map_or(Vec2::ZERO, |s| s.rect.size());
+            self.tab.camera.zoom_to(canvas_rect, doc_size, page, to);
+            if to == canvas::ZoomTo::Page {
+                self.tab.scroll_target = Some(self.tab.current_page);
+            }
+        }
         self.present_fit(canvas_rect, &slots);
 
         self.handle_native_pen(&ctx, canvas_rect, &slots);
@@ -3354,7 +3384,7 @@ impl SchreibApp {
                     self.close_tab(a);
                 }
             }
-            Action::FitWidth => self.tab.needs_fit = true,
+            Action::FitWidth => self.tab.zoom_to = Some(canvas::ZoomTo::Width),
             Action::Present => {
                 if in_note || self.presenting() {
                     self.toggle_presentation(ctx);
@@ -3439,6 +3469,7 @@ impl eframe::App for SchreibApp {
             self.debug.record_frame(now, cpu);
         }
 
+        crate::press::begin_frame(&ctx);
         self.handle_storage_events();
         self.watch_clipboard(&ctx);
         self.file_dialogs_ui(&ctx);

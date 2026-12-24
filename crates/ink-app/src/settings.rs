@@ -9,6 +9,22 @@ use ink_core::{PenKind, Rgba, StrokeStyle};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
+/// Stiftfarben, die jeder von Anfang an hat. Sie lassen sich nicht löschen.
+pub const STANDARD_COLORS: [Rgba; 5] = [
+    Rgba::rgb(0x1B, 0x2A, 0x49),
+    Rgba::rgb(0x12, 0x3E, 0x9C),
+    Rgba::rgb(0xC6, 0x28, 0x28),
+    Rgba::rgb(0x2E, 0x7D, 0x32),
+    Rgba::BLACK,
+];
+
+/// Ist das eine Standardfarbe (unabhängig von der Deckkraft)?
+pub fn is_standard_color(c: Rgba) -> bool {
+    STANDARD_COLORS
+        .iter()
+        .any(|s| (s.r, s.g, s.b) == (c.r, c.g, c.b))
+}
+
 /// Ein gespeicherter Stift (Typ, Farbe, Breite, Drucksensitivität, Glättung, Spitze).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
@@ -338,13 +354,7 @@ impl Default for Settings {
             active_pen: PenKind::Fountain,
             smoothing: 0.4,
             pen_extras: Vec::new(),
-            favorites: vec![
-                Rgba::rgb(0x1B, 0x2A, 0x49),
-                Rgba::rgb(0x12, 0x3E, 0x9C),
-                Rgba::rgb(0xC6, 0x28, 0x28),
-                Rgba::rgb(0x2E, 0x7D, 0x32),
-                Rgba::BLACK,
-            ],
+            favorites: STANDARD_COLORS.to_vec(),
             presets: Vec::new(),
             show_diagnostics: false,
             tool: Tool::Pen,
@@ -664,6 +674,33 @@ impl Settings {
         true
     }
 
+    /// Löscht eine eigene Stiftfarbe und gibt ihre Stelle zurück. Standardfarben
+    /// bleiben (`None`).
+    pub fn remove_favorite(&mut self, c: Rgba) -> Option<usize> {
+        if is_standard_color(c) {
+            return None;
+        }
+        let at = self
+            .favorites
+            .iter()
+            .position(|f| (f.r, f.g, f.b) == (c.r, c.g, c.b))?;
+        self.favorites.remove(at);
+        Some(at)
+    }
+
+    /// Standardfarben, die (aus älteren Versionen) in der Leiste fehlen.
+    pub fn missing_standard_colors(&self) -> Vec<Rgba> {
+        STANDARD_COLORS
+            .into_iter()
+            .filter(|s| {
+                !self
+                    .favorites
+                    .iter()
+                    .any(|f| (f.r, f.g, f.b) == (s.r, s.g, s.b))
+            })
+            .collect()
+    }
+
     /// Übernimmt ein Preset: Stifttyp wechseln und dessen Einstellung überschreiben.
     pub fn apply_preset(&mut self, preset: &Preset) {
         self.active_pen = preset.style.pen;
@@ -780,6 +817,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_colors_can_be_deleted_but_standard_colors_stay() {
+        let mut s = Settings::default();
+        let own = Rgba::rgb(1, 2, 3);
+        s.favorites.insert(2, own);
+        assert_eq!(s.remove_favorite(own), Some(2));
+        assert_eq!(s.remove_favorite(own), None);
+        for c in STANDARD_COLORS {
+            // Auch mit anderer Deckkraft (Textmarker) bleibt es dieselbe Farbe.
+            assert_eq!(s.remove_favorite(Rgba { a: 90, ..c }), None);
+        }
+        assert_eq!(s.favorites, Settings::default().favorites);
+        assert!(s.missing_standard_colors().is_empty());
+        // Aus einer älteren Version, in der sie sich noch löschen ließen.
+        s.favorites.remove(0);
+        assert_eq!(s.missing_standard_colors(), [STANDARD_COLORS[0]]);
+    }
 
     #[test]
     fn old_preview_settings_are_migrated_once() {

@@ -171,10 +171,11 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
                     let n = sel.len();
                     app.apply(tx, "Seiten löschen");
                     app.tab.page_selection.clear();
-                    app.set_status(
-                        format!("{n} Seite(n) gelöscht (Rückgängig mit Strg+Z)"),
-                        false,
-                    );
+                    app.set_status_undo(if n == 1 {
+                        "1 Seite gelöscht".to_owned()
+                    } else {
+                        format!("{n} Seiten gelöscht")
+                    });
                 }
                 None => app.set_status("Mindestens eine Seite muss bleiben", true),
             }
@@ -193,7 +194,7 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
         PageAction::Delete(i) => match pages::delete_at(&app.tab.doc, i) {
             Some(tx) => {
                 app.apply(tx, "Seite löschen");
-                app.set_status("Seite gelöscht (Rückgängig mit Strg+Z)", false);
+                app.set_status_undo("Seite gelöscht");
             }
             None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
         },
@@ -228,8 +229,9 @@ fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
     }
 }
 
-/// Seitenleiste: Miniaturen aller Seiten. Klick springt zur Seite, Ziehen
-/// sortiert um, Rechtsklick öffnet das Kontextmenü.
+/// Seitenleiste: Miniaturen aller Seiten. Antippen springt zur Seite. Mit der
+/// Maus sortiert Ziehen um und die rechte Taste öffnet das Menü. Finger und Stift
+/// wischen zum Scrollen, langes Drücken öffnet das Menü, Weiterziehen sortiert um.
 pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action: Option<PageAction> = None;
     // Die Leiste ist schmal: Mit den üblichen Abständen ragten „Anmerkungen“,
@@ -346,9 +348,16 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.separator();
     let frame_nr = ui.ctx().cumulative_pass_nr();
     let n = app.tab.doc.pages.len();
+    let salt = "seitenleiste";
+    let area = crate::press::scroll_area_id(ui, salt);
     egui::ScrollArea::vertical()
+        .id_salt(salt)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let dragged = egui::DragAndDrop::payload::<usize>(ui.ctx()).map(|p| *p);
+            if dragged.is_some() {
+                crate::press::scroll_at_edges(ui);
+            }
             for i in 0..n {
                 let Some(page) = app.tab.doc.pages.get(i) else {
                     break;
@@ -483,9 +492,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             mark,
                         );
                     }
+                    if dragged == Some(i) {
+                        // Diese Seite ist gerade „in der Hand“.
+                        painter.rect_filled(rect, 1.0, ui.visuals().panel_fill.gamma_multiply(0.6));
+                    }
                     // Ablagemarke beim Umsortieren per Ziehen.
                     if resp.dnd_hover_payload::<usize>().is_some() {
-                        let y = rect.min.y - 3.0;
+                        let y = if drop_slot(i, rect, ui.ctx().pointer_latest_pos()) > i {
+                            outer.max.y - 1.0
+                        } else {
+                            rect.min.y - 3.0
+                        };
                         painter.line_segment(
                             [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
                             egui::Stroke::new(3.0, ui.visuals().selection.bg_fill),
@@ -511,12 +528,16 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         ui.visuals().text_color(),
                     );
                 }
-                resp.dnd_set_drag_payload(i);
+                if !crate::press::swipe_scrolls(&resp, area) {
+                    resp.dnd_set_drag_payload(i);
+                }
+                if crate::press::lifted(&resp) {
+                    egui::Popup::close_all(ui.ctx());
+                    egui::DragAndDrop::set_payload(ui.ctx(), i);
+                }
                 if let Some(from) = resp.dnd_release_payload::<usize>() {
-                    let from = *from;
-                    // Vor dieser Seite ablegen.
-                    let to = if from < i { i - 1 } else { i };
-                    action = Some(PageAction::Move { from, to });
+                    let slot = drop_slot(i, rect, ui.ctx().pointer_latest_pos());
+                    action = move_into_slot(*from, slot);
                 } else if resp.clicked() {
                     let mods = ui.input(|inp| inp.modifiers);
                     action = Some(if mods.shift {
@@ -600,15 +621,24 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let (_, end) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
             if let Some(from) = end.dnd_release_payload::<usize>() {
-                action = Some(PageAction::Move {
-                    from: *from,
-                    to: n.saturating_sub(1),
-                });
+                action = move_into_slot(*from, n);
             }
         });
     if let Some(a) = action {
         run(app, a);
     }
+}
+
+/// Lücke, in die eine gezogene Seite fällt: über der oberen Hälfte der Miniatur
+/// vor Seite `i`, über der unteren dahinter.
+fn drop_slot(i: usize, thumb: Rect, pointer: Option<Pos2>) -> usize {
+    i + usize::from(pointer.is_some_and(|p| p.y > thumb.center().y))
+}
+
+/// Seite `from` in die Lücke vor Seite `slot` schieben; `None`, wenn sie dort schon liegt.
+fn move_into_slot(from: usize, slot: usize) -> Option<PageAction> {
+    let to = if from < slot { slot - 1 } else { slot };
+    (to != from).then_some(PageAction::Move { from, to })
 }
 
 /// Seiten, auf die das Seiten-Menü wirkt: alle, die Auswahl oder die aktuelle Seite.
@@ -989,5 +1019,22 @@ mod tests {
         // Normale Seiten im Hochformat werden weiterhin ganz eingepasst.
         let normal = thumb_scale(w, h * 6.0, false);
         assert!(h * 6.0 * normal <= THUMB_WIDTH * THUMB_MAX_ASPECT + 1e-3);
+    }
+
+    #[test]
+    fn a_dragged_page_lands_in_the_marked_gap() {
+        let thumb = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(100.0, 140.0));
+        let slot = |y| drop_slot(2, thumb, Some(Pos2::new(50.0, y)));
+        assert_eq!((slot(110.0), slot(230.0)), (2, 3));
+        let to = |from, slot| match move_into_slot(from, slot) {
+            Some(PageAction::Move { from: f, to }) if f == from => Some(to),
+            _ => None,
+        };
+        // Nach unten rückt die Lücke um die entnommene Seite auf.
+        assert_eq!(to(0, 2), Some(1));
+        assert_eq!(to(0, 4), Some(3));
+        assert_eq!(to(3, 1), Some(1));
+        // Direkt vor und hinter sich selbst bleibt sie liegen.
+        assert_eq!((to(2, 2), to(2, 3)), (None, None));
     }
 }

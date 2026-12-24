@@ -36,9 +36,6 @@ const MENU_GAP: f32 = 28.0;
 const SCREEN_MARGIN: f32 = 8.0;
 /// Innenabstand des Menürahmens.
 const MENU_PAD: i8 = 8;
-/// Haltering: Radius am Anfang und am Ende.
-const RING_R0: f32 = 14.0;
-const RING_R1: f32 = 30.0;
 /// Halbe Größe einer eingefügten Form (Punkt, ≈ 3 cm breit).
 const SHAPE_HALF: f32 = 42.0;
 
@@ -694,28 +691,7 @@ impl SchreibApp {
         let Some((at, progress)) = self.touch.gestures.hold_progress(now) else {
             return;
         };
-        let accent = theme::accent();
-        if !self.settings.animations {
-            painter.circle_stroke(
-                at,
-                RING_R1 * 0.8,
-                Stroke::new(3.0, accent.gamma_multiply(0.7)),
-            );
-            return;
-        }
-        let r = RING_R0 + (RING_R1 - RING_R0) * progress;
-        painter.circle_filled(at, r, accent.gamma_multiply(0.10 * progress));
-        painter.circle_stroke(at, r, Stroke::new(2.0, accent.gamma_multiply(0.25)));
-        // Bogen wächst im Uhrzeigersinn von oben bis zum vollen Kreis.
-        let n = 48;
-        let end = progress * std::f32::consts::TAU;
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                let a = -std::f32::consts::FRAC_PI_2 + end * i as f32 / n as f32;
-                at + vec2(a.cos(), a.sin()) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(3.0, accent)));
+        crate::press::paint_ring(painter, at, progress, theme::accent());
     }
 
     /// Das Menü selbst (nach der Fläche gezeichnet, im Vordergrund).

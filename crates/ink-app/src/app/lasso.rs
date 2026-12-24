@@ -946,7 +946,7 @@ impl SchreibApp {
         let tx = edit::remove_items(page, &sel.ids);
         let n = tx.changes.len();
         self.execute_with_selection(tx, sel.page, HashSet::new(), "Löschen");
-        self.set_status(format!("{} gelöscht", elements(n)), false);
+        self.set_status_undo(format!("{} gelöscht", elements(n)));
     }
 
     pub(crate) fn copy_selection(&mut self, ctx: &egui::Context) {

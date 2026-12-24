@@ -198,6 +198,33 @@ fn wrap_lines(ctx: &egui::Context, text: &str, font_size: f32, width: f32) -> Ve
         .collect()
 }
 
+impl TextEditing {
+    /// Vorhandenes Textfeld weiterschreiben.
+    fn of(page: usize, t: TextItem) -> Self {
+        Self {
+            page,
+            buffer: t.text.clone(),
+            font_size: t.font_size,
+            color: t.color,
+            width: t.width,
+            placement: t.placement,
+            lines: t.lines.clone(),
+            existing: Some(t),
+            focus: true,
+        }
+    }
+}
+
+/// Oberstes Textfeld an dieser Stelle der Seite (Klebeband zählt nicht).
+fn text_under(page: &ink_core::document::Page, pt: Point) -> Option<TextItem> {
+    page.visible_items()
+        .filter_map(|it| match it {
+            Item::Text(t) if !t.tape && t.contains(pt) => Some(t.clone()),
+            _ => None,
+        })
+        .last()
+}
+
 impl SchreibApp {
     /// ID des Feldes, das gerade bearbeitet wird (wird dann nicht normal gezeichnet).
     pub(crate) fn editing_text_id(&self) -> Option<ItemId> {
@@ -222,6 +249,29 @@ impl SchreibApp {
             existing: Some(t),
             focus: true,
         });
+    }
+
+    /// Doppeltipp mit dem Finger: Liegt dort ein Textfeld, geht es zum Bearbeiten
+    /// auf, ohne vorher das Text-Werkzeug zu wählen.
+    pub(super) fn edit_text_at(&mut self, canvas: Rect, slots: &[PageSlot], at: Pos2) -> bool {
+        let Some((page_idx, pt)) = self.tab.camera.hit_page(canvas, slots, at) else {
+            return false;
+        };
+        let Some(t) = self
+            .tab
+            .doc
+            .pages
+            .get(page_idx)
+            .and_then(|page| text_under(page, pt))
+        else {
+            return false;
+        };
+        self.commit_stroke();
+        self.end_erase();
+        self.commit_text();
+        self.tab.selection = None;
+        self.text_edit = Some(TextEditing::of(page_idx, t));
+        true
     }
 
     /// Tippen mit dem Text-Werkzeug: vorhandenes Feld bearbeiten oder neues anlegen.
@@ -256,26 +306,10 @@ impl SchreibApp {
         let Some(page) = self.tab.doc.pages.get(page_idx) else {
             return;
         };
-        let hit = page
-            .visible_items()
-            .filter_map(|it| match it {
-                Item::Text(t) if !t.tape && t.contains(pt) => Some(t.clone()),
-                _ => None,
-            })
-            .last();
+        let hit = text_under(page, pt);
         let (pw, _) = page.size.dimensions();
         self.text_edit = Some(match hit {
-            Some(t) => TextEditing {
-                page: page_idx,
-                buffer: t.text.clone(),
-                font_size: t.font_size,
-                color: t.color,
-                width: t.width,
-                placement: t.placement,
-                lines: t.lines.clone(),
-                existing: Some(t),
-                focus: true,
-            },
+            Some(t) => TextEditing::of(page_idx, t),
             None => {
                 let size = self.settings.text_size;
                 let width = DEFAULT_WIDTH.min(pw - pt.x - 12.0).max(60.0);
