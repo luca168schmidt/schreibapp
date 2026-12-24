@@ -814,13 +814,12 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 egui::Color32::WHITE,
                             );
                         }
-                        if resp.clicked() {
-                            if editing {
-                                delete = Some(i);
-                            } else {
-                                insert = Some(i);
-                            }
+                        if crate::press::held_in(&resp, REMOVE) || (resp.clicked() && editing) {
+                            delete = Some(i);
+                        } else if resp.clicked() {
+                            insert = Some(i);
                         }
+                        resp.on_hover_text("Lange drücken löscht den Sticker");
                     }
                 });
             }
@@ -1728,7 +1727,10 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     st.color,
                     crate::theme::decimal(st.width, 1)
                 ));
-                if r.clicked() {
+                if crate::press::held_in(&r, REMOVE) {
+                    app.settings.recent_styles.retain(|x| *x != st);
+                    app.settings_changed();
+                } else if r.clicked() {
                     app.settings.apply_preset(&Preset {
                         name: String::new(),
                         style: st.clone(),
@@ -1758,7 +1760,12 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     p.style.pen.label(),
                     crate::theme::decimal(p.style.width, 1)
                 );
-                if ui.button(label).clicked() {
+                let entry = ui
+                    .button(label)
+                    .on_hover_text("Antippen übernimmt, lange drücken löscht");
+                if crate::press::held_in(&entry, REMOVE) {
+                    remove = Some(i);
+                } else if entry.clicked() {
                     apply = Some(i);
                 }
                 if ui
@@ -1790,8 +1797,11 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.settings_changed();
         }
         if let Some(i) = remove {
-            app.settings.presets.remove(i);
+            let gone = app.settings.presets.remove(i);
             app.settings_changed();
+            let msg = format!("Preset „{}“ gelöscht", gone.name);
+            let preset = Box::new(gone);
+            app.set_status_with(msg, TakeBack::Preset { at: i, preset });
         }
         ui.separator();
         ui.horizontal(|ui| {
