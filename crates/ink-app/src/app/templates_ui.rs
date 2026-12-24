@@ -461,7 +461,9 @@ impl SchreibApp {
                                     .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
                                     .min_size(vec2(300.0, 0.0)),
                             );
-                            if c.expr.is_empty() && !r.has_focus() {
+                            // Nur wenn kein anderes Feld bearbeitet wird, sonst ließe
+                            // sich die Schriftgröße nicht eintippen.
+                            if c.expr.is_empty() && ui.memory(|m| m.focused().is_none()) {
                                 r.request_focus();
                             }
                             ui.end_row();
