@@ -1372,6 +1372,8 @@ fn selection_buttons(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .clicked()
         {
             app.save_selection_as_sticker();
+            // Das Menü „Auswahl“ bliebe sonst hinter der Vorschau offen.
+            egui::Popup::close_all(&ctx);
         }
         if icon_button(ui, Icon::Tape, false)
             .on_hover_text("Mit Klebeband abdecken – Antippen deckt auf (zum Lernen)")
