@@ -1,20 +1,18 @@
 //! Werkzeugleisten und Statusleiste.
 
+use crate::app::take_back::TakeBack;
 use crate::app::{PendingAction, SchreibApp};
+use crate::canvas::ZoomTo;
 use crate::settings::{Preset, Tool};
-use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
-use egui::{Color32, PopupCloseBehavior, Sense, Vec2};
+use crate::theme::{ICON_BUTTON, Icon, color_dot, divider, icon_button, icon_button_sized};
+use crate::toolbar_fold::{Fold, Folded};
+use egui::{Color32, Sense, Vec2};
 use ink_core::eraser::{EraserFilter, EraserMode};
 use ink_core::{PenKind, Rgba};
 use std::time::Duration;
 
 pub(crate) fn to_color32(c: Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
-}
-
-fn from_color32(c: Color32) -> Rgba {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    Rgba::with_alpha(r, g, b, a)
 }
 
 /// Kleines Farbfeld; gibt die Antwort zurück (für Klick/Rechtsklick).
@@ -42,22 +40,50 @@ fn pen_icon(pen: PenKind, tip: Color32) -> Icon {
     }
 }
 
-/// Popover unter einem Knopf; bleibt offen, bis daneben getippt wird.
+/// Wählt dieser Druck das Werkzeug? Langes Drücken öffnet gleich seine
+/// Einstellungen, statt dass man es wählen und noch einmal antippen muss.
+#[derive(Clone, Copy, PartialEq)]
+enum Pressed {
+    No,
+    Tap,
+    Hold,
+}
+
+fn pressed(resp: &egui::Response, selected: bool) -> Pressed {
+    if crate::press::held(resp) {
+        Pressed::Hold
+    } else if resp.clicked() && !selected {
+        Pressed::Tap
+    } else {
+        Pressed::No
+    }
+}
+
+/// Nach der Wahl eines Werkzeugs: offene Menüs schließen, bei langem Drücken das
+/// eigene öffnen.
+fn after_choice(resp: &egui::Response, how: Pressed) {
+    egui::Popup::close_all(&resp.ctx);
+    if how == Pressed::Hold {
+        egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
+    }
+}
+
+/// Popover unter einem Knopf der Leiste.
 fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
-    egui::Popup::menu(resp)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(260.0);
-            content(ui);
-        });
+    crate::menu_ui::popover(resp, 260.0, content);
 }
 
 /// Eine schlanke Werkzeugleiste: links Ansicht/Rückgängig, Mitte Werkzeuge und
 /// Farben, rechts Seite, Suche und Menü. Einstellungen liegen in Popovers.
+///
+/// Reicht die Breite nicht, klappen seltene Teile ein (siehe `toolbar_fold`).
 pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+    let search_below = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
         use crate::toolbar_profiles::ToolbarItem;
+        let fold_id = egui::Id::unique("werkzeugleiste-eingeklappt");
+        let (folded, hidden): (Folded, usize) = ui.data(|d| d.get_temp(fold_id)).unwrap_or_default();
+        let (start, free) = (ui.cursor().min.x, ui.available_width());
         if app.toolbar_shows(ToolbarItem::Sidebar)
             && icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
                 .on_hover_text("Seitenleiste ein-/ausblenden")
@@ -73,7 +99,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 })
                 .inner
                 .on_hover_text(with_key(app, "Rückgängig", crate::shortcuts::Action::Undo));
-            if undo.clicked() {
+            if undo.clicked() || crate::press::repeats(&undo) {
                 app.undo();
             }
             let redo = ui
@@ -82,7 +108,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 })
                 .inner
                 .on_hover_text(with_key(app, "Wiederholen", crate::shortcuts::Action::Redo));
-            if redo.clicked() {
+            if redo.clicked() || crate::press::repeats(&redo) {
                 app.redo();
             }
         }
@@ -91,6 +117,9 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         // Werkzeuge: erneutes Tippen auf das aktive Werkzeug öffnet seine Einstellungen.
         for pen in PenKind::ALL {
             if !app.toolbar_shows(ToolbarItem::Pen(pen)) {
+                continue;
+            }
+            if folded.has(Fold::Pens) && app.settings.active_pen != pen {
                 continue;
             }
             let selected = app.settings.tool == Tool::Pen && app.settings.active_pen == pen;
@@ -111,14 +140,15 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 if selected {
                     " – nochmal tippen für Einstellungen"
                 } else {
-                    ""
+                    " – lange drücken für Einstellungen"
                 }
             ));
-            if resp.clicked() && !selected {
+            let how = pressed(&resp, selected);
+            if how != Pressed::No {
                 app.settings.active_pen = pen;
                 app.set_tool(Tool::Pen);
                 app.settings_changed();
-                egui::Popup::close_all(ui.ctx());
+                after_choice(&resp, how);
             } else if selected {
                 popover(&resp, |ui| pen_settings(app, ui));
             }
@@ -127,9 +157,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let resp = icon_button(ui, Icon::Eraser, erasing).on_hover_text(
             "Radierer – die Rückseite des Stifts radiert immer mit dem hier gewählten Modus",
         );
-        if resp.clicked() && !erasing {
+        let how = pressed(&resp, erasing);
+        if how != Pressed::No {
             app.set_tool(Tool::Eraser);
-            egui::Popup::close_all(ui.ctx());
+            after_choice(&resp, how);
         } else if erasing {
             popover(&resp, |ui| {
                 ui.strong("Radierer");
@@ -138,38 +169,45 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 scribble_controls(app, ui);
             });
         }
-        if app.toolbar_shows(ToolbarItem::Text) || app.settings.tool == Tool::Text {
+        if (app.toolbar_shows(ToolbarItem::Text) && !folded.has(Fold::Text))
+            || app.settings.tool == Tool::Text
+        {
             text_button(app, ui);
         }
         let lasso = app.settings.tool == Tool::Lasso;
         let resp = icon_button(ui, Icon::Lasso, lasso).on_hover_text(
             "Lasso – einkreisen, dann verschieben, skalieren, drehen, umfärben, kopieren",
         );
-        if resp.clicked() && !lasso {
+        let how = pressed(&resp, lasso);
+        if how != Pressed::No {
             app.set_tool(Tool::Lasso);
-            egui::Popup::close_all(ui.ctx());
+            after_choice(&resp, how);
         } else if lasso {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
         let ruler_on = app.ruler_visible();
-        if app.toolbar_shows(ToolbarItem::Ruler) || ruler_on {
+        if (app.toolbar_shows(ToolbarItem::Ruler) && !folded.has(Fold::Ruler)) || ruler_on {
         let resp = icon_button(ui, Icon::Ruler, ruler_on).on_hover_text(
             "Lineal, Geodreieck, Winkelmesser, Zirkel – in der Mitte ziehen zum Verschieben, \
              Knopf zum Drehen; an der Kante zeichnen ergibt gerade Linien",
         );
-        if !ruler_on {
-            if resp.clicked() {
+        let how = pressed(&resp, ruler_on);
+        if how != Pressed::No {
+            if !ruler_on {
                 app.toggle_ruler();
             }
-        } else {
+            after_choice(&resp, how);
+        } else if ruler_on {
             popover(&resp, |ui| app.aid_menu(ui));
         }
         }
-        if app.toolbar_shows(ToolbarItem::Laser) || app.settings.tool == Tool::Laser {
+        if (app.toolbar_shows(ToolbarItem::Laser) && !folded.has(Fold::Laser))
+            || app.settings.tool == Tool::Laser
+        {
             laser_button(app, ui);
         }
         pdf_text_button(app, ui);
-        if app.toolbar_shows(ToolbarItem::Sticker) {
+        if app.toolbar_shows(ToolbarItem::Sticker) && !folded.has(Fold::Sticker) {
             let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
             if shelf.clicked() {
                 app.ensure_stickers();
@@ -177,6 +215,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             popover(&shelf, |ui| sticker_shelf(app, ui));
         }
         if app.toolbar_shows(ToolbarItem::Snip)
+            && !folded.has(Fold::Snip)
             && icon_button(ui, Icon::Snip, false)
             .on_hover_text(with_key(
                 app,
@@ -191,20 +230,28 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
         let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
-        if selecting || !matches!(
-            app.settings.tool,
-            Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
-        ) {
-            color_row(app, ui);
+        let colors = selecting
+            || !matches!(
+                app.settings.tool,
+                Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
+            );
+        if colors && folded.has(Fold::Colors) {
+            color_menu(app, ui);
+        } else if colors {
+            color_row(app, ui, hidden);
         }
-        if selecting {
+        if selecting && folded.has(Fold::Selection) {
+            selection_menu(app, ui);
+        } else if selecting {
             selection_actions(app, ui);
         }
+        let left = ui.cursor().min.x - start;
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+        let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
+        let searching = has_pdf && app.search_open;
+        let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
-            popover(&more, |ui| more_menu(app, ui));
+            popover(&more, |ui| more_menu(app, ui, folded));
             if app.focus_mode
                 && icon_button(ui, Icon::Focus, true)
                     .on_hover_text("Fokusmodus beenden (Esc)")
@@ -213,6 +260,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.focus_mode = false;
             }
             if app.toolbar_shows(ToolbarItem::Present)
+                && !folded.has(Fold::Present)
                 && icon_button(ui, Icon::Present, false)
                 .on_hover_text(format!(
                     "{} – Vollbild, Laserpointer, Esc beendet",
@@ -223,12 +271,11 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 let ctx = ui.ctx().clone();
                 app.toggle_presentation(&ctx);
             }
-            let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
             if has_pdf {
                 let search =
                     icon_button(ui, Icon::Search, app.search_open).on_hover_text("Im PDF suchen");
                 if search.clicked() {
-                    app.search_open = !app.search_open;
+                    app.toggle_search();
                 }
             }
             crate::pages_ui::page_menu(app, ui);
@@ -237,26 +284,223 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.timer_widget(ui);
                 ui.add_space(6.0);
             }
-            if app.toolbar_shows(ToolbarItem::Zoom) {
-                let zoom = ui
-                    .add(
-                        egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0))
-                            .frame(false),
-                    )
-                    .on_hover_text(with_key(
-                        app,
-                        "Auf Seitenbreite einpassen",
-                        crate::shortcuts::Action::FitWidth,
-                    ));
-                if zoom.clicked() {
-                    app.tab.needs_fit = true;
-                }
+            if app.toolbar_shows(ToolbarItem::Zoom) && !folded.has(Fold::Zoom) {
+                zoom_button(app, ui);
             }
-            if has_pdf && app.search_open {
+            if searching && !folded.has(Fold::Search) {
                 search_controls(app, ui);
             }
+            ui.min_rect().width()
         });
+
+        // Für das nächste Bild: Wie breit wäre die Leiste ganz ausgeklappt?
+        let mut widths = FoldWidths::measure(app, ui, selecting, searching);
+        // Zuerst die Farbpunkte, die nicht mehr hineinpassen, dann ganze Teile.
+        let dots = if colors { color_count(app) } else { 0 };
+        let dot = DOT + GAP;
+        let missing = if folded.has(Fold::Colors) { dots } else { hidden.min(dots) };
+        let full =
+            left + right.inner + folded.saved(|f| widths.saving(app, f)) + missing as f32 * dot;
+        let next_hidden = crate::toolbar_fold::hidden_dots(full, free, dots, dot, hidden);
+        // Alle übrigen Punkte und das Plus gegen einen einzigen Punkt.
+        widths.colors = (dots - next_hidden) as f32 * dot;
+        let saving = |f| widths.saving(app, f);
+        let full = full - next_hidden as f32 * dot;
+        let next = (
+            crate::toolbar_fold::plan(full, free, folded, saving),
+            next_hidden,
+        );
+        if next != (folded, hidden) {
+            ui.data_mut(|d| d.insert_temp(fold_id, next));
+            // Dieses Bild noch einmal aufbauen, damit nichts übereinander aufblitzt.
+            ui.ctx().request_discard("Werkzeugleiste klappt um");
+            ui.ctx().request_repaint();
+        }
+        searching && folded.has(Fold::Search)
     });
+    if app.own_colors.settle(&mut app.settings) {
+        app.settings_changed();
+    }
+    if search_below.inner {
+        let row = Vec2::new(ui.available_width(), crate::theme::CONTROL_H);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, layout, |ui| search_controls(app, ui));
+    }
+}
+
+/// Rot für alles, was löscht.
+pub(crate) const REMOVE: Color32 = Color32::from_rgb(0xC6, 0x28, 0x28);
+
+/// Abstand der Knöpfe in der Leiste.
+const GAP: f32 = 2.0;
+/// Größe eines Farbpunkts samt Rand.
+const DOT: f32 = 28.0;
+
+/// Anzahl der Farbpunkte: Favoriten und die aktuelle Farbe, falls sie fehlt.
+fn color_count(app: &SchreibApp) -> usize {
+    let (_, in_favorites) = current_color(app);
+    app.settings.favorites.len() + usize::from(!in_favorites)
+}
+
+/// Wie viel Breite das Einklappen je Teil spart, soweit sie vom Inhalt abhängt.
+struct FoldWidths {
+    search: f32,
+    selection: f32,
+    zoom: f32,
+    colors: f32,
+}
+
+impl FoldWidths {
+    fn measure(app: &mut SchreibApp, ui: &mut egui::Ui, selecting: bool, searching: bool) -> Self {
+        let mut w = Self {
+            search: 0.0,
+            selection: 0.0,
+            zoom: width_of(ui, "zoom", |ui| zoom_button(app, ui)) + GAP,
+            colors: 0.0,
+        };
+        if searching {
+            w.search = width_of(ui, "suche", |ui| {
+                search_field(app, ui);
+            }) + GAP;
+        }
+        if selecting {
+            let menu = width_of(ui, "auswahl-menü", |ui| selection_menu(app, ui));
+            // Ohne Auswahl fällt auch der Abstand davor weg.
+            let gap = if menu > 0.0 { 0.0 } else { GAP };
+            w.selection = width_of(ui, "auswahl", |ui| selection_actions(app, ui)) + gap - menu;
+        }
+        w
+    }
+
+    /// Einsparung von `f`; 0, wenn der Teil ausgeblendet oder gerade in
+    /// Gebrauch ist und deshalb stehen bleibt.
+    fn saving(&self, app: &SchreibApp, f: Fold) -> f32 {
+        use crate::toolbar_profiles::ToolbarItem as Item;
+        let tool = app.settings.tool;
+        let button = |item: Item, in_use: bool| {
+            if app.toolbar_shows(item) && !in_use {
+                ICON_BUTTON + GAP
+            } else {
+                0.0
+            }
+        };
+        match f {
+            Fold::Search => self.search,
+            Fold::Selection => self.selection,
+            Fold::Present => button(Item::Present, false),
+            Fold::Snip => button(Item::Snip, false),
+            Fold::Zoom if app.toolbar_shows(Item::Zoom) => self.zoom,
+            Fold::Zoom => 0.0,
+            Fold::Sticker => button(Item::Sticker, false),
+            Fold::Colors => self.colors,
+            Fold::Laser => button(Item::Laser, tool == Tool::Laser),
+            Fold::Ruler => button(Item::Ruler, app.ruler_visible()),
+            Fold::Text => button(Item::Text, tool == Tool::Text),
+            Fold::Pens => PenKind::ALL
+                .iter()
+                .map(|&p| button(Item::Pen(p), app.settings.active_pen == p))
+                .sum(),
+        }
+    }
+}
+
+/// Zoomanzeige; Antippen passt die Seite auf die Breite ein, langes Drücken zeigt
+/// alle Stufen.
+fn zoom_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let zoom = ui
+        .add(egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false))
+        .on_hover_text(with_key(
+            app,
+            "Auf Seitenbreite einpassen",
+            crate::shortcuts::Action::FitWidth,
+        ));
+    if zoom.clicked() {
+        app.tab.zoom_to = Some(ZoomTo::Width);
+    }
+    crate::menu_ui::context_menu(&zoom, |ui| {
+        for (label, to) in [
+            ("Seitenbreite", ZoomTo::Width),
+            ("Ganze Seite", ZoomTo::Page),
+            ("50 %", ZoomTo::Factor(0.5)),
+            ("100 %", ZoomTo::Factor(1.0)),
+            ("150 %", ZoomTo::Factor(1.5)),
+            ("200 %", ZoomTo::Factor(2.0)),
+        ] {
+            if ui.button(label).clicked() {
+                app.tab.zoom_to = Some(to);
+                ui.close();
+            }
+        }
+    });
+}
+
+/// Eingeklappte Knöpfe der Leiste, oben im „⋯“-Menü.
+fn folded_entries(app: &mut SchreibApp, ui: &mut egui::Ui, folded: Folded, close: &mut bool) {
+    use crate::shortcuts::Action;
+    use crate::toolbar_profiles::ToolbarItem as Item;
+    let shows = |app: &SchreibApp, f: Fold, item: Item| folded.has(f) && app.toolbar_shows(item);
+    let mut any = false;
+    for pen in PenKind::ALL {
+        if shows(app, Fold::Pens, Item::Pen(pen)) && app.settings.active_pen != pen {
+            any = true;
+            if ui.button(pen.label()).clicked() {
+                app.settings.active_pen = pen;
+                app.set_tool(Tool::Pen);
+                app.settings_changed();
+                *close = true;
+            }
+        }
+    }
+    for (fold, item, tool) in [
+        (Fold::Text, Item::Text, Tool::Text),
+        (Fold::Laser, Item::Laser, Tool::Laser),
+    ] {
+        if shows(app, fold, item) && app.settings.tool != tool {
+            any = true;
+            if ui.button(item.label()).clicked() {
+                app.set_tool(tool);
+                *close = true;
+            }
+        }
+    }
+    if shows(app, Fold::Ruler, Item::Ruler) && !app.ruler_visible() {
+        any = true;
+        if ui.button(Item::Ruler.label()).clicked() {
+            app.toggle_ruler();
+            *close = true;
+        }
+    }
+    if shows(app, Fold::Sticker, Item::Sticker) {
+        any = true;
+        crate::menu_ui::menu_button(ui, Item::Sticker.label(), |ui| {
+            app.ensure_stickers();
+            sticker_shelf(app, ui);
+        });
+    }
+    if shows(app, Fold::Snip, Item::Snip) {
+        any = true;
+        let snip =
+            egui::Button::new(Item::Snip.label()).shortcut_text(key_hint(app, Action::ScreenSnip));
+        if ui.add(snip).clicked() {
+            app.open_snipping_tool();
+            *close = true;
+        }
+    }
+    if shows(app, Fold::Zoom, Item::Zoom) {
+        any = true;
+        let zoom = format!(
+            "{:.0} % – auf Breite einpassen",
+            app.tab.camera.zoom * 100.0
+        );
+        let fit = egui::Button::new(zoom).shortcut_text(key_hint(app, Action::FitWidth));
+        if ui.add(fit).clicked() {
+            app.tab.zoom_to = Some(ZoomTo::Width);
+            *close = true;
+        }
+    }
+    if any {
+        ui.separator();
+    }
 }
 
 /// Text-Werkzeug; erneutes Tippen öffnet die Größe.
@@ -264,16 +508,17 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let texting = app.settings.tool == Tool::Text;
     let resp = icon_button(ui, Icon::Text, texting)
         .on_hover_text("Text – auf die Seite tippen und schreiben; nochmal tippen für die Größe");
-    if resp.clicked() && !texting {
+    let how = pressed(&resp, texting);
+    if how != Pressed::No {
         app.set_tool(Tool::Text);
-        egui::Popup::close_all(ui.ctx());
+        after_choice(&resp, how);
     } else if texting {
         popover(&resp, |ui| {
             ui.strong("Text");
             let mut size = app.settings.text_size;
             if ui
                 .add(
-                    egui::Slider::new(&mut size, 8.0..=72.0)
+                    crate::theme::slider(&mut size, 8.0..=72.0)
                         .suffix(" pt")
                         .max_decimals(0)
                         .text("Größe"),
@@ -286,30 +531,136 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Aktuelle Farbe (öffnet den Farbwähler) und Favoriten.
-fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let current = app.settings.active_style().color;
+/// Farbe des Stifts (beim Textwerkzeug: des Textes) und ob sie unter den
+/// Favoriten ist.
+fn current_color(app: &SchreibApp) -> (Rgba, bool) {
+    let current = if app.settings.tool == Tool::Text {
+        app.settings.text_color
+    } else {
+        app.settings.active_style().color
+    };
+    let known = app.settings.favorites.iter().any(|f| same_rgb(*f, current));
+    (current, known)
+}
+
+/// Gleiche Farbe, unabhängig von der Deckkraft.
+fn same_rgb(a: Rgba, b: Rgba) -> bool {
+    (a.r, a.g, a.b) == (b.r, b.g, b.b)
+}
+
+/// Eigene Farben: Was im „+“-Menü oder mit der Pipette gewählt wird, bleibt als
+/// Farbpunkt in der Leiste, sobald das Menü zu ist.
+#[derive(Default)]
+pub(crate) struct OwnColors {
+    /// Zuletzt gewählte Farbe, noch nicht unter den Favoriten.
+    pub picked: Option<Rgba>,
+    /// Ist das Menü in diesem Bild zu sehen?
+    open: bool,
+    /// Platz des „+“ beim Öffnen: Kommen Farbpunkte dazu, wandert der Knopf,
+    /// das Menü soll aber unter dem Stift stehen bleiben.
+    anchor: Option<egui::Rect>,
+    /// Antippen entfernt Farben.
+    editing: bool,
+}
+
+impl OwnColors {
+    /// Einmal je Bild nach der Leiste: übernimmt die gewählte Farbe in die
+    /// Favoriten, sobald das Menü geschlossen ist. Vorher nicht, sonst entstünde
+    /// beim Ziehen im Farbfeld mit jedem Bild eine. `true` = Favorit dazugekommen.
+    fn settle(&mut self, settings: &mut crate::settings::Settings) -> bool {
+        if std::mem::take(&mut self.open) {
+            return false;
+        }
+        self.editing = false;
+        self.anchor = None;
+        self.picked.take().is_some_and(|c| settings.add_favorite(c))
+    }
+}
+
+/// Favoriten und „+“ für eigene Farben. `hidden` Punkte passen gerade nicht hinein.
+fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui, hidden: usize) {
+    color_dots(app, ui, hidden);
+    let tip = if hidden > 0 {
+        "Alle Farben zeigen und eigene hinzufügen"
+    } else {
+        "Eigene Farbe hinzufügen"
+    };
+    // Feste Kennung: Sonst hängt sie an der Zahl der Farbpunkte davor, und das Menü
+    // schließt sich, sobald eine neue Farbe einen Punkt dazubringt.
+    let fixed = egui::UiBuilder::new().scope_id(egui::Id::unique("eigene-farbe"));
+    let mut picker = ui
+        .scope_builder(fixed, |ui| icon_button_sized(ui, Icon::Plus, false, DOT))
+        .inner
+        .on_hover_text(tip);
+    let place = *app.own_colors.anchor.get_or_insert(picker.rect);
+    picker.rect = place;
+    picker.interact_rect = place;
+    popover(&picker, |ui| color_picker(app, ui));
+}
+
+/// Farben bei wenig Platz: nur die aktuelle, Antippen zeigt alle.
+fn color_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let (current, _) = current_color(app);
+    let dot =
+        color_dot(ui, to_color32(current).to_opaque(), true, DOT).on_hover_text("Farbe wählen");
+    popover(&dot, |ui| color_picker(app, ui));
+}
+
+/// Favoriten als Farbpunkte, dahinter die aktuelle Farbe, falls sie fehlt. Sind
+/// `hidden` Punkte zu viel, fehlen die letzten, aber nie die aktuelle Farbe.
+fn color_dots(app: &mut SchreibApp, ui: &mut egui::Ui, hidden: usize) {
+    let (current, in_favorites) = current_color(app);
     let favorites = app.settings.favorites.clone();
-    let mut in_favorites = false;
+    let shown = favorites.len().saturating_sub(hidden);
+    let at = favorites.iter().position(|f| same_rgb(*f, current));
     for (i, fav) in favorites.iter().enumerate() {
-        let same = fav.r == current.r && fav.g == current.g && fav.b == current.b;
-        in_favorites |= same;
-        let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, 28.0)
-            .on_hover_text(format!("{fav} – Rechtsklick entfernt"));
+        let visible = match at {
+            Some(at) if at >= shown => i + 1 < shown || i == at,
+            _ => i < shown,
+        };
+        if !visible {
+            continue;
+        }
+        let same = same_rgb(*fav, current);
+        let resp =
+            color_dot(ui, to_color32(*fav).to_opaque(), same, DOT).on_hover_text(color_tip(*fav));
         if resp.clicked() {
             set_color(app, *fav);
         }
-        if resp.secondary_clicked() {
-            app.settings.favorites.remove(i);
-            app.settings_changed();
-        }
+        color_hold(app, &resp, *fav);
     }
     if !in_favorites {
-        color_dot(ui, to_color32(current).to_opaque(), true, 28.0);
+        color_dot(ui, to_color32(current).to_opaque(), true, DOT);
     }
-    let picker =
-        icon_button_sized(ui, Icon::Plus, false, 28.0).on_hover_text("Eigene Farbe wählen");
-    popover(&picker, |ui| color_picker(app, ui));
+}
+
+fn color_tip(c: Rgba) -> String {
+    if crate::settings::is_standard_color(c) {
+        format!("{c} – Standardfarbe")
+    } else {
+        format!("{c} – lange drücken löscht")
+    }
+}
+
+/// Langes Drücken (oder Rechtsklick) löscht eine eigene Farbe. Standardfarben bleiben.
+fn color_hold(app: &mut SchreibApp, resp: &egui::Response, c: Rgba) {
+    if crate::settings::is_standard_color(c) {
+        if crate::press::held_in(resp, Color32::TRANSPARENT) {
+            app.set_status("Standardfarben lassen sich nicht löschen", false);
+        }
+    } else if crate::press::held_in(resp, REMOVE) {
+        remove_color(app, c);
+    }
+}
+
+fn remove_color(app: &mut SchreibApp, c: Rgba) {
+    let Some(at) = app.settings.remove_favorite(c) else {
+        return;
+    };
+    // Sonst käme sie beim Schließen des Menüs gleich wieder dazu.
+    app.own_colors.picked.take_if(|p| same_rgb(*p, c));
+    app.settings_changed();
+    app.set_status_with("Farbe gelöscht", TakeBack::Color { at, color: c });
 }
 
 /// Einstellungen des aktiven Stifts.
@@ -319,6 +670,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut changed = false;
     egui::Grid::new("stift-einstellungen")
         .num_columns(2)
+        .min_col_width(crate::pen_lines::LABEL_COL)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             let style = app.settings.active_style_mut();
@@ -330,7 +682,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.label("Breite");
             changed |= ui
                 .add(
-                    egui::Slider::new(&mut style.width, 0.3..=max)
+                    crate::theme::slider(&mut style.width, 0.3..=max)
                         .suffix(" pt")
                         .max_decimals(1),
                 )
@@ -338,7 +690,10 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.end_row();
             ui.label("Druck");
             changed |= ui
-                .add(egui::Slider::new(&mut style.pressure_sensitivity, 0.0..=1.0).max_decimals(2))
+                .add(
+                    crate::theme::slider(&mut style.pressure_sensitivity, 0.0..=1.0)
+                        .max_decimals(2),
+                )
                 .on_hover_text("0 = gleichmäßige Breite, 1 = Breite folgt vollständig dem Druck")
                 .changed();
             ui.end_row();
@@ -347,7 +702,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let mut opacity = f32::from(style.color.a) / 255.0 * 100.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut opacity, 10.0..=100.0)
+                    crate::theme::slider(&mut opacity, 10.0..=100.0)
                         .suffix(" %")
                         .max_decimals(0),
                 )
@@ -362,7 +717,7 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let mut pct = extra.smoothing * 100.0;
             if ui
                 .add(
-                    egui::Slider::new(&mut pct, 0.0..=100.0)
+                    crate::theme::slider(&mut pct, 0.0..=100.0)
                         .suffix(" %")
                         .max_decimals(0),
                 )
@@ -383,7 +738,10 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.end_row();
         });
     changed |= crate::pen_lines::line_settings(app, ui);
-    ui.weak("Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.");
+    crate::menu_ui::note(
+        ui,
+        "Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.",
+    );
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui
             .checkbox(&mut app.settings.highlighter_straight, "Automatisch gerade")
@@ -431,7 +789,8 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
     app.markup_pages_ui(ui);
     let count = app.stickers.list.as_ref().map_or(0, Vec::len);
     if count == 0 {
-        ui.weak(
+        crate::menu_ui::note(
+            ui,
             "Noch keine Sticker. Mit dem Lasso etwas auswählen und \
              auf den Stern mit Plus tippen, um es hier abzulegen.",
         );
@@ -489,13 +848,12 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
                                 egui::Color32::WHITE,
                             );
                         }
-                        if resp.clicked() {
-                            if editing {
-                                delete = Some(i);
-                            } else {
-                                insert = Some(i);
-                            }
+                        if crate::press::held_in(&resp, REMOVE) || (resp.clicked() && editing) {
+                            delete = Some(i);
+                        } else if resp.clicked() {
+                            insert = Some(i);
                         }
+                        resp.on_hover_text("Lange drücken löscht den Sticker");
                     }
                 });
             }
@@ -547,9 +905,10 @@ fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let resp = icon_button(ui, Icon::PdfText, on).on_hover_text(
         "PDF-Text – Text auswählen, kopieren, markieren, unter- oder durchstreichen",
     );
-    if resp.clicked() && !on {
+    let how = pressed(&resp, on);
+    if how != Pressed::No {
         app.set_tool(Tool::PdfText);
-        egui::Popup::close_all(ui.ctx());
+        after_choice(&resp, how);
     } else if on {
         popover(&resp, |ui| {
             if ui
@@ -561,7 +920,7 @@ fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 app.settings_changed();
             }
-            ui.weak(crate::app::PDF_GESTURE_HELP);
+            crate::menu_ui::note(ui, crate::app::PDF_GESTURE_HELP);
         });
     }
 }
@@ -617,9 +976,10 @@ pub(crate) fn presentation_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     });
 }
 
-fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui, folded: Folded) {
     let ctx = ui.ctx().clone();
     let mut close = false;
+    folded_entries(app, ui, folded, &mut close);
     if ui
         .add(
             egui::Button::new("Neue Notiz")
@@ -798,7 +1158,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
     let cur = app.tab.current_page;
     let sel = app.selected_indices();
     ui.add_enabled_ui(ok, |ui| {
-        ui.menu_button("Exportieren", |ui| {
+        crate::menu_ui::menu_button(ui, "Exportieren", |ui| {
             if ui.button("Als PDF (alle Seiten)").clicked() {
                 app.export_dialog(ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default()));
                 *close = true;
@@ -822,7 +1182,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
             ui.horizontal(|ui| {
                 ui.label("Seiten");
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.export_range)
+                    crate::theme::text_field(&mut app.export_range)
                         .hint_text("z. B. 1-3, 5")
                         .desired_width(90.0),
                 );
@@ -929,6 +1289,16 @@ pub(crate) fn parse_page_range(text: &str, pages: usize) -> Result<Vec<usize>, S
 
 /// Suchfeld mit Trefferzahl (rechts in der Leiste, von rechts nach links aufgebaut).
 fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let resp = search_field(app, ui);
+    // Beim Öffnen gleich tippen können.
+    if app.search_focus && resp.has_focus() {
+        app.search_focus = false;
+    } else if app.search_focus {
+        resp.request_focus();
+    }
+}
+
+fn search_field(app: &mut SchreibApp, ui: &mut egui::Ui) -> egui::Response {
     let n = app.pdf.hits.len();
     if app.pdf.searching {
         ui.spinner();
@@ -952,7 +1322,7 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     }
     let resp = ui.add(
-        egui::TextEdit::singleline(&mut app.search_input)
+        crate::theme::text_field(&mut app.search_input)
             .hint_text("Im PDF suchen")
             .desired_width(150.0),
     );
@@ -962,9 +1332,12 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.set_status(e, true);
         }
     }
+    resp
 }
 
 fn lasso_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    // Breit genug für alle Filter in einer Zeile.
+    ui.set_min_width(330.0);
     ui.strong("Lasso");
     let mut changed = false;
     ui.horizontal(|ui| {
@@ -1020,9 +1393,19 @@ fn eraser_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.label("Größe");
     changed |= ui
         .add(
-            egui::Slider::new(&mut app.settings.eraser_size, 2.0..=60.0)
+            crate::theme::slider(&mut app.settings.eraser_size, 2.0..=60.0)
                 .suffix(" pt")
                 .max_decimals(0),
+        )
+        .changed();
+    changed |= ui
+        .checkbox(
+            &mut app.settings.eraser_grows,
+            "Wächst bei schnellem Reiben",
+        )
+        .on_hover_text(
+            "Schnelles Hin und Her macht den Radierer größer, langsamer wieder klein. \
+             Beim Absetzen gilt die eingestellte Größe.",
         )
         .changed();
     if changed {
@@ -1041,7 +1424,7 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let mut pct = app.settings.scribble_sensitivity * 100.0;
         if ui
             .add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
+                crate::theme::slider(&mut pct, 0.0..=100.0)
                     .suffix(" %")
                     .max_decimals(0),
             )
@@ -1057,10 +1440,49 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Breite von `content`, ohne es zu zeigen oder bedienbar zu machen.
+pub(crate) fn width_of(ui: &mut egui::Ui, salt: &str, content: impl FnOnce(&mut egui::Ui)) -> f32 {
+    let mut probe = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(("breite", salt))
+            .invisible()
+            .sizing_pass(),
+    );
+    content(&mut probe);
+    probe.min_rect().width()
+}
+
+/// Auswahl-Aktionen bei wenig Platz: Löschen bleibt direkt erreichbar, der
+/// Rest liegt in einem Menü.
+fn selection_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if app.selection_count() == 0 && app.clipboard_len() == 0 {
+        // Nur der Hinweistext, der hier keinen Platz hat.
+        return;
+    }
+    divider(ui);
+    let more = ui
+        .button("Auswahl")
+        .on_hover_text("Kopieren, Ausschneiden, Duplizieren und mehr");
+    popover(&more, |ui| {
+        ui.horizontal_wrapped(|ui| selection_buttons(app, ui));
+    });
+    if app.selection_count() > 0
+        && icon_button(ui, Icon::Trash, false)
+            .on_hover_text("Löschen (Entf)")
+            .clicked()
+    {
+        app.delete_selection();
+    }
+}
+
 /// Aktionen für die Lasso-Auswahl (die Farbpunkte färben die Auswahl um).
 /// Als Symbole, damit die Leiste auch auf schmalen Bildschirmen passt.
 fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
     divider(ui);
+    selection_buttons(app, ui);
+}
+
+fn selection_buttons(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     if app.selection_count() == 0 {
         if app.clipboard_len() == 0 {
@@ -1096,6 +1518,8 @@ fn selection_actions(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .clicked()
         {
             app.save_selection_as_sticker();
+            // Das Menü „Auswahl“ bliebe sonst hinter der Vorschau offen.
+            egui::Popup::close_all(&ctx);
         }
         if icon_button(ui, Icon::Tape, false)
             .on_hover_text("Mit Klebeband abdecken – Antippen deckt auf (zum Lernen)")
@@ -1155,7 +1579,7 @@ fn shape_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let mut pct = app.settings.shape_tolerance * 100.0;
         if ui
             .add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
+                crate::theme::slider(&mut pct, 0.0..=100.0)
                     .suffix(" %")
                     .max_decimals(0),
             )
@@ -1184,7 +1608,78 @@ pub(crate) fn set_color(app: &mut SchreibApp, c: Rgba) {
     app.settings_changed();
 }
 
+/// Alle eigenen Farben im „+“-Menü; „Bearbeiten“ entfernt sie durch Antippen.
+fn my_colors(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    if app.settings.favorites.is_empty() {
+        return;
+    }
+    let editing = app.own_colors.editing;
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new("Meine Farben").small().weak());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let label = if editing { "Fertig" } else { "Bearbeiten" };
+            if ui.small_button(label).clicked() {
+                app.own_colors.editing = !editing;
+            }
+        });
+    });
+    let missing = app.settings.missing_standard_colors();
+    if editing && !missing.is_empty() && ui.button("Standardfarben zurückholen").clicked() {
+        app.settings.favorites.splice(0..0, missing);
+        app.settings_changed();
+    }
+    let (current, _) = current_color(app);
+    let favorites = app.settings.favorites.clone();
+    let mut remove = None;
+    // Sieben je Reihe, ab der fünften Reihe rollen: Der Farbwähler darunter soll
+    // auch bei vielen Farben zu sehen bleiben.
+    const SIZE: f32 = 34.0;
+    let height = (SIZE + GAP) * favorites.len().div_ceil(7).min(4) as f32;
+    let list = egui::ScrollArea::vertical()
+        .id_salt("meine-farben")
+        .max_height(height)
+        .min_scrolled_height(height);
+    let mut dots = |ui: &mut egui::Ui| {
+        ui.spacing_mut().item_spacing = Vec2::splat(GAP);
+        for fav in &favorites {
+            let same = !editing && same_rgb(*fav, current);
+            let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, SIZE);
+            let removable = editing && !crate::settings::is_standard_color(*fav);
+            if removable {
+                let c = resp.rect.right_top() + egui::vec2(-8.0, 8.0);
+                ui.painter().circle_filled(c, 7.0, REMOVE);
+                ui.painter().text(
+                    c,
+                    egui::Align2::CENTER_CENTER,
+                    "×",
+                    egui::FontId::proportional(12.0),
+                    Color32::WHITE,
+                );
+            }
+            let resp = resp.on_hover_text(if removable {
+                format!("{fav} löschen")
+            } else {
+                color_tip(*fav)
+            });
+            if resp.clicked() && removable {
+                remove = Some(*fav);
+            } else if resp.clicked() && !editing {
+                set_color(app, *fav);
+            }
+            color_hold(app, &resp, *fav);
+        }
+    };
+    list.show(ui, |ui| ui.horizontal_wrapped(|ui| dots(ui)));
+    if let Some(c) = remove {
+        remove_color(app, c);
+    }
+    ui.add_space(4.0);
+}
+
 fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    app.own_colors.open = true;
+    ui.set_max_width(260.0);
+    my_colors(app, ui);
     if ui
         .button("Pipette")
         .on_hover_text("Farbe von einem Strich, Text oder Bild auf der Seite übernehmen")
@@ -1197,29 +1692,33 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
     if !recent.is_empty() {
         ui.label(egui::RichText::new("Zuletzt verwendet").small().weak());
         ui.horizontal_wrapped(|ui| {
-            let cur = app.settings.active_style().color;
+            let (cur, _) = current_color(app);
             for c in recent {
-                let same = c.r == cur.r && c.g == cur.g && c.b == cur.b;
-                if color_dot(ui, to_color32(c), same, 30.0)
-                    .on_hover_text(c.to_string())
-                    .clicked()
-                {
+                let dot = color_dot(ui, to_color32(c), same_rgb(c, cur), 30.0)
+                    .on_hover_text(format!("{c} – lange drücken entfernt sie hier"));
+                if dot.clicked() {
                     set_color(app, c);
+                    app.own_colors.picked = Some(c);
+                }
+                if crate::press::held_in(&dot, REMOVE) {
+                    app.settings.recent_colors.retain(|r| *r != c);
+                    app.settings_changed();
                 }
             }
         });
         ui.add_space(4.0);
     }
     {
-        let mut c = to_color32(app.settings.active_style().color);
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            set_color(app, from_color32(c));
+        let (mut c, _) = current_color(app);
+        if crate::color_ui::color_picker(ui, &mut c) {
+            set_color(app, c);
+            app.own_colors.picked = Some(c);
         }
         ui.horizontal(|ui| {
             ui.label("Hex");
-            let current = app.settings.active_style().color.to_string();
+            let current = current_color(app).0.to_string();
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut app.hex_input)
+                crate::theme::text_field(&mut app.hex_input)
                     .hint_text(current)
                     .desired_width(90.0),
             );
@@ -1228,17 +1727,24 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 match app.hex_input.parse::<Rgba>() {
                     Ok(c) => {
                         set_color(app, c);
+                        app.own_colors.picked = Some(c);
                         app.hex_input.clear();
                     }
                     Err(e) => app.set_status(e.to_string(), true),
                 }
             }
         });
-        if ui.button("Zu Favoriten hinzufügen").clicked() {
-            let c = app.settings.active_style().color;
-            if app.settings.add_favorite(c) {
-                app.settings_changed();
-            }
+        let (c, known) = current_color(app);
+        if ui
+            .add_enabled(!known, egui::Button::new("Behalten und weitere wählen"))
+            .on_hover_text(
+                "Die gewählte Farbe bleibt auch so in der Leiste, sobald du das Menü schließt",
+            )
+            .clicked()
+            && app.settings.add_favorite(c)
+        {
+            app.own_colors.picked = None;
+            app.settings_changed();
         }
     }
 }
@@ -1251,12 +1757,15 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             for st in recent {
                 let tip = to_color32(st.color).to_opaque();
                 let r = icon_button(ui, pen_icon(st.pen, tip), false).on_hover_text(format!(
-                    "{} · {} · {:.1} pt",
+                    "{} · {} · {} pt",
                     st.pen.label(),
                     st.color,
-                    st.width
+                    crate::theme::decimal(st.width, 1)
                 ));
-                if r.clicked() {
+                if crate::press::held_in(&r, REMOVE) {
+                    app.settings.recent_styles.retain(|x| *x != st);
+                    app.settings_changed();
+                } else if r.clicked() {
                     app.settings.apply_preset(&Preset {
                         name: String::new(),
                         style: st.clone(),
@@ -1281,12 +1790,17 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 swatch(ui, p.style.color, false, 14.0);
                 let label = format!(
-                    "{} · {} · {:.1} pt",
+                    "{} · {} · {} pt",
                     p.name,
                     p.style.pen.label(),
-                    p.style.width
+                    crate::theme::decimal(p.style.width, 1)
                 );
-                if ui.button(label).clicked() {
+                let entry = ui
+                    .button(label)
+                    .on_hover_text("Antippen übernimmt, lange drücken löscht");
+                if crate::press::held_in(&entry, REMOVE) {
+                    remove = Some(i);
+                } else if entry.clicked() {
                     apply = Some(i);
                 }
                 if ui
@@ -1318,13 +1832,16 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             app.settings_changed();
         }
         if let Some(i) = remove {
-            app.settings.presets.remove(i);
+            let gone = app.settings.presets.remove(i);
             app.settings_changed();
+            let msg = format!("Preset „{}“ gelöscht", gone.name);
+            let preset = Box::new(gone);
+            app.set_status_with(msg, TakeBack::Preset { at: i, preset });
         }
         ui.separator();
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut app.preset_name)
+                crate::theme::text_field(&mut app.preset_name)
                     .hint_text("Name")
                     .desired_width(120.0),
             );
@@ -1389,10 +1906,18 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     });
 }
 
+/// Breite, die der Titel eines Tabs höchstens bekommt: Bei wenigen Tabs steht der
+/// ganze Name da, bei vielen wird er gekürzt, damit möglichst alle Platz haben.
+fn tab_title_width(free: f32, tabs: usize) -> f32 {
+    /// Ränder, Schließen-Knopf und Abstand zum nächsten Tab.
+    const AROUND: f32 = 56.0;
+    (free / tabs.max(1) as f32 - AROUND).clamp(150.0, 320.0)
+}
+
 /// Tab-Leiste: Bibliothek, offene Notizen (umsortierbar per Ziehen, schließbar), „+“.
 pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut activate = None;
-    let mut close = None;
+    let mut close: Vec<usize> = Vec::new();
     let mut new_note = false;
     let mut library = false;
     let mut float = None;
@@ -1401,15 +1926,33 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if icon_button_sized(ui, Icon::Library, app.show_library, 36.0)
-            .on_hover_text("Bibliothek: alle Notizen und Ordner")
+            .on_hover_text(if app.note_behind_library().is_some() {
+                "Zurück zur Notiz"
+            } else {
+                "Bibliothek: alle Notizen und Ordner"
+            })
             .clicked()
         {
             library = true;
         }
         ui.add_space(4.0);
+        let free = ui.available_width() - 40.0;
+        let title_width = tab_title_width(free, app.tab_count());
+        // Passen nicht alle Tabs in die Leiste, soll der aktive zu sehen sein, sobald
+        // er wechselt. Danach darf man frei scrollen.
+        let seen_id = egui::Id::unique("tab-leiste-gezeigt");
+        let active = (0..app.tab_count()).find(|&i| app.tab_info(i).is_some_and(|(_, _, on)| on));
+        let state = (active, app.tab_count(), free.round() as i32);
+        let reveal = ui.data(|d| d.get_temp(seen_id)) != Some(state);
+        ui.data_mut(|d| d.insert_temp(seen_id, state));
+        // Das Mausrad scrollt auch ohne Umschalttaste.
+        ui.style_mut().always_scroll_the_only_direction = true;
+        let salt = "tab-leiste";
+        let area = crate::press::scroll_area_id(ui, salt);
         egui::ScrollArea::horizontal()
+            .id_salt(salt)
             .auto_shrink([true, true])
-            .max_width(ui.available_width() - 40.0)
+            .max_width(free)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for i in 0..app.tab_count() {
@@ -1441,16 +1984,14 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             });
                         let inner = frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let r = ui.add(
-                                    egui::Label::new(if active {
-                                        egui::RichText::new(label).strong()
-                                    } else {
-                                        egui::RichText::new(label)
+                                let text = egui::RichText::new(label);
+                                let text = if active { text.strong() } else { text };
+                                let r = ui
+                                    .scope(|ui| {
+                                        ui.set_max_width(title_width);
+                                        ui.add(egui::Label::new(text).truncate().selectable(false))
                                     })
-                                    .truncate()
-                                    .selectable(false)
-                                    .sense(Sense::click_and_drag()),
-                                );
+                                    .inner;
                                 let x = icon_button_sized(ui, Icon::Close, false, 24.0)
                                     .on_hover_text(with_key(
                                         app,
@@ -1461,8 +2002,22 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             })
                             .inner
                         });
-                        let (label_resp, close_resp) = inner.inner;
+                        let (label, close_resp) = inner.inner;
                         let rect = inner.response.rect;
+                        // Der ganze Tab reagiert, nicht nur die Schrift.
+                        let mut grip = rect;
+                        grip.max.x = close_resp.rect.left();
+                        let mut label_resp = ui.interact(
+                            grip,
+                            egui::Id::unique(("tab-griff", i)),
+                            Sense::click_and_drag(),
+                        );
+                        if label
+                            .intrinsic_size()
+                            .is_some_and(|s| s.x > label.rect.width() + 1.0)
+                        {
+                            label_resp = label_resp.on_hover_text(&title);
+                        }
                         if t > 0.0 {
                             let y = rect.bottom() - 3.0;
                             let half = 10.0 * t;
@@ -1475,18 +2030,40 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             );
                         }
                         rects.push((i, rect));
+                        if active && reveal {
+                            ui.scroll_to_rect(rect.expand2(egui::vec2(24.0, 0.0)), None);
+                        }
                         if close_resp.clicked() || label_resp.middle_clicked() {
-                            close = Some(i);
+                            close = vec![i];
                         } else if label_resp.clicked() {
                             activate = Some(i);
                         }
-                        label_resp.context_menu(|ui| {
+                        crate::menu_ui::context_menu(&label_resp, |ui| {
                             if ui.button("Schwebend öffnen").clicked() {
                                 float = Some(i);
                                 ui.close();
                             }
+                            ui.separator();
+                            if ui.button("Schließen").clicked() {
+                                close = vec![i];
+                                ui.close();
+                            }
+                            let others = app.tab_count() > 1;
+                            if ui
+                                .add_enabled(others, egui::Button::new("Andere schließen"))
+                                .clicked()
+                            {
+                                activate = Some(i);
+                                close = (0..app.tab_count()).filter(|k| *k != i).collect();
+                                ui.close();
+                            }
                         });
-                        if label_resp.drag_started() {
+                        let swiped = crate::press::swipe_scrolls(&label_resp, area);
+                        let lifted = crate::press::lifted(&label_resp);
+                        if lifted {
+                            egui::Popup::close_all(ui.ctx());
+                        }
+                        if lifted || (label_resp.drag_started() && !swiped) {
                             app.tab_drag = Some(i);
                             activate = Some(i);
                         }
@@ -1501,12 +2078,15 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     });
 
+    // Vor dem Umsortieren: Danach steht an dieser Stelle schon ein anderer Tab.
+    if let Some(i) = activate {
+        app.activate(i);
+    }
     // Umsortieren: gezogenen Tab an die Stelle des Tabs unter dem Zeiger setzen.
     if let Some(from) = app.tab_drag {
         if ui.input(|i| i.pointer.any_down()) {
             if let Some(p) = pointer
-                && let Some(&(to, _)) = rects.iter().find(|(_, r)| r.x_range().contains(p.x))
-                && to != from
+                && let Some(to) = tab_drop(&rects, from, p.x)
             {
                 app.move_tab(from, to);
                 app.tab_drag = Some(to);
@@ -1517,12 +2097,15 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 
     if library {
-        app.open_library();
+        match app.note_behind_library() {
+            Some(i) => app.activate(i),
+            None => app.open_library(),
+        }
     }
-    if let Some(i) = activate {
-        app.activate(i);
-    }
-    if let Some(i) = close {
+    // Von hinten, damit die übrigen Stellen gültig bleiben. Fragt ein Entwurf nach,
+    // bleiben weitere Entwürfe offen: Es gibt immer nur eine Rückfrage.
+    close.sort_unstable();
+    for i in close.into_iter().rev() {
         app.close_tab(i);
     }
     if let Some(i) = float {
@@ -1534,8 +2117,22 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Stelle, an die der gezogene Tab `from` rückt. Erst wenn er dort auch unter dem
+/// Zeiger liegt, sonst sprängen ein schmaler und ein breiter Tab hin und her.
+fn tab_drop(tabs: &[(usize, egui::Rect)], from: usize, x: f32) -> Option<usize> {
+    let width = tabs.iter().find(|(i, _)| *i == from)?.1.width();
+    let (to, over) = tabs.iter().find(|(_, r)| r.x_range().contains(x))?;
+    let reached = match to.cmp(&from) {
+        std::cmp::Ordering::Less => x <= over.left() + width,
+        std::cmp::Ordering::Equal => false,
+        std::cmp::Ordering::Greater => x >= over.right() - width,
+    };
+    reached.then_some(*to)
+}
+
 /// Meldung unten in der Mitte, verschwindet nach 6 s (Fehler nach 10 s).
 pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
+    app.take_back_button = None;
     let Some((msg, err, at)) = &app.status else {
         return;
     };
@@ -1545,38 +2142,173 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
         return;
     }
     let (msg, err) = (msg.clone(), *err);
-    egui::Area::new(egui::Id::unique("meldung"))
-        .anchor(egui::Align2::CENTER_BOTTOM, Vec2::new(0.0, -18.0))
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("meldung"));
+    let mut offset = app.bottom.offset(18.0);
+    offset.x = crate::app::bottom::beside_menu(ctx, layer);
+    let tapped = egui::Area::new(layer.id)
+        .anchor(egui::Align2::CENTER_BOTTOM, offset)
         .interactable(true)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            let fill = if err {
-                Color32::from_rgb(0xB3, 0x26, 0x1E)
-            } else {
-                Color32::from_rgb(0x2B, 0x2D, 0x33)
-            };
-            let resp = egui::Frame::new()
-                .fill(fill.gamma_multiply(0.94))
-                .corner_radius(10.0)
-                .inner_margin(egui::Margin::symmetric(14, 8))
-                .show(ui, |ui| {
-                    ui.set_max_width(640.0);
-                    ui.add(egui::Label::new(
-                        egui::RichText::new(msg).color(Color32::WHITE),
-                    ));
-                })
-                .response
-                .interact(Sense::click());
-            if resp.clicked() {
-                app.status = None;
-            }
-        });
+        .order(layer.order)
+        .show(ctx, |ui| message(ui, &msg, err, app.take_back_label()))
+        .inner;
+    app.take_back_button = tapped.button;
+    if tapped.take_back {
+        app.take_back();
+    } else if tapped.dismiss {
+        app.status = None;
+    }
     ctx.request_repaint_after(Duration::from_millis(500));
+}
+
+/// Was mit der Meldung passiert ist.
+#[derive(Debug, Default, PartialEq)]
+struct Tapped {
+    /// Fläche des Knopfs „Zurückholen“ oder „Rückgängig“.
+    button: Option<egui::Rect>,
+    take_back: bool,
+    /// Meldung angetippt: Sie verschwindet.
+    dismiss: bool,
+}
+
+/// Inhalt der Meldung: Text und, wenn es etwas zurückzunehmen gibt, ein Knopf.
+fn message(ui: &mut egui::Ui, msg: &str, err: bool, button: Option<&str>) -> Tapped {
+    let fill = if err {
+        Color32::from_rgb(0xB3, 0x26, 0x1E)
+    } else {
+        Color32::from_rgb(0x2B, 0x2D, 0x33)
+    };
+    let mut tapped = Tapped::default();
+    let frame = egui::Frame::new()
+        .fill(fill.gamma_multiply(0.94))
+        .corner_radius(10.0)
+        .inner_margin(egui::Margin::symmetric(14, 8))
+        .show(ui, |ui| {
+            ui.set_max_width(640.0);
+            let text = egui::Label::new(egui::RichText::new(msg).color(Color32::WHITE));
+            let Some(button) = button else {
+                ui.add(text);
+                return;
+            };
+            ui.horizontal(|ui| {
+                tapped.dismiss = ui.add(text.sense(Sense::click())).clicked();
+                ui.add_space(6.0);
+                let label = egui::RichText::new(button).strong().color(Color32::WHITE);
+                let button = ui.add(egui::Button::new(label).fill(Color32::from_white_alpha(38)));
+                tapped.button = Some(button.rect);
+                tapped.take_back = button.clicked();
+            });
+        });
+    // Läge die ganze Fläche über dem Knopf, bekäme sie dessen Klick.
+    if button.is_none() {
+        tapped.dismiss = frame.response.interact(Sense::click()).clicked();
+    }
+    tapped
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_page_range;
+    use super::{OwnColors, parse_page_range, tab_title_width};
+    use ink_core::Rgba;
+
+    #[test]
+    fn every_color_picked_in_the_menu_stays() {
+        let mut settings = crate::settings::Settings::default();
+        let before = settings.favorites.len();
+        let mut own = OwnColors::default();
+        for i in 0..12_u8 {
+            // Ziehen im Farbfeld: viele Zwischenfarben, nur die letzte zählt.
+            for step in 0..30 {
+                own.picked = Some(Rgba::rgb(step, 255, i));
+                own.open = true;
+                assert!(!own.settle(&mut settings));
+            }
+            assert!(own.settle(&mut settings), "Menü zu");
+            assert!(!own.settle(&mut settings), "nur einmal");
+        }
+        assert_eq!(settings.favorites.len(), before + 12);
+        // Eine vorhandene Farbe kommt nicht doppelt dazu.
+        own.picked = Some(Rgba::rgb(29, 255, 3));
+        assert!(!own.settle(&mut settings));
+        assert_eq!(settings.favorites.len(), before + 12);
+    }
+
+    #[test]
+    fn the_button_in_the_message_gets_its_own_click() {
+        let tap = |button: Option<&str>, on_button: bool| {
+            let ctx = egui::Context::default();
+            let (mut seen, mut at) = (super::Tapped::default(), egui::pos2(30.0, 20.0));
+            for n in 0..5 {
+                let press = |pressed| egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                let input = egui::RawInput {
+                    time: Some(f64::from(n) / 60.0),
+                    events: match n {
+                        2 => vec![egui::Event::PointerMoved(at), press(true)],
+                        3 => vec![press(false)],
+                        _ => Vec::new(),
+                    },
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    let now = super::message(ui, "Farbe gelöscht", false, button);
+                    seen.take_back |= now.take_back;
+                    seen.dismiss |= now.dismiss;
+                    seen.button = now.button;
+                });
+                out.textures_delta.clear();
+                if let Some(r) = seen.button.filter(|_| on_button) {
+                    at = r.center();
+                }
+            }
+            (seen.take_back, seen.dismiss)
+        };
+        assert_eq!(tap(Some("Zurückholen"), true), (true, false));
+        assert_eq!(tap(Some("Zurückholen"), false), (false, true));
+        assert_eq!(tap(None, false), (false, true));
+    }
+
+    #[test]
+    fn a_dragged_tab_never_jumps_back_and_forth() {
+        let row = |widths: [f32; 2]| {
+            let mut x = 0.0;
+            let mut tabs = Vec::new();
+            for (i, w) in widths.into_iter().enumerate() {
+                let at = egui::pos2(x, 0.0);
+                tabs.push((i, egui::Rect::from_min_size(at, egui::vec2(w, 40.0))));
+                x += w + 4.0;
+            }
+            tabs
+        };
+        // Schmaler Tab über einen breiten: erst, wenn er danach unter dem Zeiger liegt.
+        let tabs = row([80.0, 200.0]);
+        assert_eq!(super::tab_drop(&tabs, 0, 40.0), None);
+        assert_eq!(super::tab_drop(&tabs, 0, 120.0), None);
+        assert_eq!(super::tab_drop(&tabs, 0, 230.0), Some(1));
+        let swapped = row([200.0, 80.0]);
+        assert_eq!(super::tab_drop(&swapped, 1, 230.0), None);
+        assert_eq!(super::tab_drop(&swapped, 1, 50.0), Some(0));
+        // Ein breiter Tab rückt sofort.
+        assert_eq!(super::tab_drop(&swapped, 0, 210.0), Some(1));
+        // Neben der Leiste passiert nichts.
+        assert_eq!(super::tab_drop(&tabs, 0, 900.0), None);
+    }
+
+    #[test]
+    fn tab_titles_shrink_with_the_number_of_tabs() {
+        // Wenige Tabs: lange Namen bleiben lesbar, sprengen die Leiste aber nicht.
+        assert_eq!(tab_title_width(1300.0, 1), 320.0);
+        assert_eq!(tab_title_width(1300.0, 3), 320.0);
+        // Viele Tabs: alle passen, bis die Titel zu kurz würden.
+        for tabs in 4..=6 {
+            assert!((tab_title_width(1300.0, tabs) + 56.0) * tabs as f32 <= 1300.5);
+        }
+        assert_eq!(tab_title_width(1300.0, 30), 150.0);
+        assert_eq!(tab_title_width(0.0, 0), 150.0);
+    }
 
     #[test]
     fn page_ranges() {

@@ -5,6 +5,7 @@
 //! (wie die Sticker) und wird beim ersten Öffnen des Seiten-Menüs gelesen.
 
 use super::SchreibApp;
+use super::take_back::TakeBack;
 use ink_core::PaperTemplate;
 use ink_core::paper::Margins;
 use serde::{Deserialize, Serialize};
@@ -89,6 +90,13 @@ impl SchreibApp {
         }
     }
 
+    /// Legt eine gelöschte Vorlage an ihre alte Stelle zurück.
+    pub(super) fn restore_paper_preset(&mut self, at: usize, preset: CustomPaper) {
+        let list = self.paper_presets.list.get_or_insert_with(Vec::new);
+        list.insert(at.min(list.len()), preset);
+        self.store_paper_presets();
+    }
+
     fn store_paper_presets(&mut self) {
         let Some(root) = self.library_root() else {
             self.set_status("Kein Speicherordner für Vorlagen", true);
@@ -115,7 +123,7 @@ impl SchreibApp {
                     ui.label("Abstand");
                     let mut mm = tpl.spacing_mm;
                     let r = ui.add(
-                        egui::DragValue::new(&mut mm)
+                        crate::theme::number(&mut mm)
                             .range(SPACING_MM)
                             .speed(0.05)
                             .max_decimals(2)
@@ -153,7 +161,7 @@ impl SchreibApp {
                             ui.label(label);
                             edited |= ui
                                 .add(
-                                    egui::DragValue::new(v)
+                                    crate::theme::number(v)
                                         .range(0.0..=Margins::MAX_MM)
                                         .speed(0.2)
                                         .max_decimals(1)
@@ -178,23 +186,24 @@ impl SchreibApp {
             let mut remove = None;
             for (i, p) in list.iter().enumerate() {
                 let label = if self.paper_presets.editing {
-                    format!("✕ {}", p.name)
+                    format!("× {}", p.name)
                 } else {
                     p.name.clone()
                 };
                 let r = ui
                     .selectable_label(&p.template == tpl, label)
                     .on_hover_text(format!(
-                        "{} · {} mm",
+                        "{} · {} mm – lange drücken löscht",
                         p.template.kind.label(),
                         p.template.spacing_mm
                     ));
-                if r.clicked() {
-                    if self.paper_presets.editing {
-                        remove = Some(i);
-                    } else {
-                        change = Some(Change::Apply(p.template.clone()));
-                    }
+                let tap = r.clicked();
+                if crate::press::held_in(&r, crate::toolbar::REMOVE)
+                    || (tap && self.paper_presets.editing)
+                {
+                    remove = Some(i);
+                } else if tap {
+                    change = Some(Change::Apply(p.template.clone()));
                 }
             }
             if !list.is_empty()
@@ -205,17 +214,23 @@ impl SchreibApp {
                 self.paper_presets.editing = !self.paper_presets.editing;
             }
             if let Some(i) = remove {
-                if let Some(l) = self.paper_presets.list.as_mut()
-                    && i < l.len()
-                {
-                    l.remove(i);
-                }
+                let gone = self
+                    .paper_presets
+                    .list
+                    .as_mut()
+                    .filter(|l| i < l.len())
+                    .map(|l| l.remove(i));
                 self.store_paper_presets();
+                if let Some(p) = gone {
+                    let msg = format!("Vorlage „{}“ gelöscht", p.name);
+                    let preset = Box::new(p);
+                    self.set_status_with(msg, TakeBack::Paper { at: i, preset });
+                }
             }
         });
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.paper_presets.name_buf)
+                crate::theme::text_field(&mut self.paper_presets.name_buf)
                     .id_salt("vorlagenname")
                     .hint_text("Name der Vorlage")
                     .desired_width(170.0),

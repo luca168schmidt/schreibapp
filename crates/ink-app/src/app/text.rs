@@ -167,6 +167,20 @@ fn paint_tape(painter: &egui::Painter, pts: &[Pos2], fill: Color32, open: bool, 
     ));
 }
 
+/// Holt den Tastaturfokus, solange `wanted` gesetzt ist.
+///
+/// Der Tipp, der das Feld öffnet, landet auf der Schreibfläche. Beim Loslassen
+/// zählt er für egui als Klick neben das Feld und nähme ihm den Fokus wieder;
+/// das Feld verschwände sofort. Deshalb gilt der Wunsch, bis der Klick vorbei ist.
+fn hold_focus(field: &egui::Response, wanted: &mut bool) {
+    if *wanted {
+        field.request_focus();
+        *wanted = field
+            .ctx
+            .input(|i| i.pointer.any_down() || i.pointer.any_released());
+    }
+}
+
 /// Zeilen, wie egui den Text bei `width` umbricht.
 fn wrap_lines(ctx: &egui::Context, text: &str, font_size: f32, width: f32) -> Vec<String> {
     let galley = ctx.fonts_mut(|f| {
@@ -182,6 +196,33 @@ fn wrap_lines(ctx: &egui::Context, text: &str, font_size: f32, width: f32) -> Ve
         .iter()
         .map(|r| r.glyphs.iter().map(|g| g.chr).collect::<String>())
         .collect()
+}
+
+impl TextEditing {
+    /// Vorhandenes Textfeld weiterschreiben.
+    fn of(page: usize, t: TextItem) -> Self {
+        Self {
+            page,
+            buffer: t.text.clone(),
+            font_size: t.font_size,
+            color: t.color,
+            width: t.width,
+            placement: t.placement,
+            lines: t.lines.clone(),
+            existing: Some(t),
+            focus: true,
+        }
+    }
+}
+
+/// Oberstes Textfeld an dieser Stelle der Seite (Klebeband zählt nicht).
+fn text_under(page: &ink_core::document::Page, pt: Point) -> Option<TextItem> {
+    page.visible_items()
+        .filter_map(|it| match it {
+            Item::Text(t) if !t.tape && t.contains(pt) => Some(t.clone()),
+            _ => None,
+        })
+        .last()
 }
 
 impl SchreibApp {
@@ -208,6 +249,29 @@ impl SchreibApp {
             existing: Some(t),
             focus: true,
         });
+    }
+
+    /// Doppeltipp mit dem Finger: Liegt dort ein Textfeld, geht es zum Bearbeiten
+    /// auf, ohne vorher das Text-Werkzeug zu wählen.
+    pub(super) fn edit_text_at(&mut self, canvas: Rect, slots: &[PageSlot], at: Pos2) -> bool {
+        let Some((page_idx, pt)) = self.tab.camera.hit_page(canvas, slots, at) else {
+            return false;
+        };
+        let Some(t) = self
+            .tab
+            .doc
+            .pages
+            .get(page_idx)
+            .and_then(|page| text_under(page, pt))
+        else {
+            return false;
+        };
+        self.commit_stroke();
+        self.end_erase();
+        self.commit_text();
+        self.tab.selection = None;
+        self.text_edit = Some(TextEditing::of(page_idx, t));
+        true
     }
 
     /// Tippen mit dem Text-Werkzeug: vorhandenes Feld bearbeiten oder neues anlegen.
@@ -242,26 +306,10 @@ impl SchreibApp {
         let Some(page) = self.tab.doc.pages.get(page_idx) else {
             return;
         };
-        let hit = page
-            .visible_items()
-            .filter_map(|it| match it {
-                Item::Text(t) if !t.tape && t.contains(pt) => Some(t.clone()),
-                _ => None,
-            })
-            .last();
+        let hit = text_under(page, pt);
         let (pw, _) = page.size.dimensions();
         self.text_edit = Some(match hit {
-            Some(t) => TextEditing {
-                page: page_idx,
-                buffer: t.text.clone(),
-                font_size: t.font_size,
-                color: t.color,
-                width: t.width,
-                placement: t.placement,
-                lines: t.lines.clone(),
-                existing: Some(t),
-                focus: true,
-            },
+            Some(t) => TextEditing::of(page_idx, t),
             None => {
                 let size = self.settings.text_size;
                 let width = DEFAULT_WIDTH.min(pw - pt.x - 12.0).max(60.0);
@@ -418,6 +466,10 @@ impl SchreibApp {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // Zeilenabstand wie in der Anzeige (Ubuntu-Zeilen sind niedriger).
                 ui.style_mut().spacing.interact_size.y = 0.0;
+                // Das Feld liegt auf dem Papier: Schreibmarke und Hinweis in der
+                // Textfarbe statt in den Farben der (dunklen) Oberfläche.
+                ui.visuals_mut().text_cursor.stroke.color = color;
+                ui.visuals_mut().weak_text_color = Some(color.gamma_multiply(0.5));
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
                     let mut job = egui::text::LayoutJob::simple(
                         buf.as_str().to_owned(),
@@ -439,7 +491,7 @@ impl SchreibApp {
                         .frame(egui::Frame::NONE)
                         .margin(egui::Margin::ZERO)
                         .layouter(&mut layouter)
-                        .hint_text("Text eingeben …"),
+                        .hint_text(egui::RichText::new("Text eingeben …").font(font.clone())),
                 );
                 let r = resp.rect.expand(4.0);
                 ui.painter().rect_stroke(
@@ -448,17 +500,69 @@ impl SchreibApp {
                     egui::Stroke::new(1.4, accent),
                     egui::StrokeKind::Outside,
                 );
-                if e.focus {
-                    resp.request_focus();
-                    e.focus = false;
-                }
+                hold_focus(&resp, &mut e.focus);
                 resp
             });
         let resp = area.inner;
         e.lines = wrap_lines(ctx, &e.buffer, e.font_size, e.width);
         // Esc oder Klick daneben (Maus) beendet die Bearbeitung.
-        if resp.lost_focus() {
+        if resp.lost_focus() && !e.focus {
             self.commit_text();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tippen auf die Fläche öffnet ein Feld, und es bleibt nach dem Loslassen
+    /// bereit zum Schreiben.
+    #[test]
+    fn a_field_opened_by_a_click_keeps_the_focus() {
+        let ctx = egui::Context::default();
+        let at = Pos2::new(200.0, 200.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frames = [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![],
+            vec![button(false)],
+            vec![],
+            vec![],
+        ];
+        let (mut open, mut wanted, mut text) = (false, false, String::new());
+        let mut focused = Vec::new();
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let canvas = ui.max_rect();
+                ui.allocate_rect(canvas, egui::Sense::click_and_drag());
+                if ui.input(|i| i.pointer.any_pressed()) {
+                    (open, wanted) = (true, true);
+                }
+                if open {
+                    egui::Area::new(egui::Id::unique("probe"))
+                        .fixed_pos(at - vec2(5.0, 5.0))
+                        .show(ui.ctx(), |ui| {
+                            let field = ui.text_edit_singleline(&mut text);
+                            hold_focus(&field, &mut wanted);
+                            focused.push(field.has_focus());
+                        });
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert!(!wanted, "der Wunsch gilt nur bis zum Ende des Klicks");
+        assert!(focused.iter().all(|f| *f), "{focused:?}");
     }
 }

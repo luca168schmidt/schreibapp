@@ -17,7 +17,8 @@ use crate::id::ItemId;
 use crate::stroke::Stroke;
 use crate::tessellate::{self, LayeredMesh, TessOptions};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 /// Zielgröße eines Blocks in Strichen.
 pub const CHUNK_SIZE: usize = 32;
@@ -80,14 +81,16 @@ impl ChunkedMesh {
         let mut stats = SyncStats::default();
         let Some(groups) = self.assign(strokes) else {
             // Neuaufbau (erster Aufruf oder Reihenfolge nicht mehr blockweise zusammenhängend).
-            self.chunks = strokes
+            let slots = strokes
                 .chunks(CHUNK_SIZE)
-                .map(|group| build_chunk(None, group, counter, &mut stats))
+                .map(|group| Slot::Build(None, group.to_vec()))
                 .collect();
+            self.chunks = finish_slots(slots, counter, &mut stats);
             return stats;
         };
 
         let old = std::mem::take(&mut self.chunks);
+        let mut slots: Vec<Slot<'_>> = Vec::with_capacity(old.len());
         for (chunk, group) in old.into_iter().zip(groups) {
             if group.is_empty() {
                 continue;
@@ -95,13 +98,12 @@ impl ChunkedMesh {
             let unchanged = chunk.ids.len() == group.len()
                 && chunk.ids.iter().zip(&group).all(|(id, s)| *id == s.id);
             if unchanged {
-                self.chunks.push(chunk);
+                slots.push(Slot::Ready(chunk));
                 continue;
             }
             if group.len() > CHUNK_MAX {
                 for part in group.chunks(CHUNK_SIZE) {
-                    self.chunks
-                        .push(build_chunk(None, part, counter, &mut stats));
+                    slots.push(Slot::Build(None, part.to_vec()));
                 }
                 continue;
             }
@@ -118,12 +120,12 @@ impl ChunkedMesh {
                 stats.tessellated += tail.len();
                 count(&mut stats, &chunk.mesh);
                 chunk.revision = counter.next();
-                self.chunks.push(chunk);
+                slots.push(Slot::Ready(chunk));
                 continue;
             }
-            self.chunks
-                .push(build_chunk(Some(chunk.key), &group, counter, &mut stats));
+            slots.push(Slot::Build(Some(chunk.key), group));
         }
+        self.chunks = finish_slots(slots, counter, &mut stats);
         stats
     }
 
@@ -160,24 +162,90 @@ fn count(stats: &mut SyncStats, mesh: &LayeredMesh) {
     stats.rebuilt_vertices += mesh.ink.positions.len() + mesh.highlight.positions.len();
 }
 
-fn build_chunk(
-    key: Option<u64>,
-    strokes: &[&Stroke],
+/// Block beim Abgleich: übernommen oder neu zu bauen (Schlüssel, Striche).
+enum Slot<'a> {
+    Ready(MeshChunk),
+    Build(Option<u64>, Vec<&'a Stroke>),
+}
+
+/// Baut die offenen Blöcke und setzt alle in der alten Reihenfolge zusammen.
+fn finish_slots(
+    slots: Vec<Slot<'_>>,
     counter: &mut Counter,
     stats: &mut SyncStats,
-) -> MeshChunk {
+) -> Vec<MeshChunk> {
+    let jobs: Vec<&[&Stroke]> = slots
+        .iter()
+        .filter_map(|s| match s {
+            Slot::Build(_, strokes) => Some(strokes.as_slice()),
+            Slot::Ready(_) => None,
+        })
+        .collect();
+    let mut meshes = build_meshes(&jobs).into_iter();
+    slots
+        .into_iter()
+        .filter_map(|slot| match slot {
+            Slot::Ready(chunk) => Some(chunk),
+            Slot::Build(key, strokes) => {
+                let mesh = meshes.next()?;
+                stats.tessellated += strokes.len();
+                count(stats, &mesh);
+                Some(MeshChunk {
+                    key: key.unwrap_or_else(|| counter.next()),
+                    revision: counter.next(),
+                    mesh: Arc::new(mesh),
+                    ids: strokes.iter().map(|s| s.id).collect(),
+                })
+            }
+        })
+        .collect()
+}
+
+fn build_mesh(strokes: &[&Stroke]) -> LayeredMesh {
     let mut mesh = LayeredMesh::default();
     for s in strokes {
         tessellate::tessellate_stroke(&mut mesh, s, TessOptions::default());
     }
-    stats.tessellated += strokes.len();
-    count(stats, &mesh);
-    MeshChunk {
-        key: key.unwrap_or_else(|| counter.next()),
-        revision: counter.next(),
-        mesh: Arc::new(mesh),
-        ids: strokes.iter().map(|s| s.id).collect(),
+    mesh
+}
+
+/// Ab so vielen Blöcken lohnen sich mehrere Threads (Starten kostet auch Zeit).
+const PARALLEL_FROM: usize = 4;
+const MAX_THREADS: usize = 6;
+
+/// Netze mehrerer Blöcke, Reihenfolge wie `jobs`. Viele auf einmal (Seite zum
+/// ersten Mal zeigen, große Auswahl ziehen) werden auf Threads verteilt; beim
+/// Schreiben und Radieren ändern sich nur ein, zwei Blöcke, das bleibt hier.
+fn build_meshes(jobs: &[&[&Stroke]]) -> Vec<LayeredMesh> {
+    static CORES: OnceLock<usize> = OnceLock::new();
+    let cores = *CORES.get_or_init(|| {
+        std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+    });
+    let threads = cores.min(MAX_THREADS).min(jobs.len());
+    if jobs.len() < PARALLEL_FROM || threads < 2 {
+        return jobs.iter().map(|j| build_mesh(j)).collect();
     }
+    let next = AtomicUsize::new(0);
+    let done: Vec<OnceLock<LayeredMesh>> = jobs.iter().map(|_| OnceLock::new()).collect();
+    let work = || {
+        while let Some((job, slot)) = {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            jobs.get(i).zip(done.get(i))
+        } {
+            let _ = slot.set(build_mesh(job));
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..threads {
+            // Startet ein Thread nicht, übernehmen die übrigen seine Blöcke.
+            let _ = std::thread::Builder::new().spawn_scoped(s, work);
+        }
+        work();
+    });
+    done.into_iter()
+        .zip(jobs)
+        .map(|(slot, job)| slot.into_inner().unwrap_or_else(|| build_mesh(job)))
+        .collect()
 }
 
 #[cfg(test)]

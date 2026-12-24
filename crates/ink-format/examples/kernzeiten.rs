@@ -33,13 +33,21 @@ fn main() {
     println!("Dokument: {} Seiten, {strokes} Striche", doc.pages.len());
     let page = &doc.pages[0];
 
-    ms("Dokument klonen (Autosave-Vorbereitung)", 10, || doc.clone());
+    ms("Dokument klonen (Autosave-Vorbereitung)", 10, || {
+        doc.clone()
+    });
     ms("Seite tief kopieren", 50, || ink_core::Page::clone(page));
     let copy = doc.clone();
     ms("Alle Seiten vergleichen (unverändert)", 10, || {
-        doc.pages.iter().zip(&copy.pages).filter(|(a, b)| a == b).count()
+        doc.pages
+            .iter()
+            .zip(&copy.pages)
+            .filter(|(a, b)| a == b)
+            .count()
     });
-    ms(".snote serialisieren", 3, || ink_format::to_bytes(&doc, None).ok());
+    ms(".snote serialisieren", 3, || {
+        ink_format::to_bytes(&doc, None).ok()
+    });
 
     let lasso = vec![
         Point::new(0.0, 0.0),
@@ -62,6 +70,34 @@ fn main() {
     ms("Verschieben (transform_items)", 50, || {
         selection::transform_items(page, &ids, &t)
     });
+    // Auswahl ziehen, wie die App es tut: je Stiftpunkt alle Elemente abbilden,
+    // je Frame einmal das Netz abgleichen (alle Elemente haben neue IDs).
+    let drag = |n: usize| -> Vec<Item> {
+        items
+            .iter()
+            .take(n)
+            .map(|i| i.transformed(&t).with_new_id())
+            .collect()
+    };
+    for n in [50, 400] {
+        ms(
+            &format!("Ziehen, {n} Striche: abbilden je Stiftpunkt"),
+            50,
+            || drag(n),
+        );
+        let rest: Vec<&Stroke> = items.iter().skip(n).filter_map(Item::as_stroke).collect();
+        let mut mesh = ChunkedMesh::default();
+        let mut counter = Counter::default();
+        ms(&format!("Ziehen, {n} Striche: Netz je Frame"), 50, || {
+            let moved = drag(n);
+            let all: Vec<&Stroke> = moved
+                .iter()
+                .filter_map(Item::as_stroke)
+                .chain(rest.iter().copied())
+                .collect();
+            mesh.sync(&all, &mut counter)
+        });
+    }
     ms("Radieren entlang 40 pt", 50, || {
         ink_core::edit::erase_items_along(
             &page.layers[0].items,
@@ -80,14 +116,20 @@ fn main() {
     let mut m = ChunkedMesh::default();
     let mut c = Counter::default();
     m.sync(&s, &mut c);
-    ms("Seiten-Mesh abgleichen ohne Änderung", 100, || m.sync(&s, &mut c));
-    ms("Alle Elemente aller Seiten durchlaufen (pro Frame?)", 100, || {
-        doc.pages
-            .iter()
-            .flat_map(|p| p.visible_items())
-            .filter(|i| matches!(i, Item::Text(_)))
-            .count()
+    ms("Seiten-Mesh abgleichen ohne Änderung", 100, || {
+        m.sync(&s, &mut c)
     });
+    ms(
+        "Alle Elemente aller Seiten durchlaufen (pro Frame?)",
+        100,
+        || {
+            doc.pages
+                .iter()
+                .flat_map(|p| p.visible_items())
+                .filter(|i| matches!(i, Item::Text(_)))
+                .count()
+        },
+    );
     let gesture: Vec<Point> = (0..40)
         .map(|i| Point::new(100.0 + (i % 2) as f32 * 40.0, 90.0 + i as f32 * 0.5))
         .collect();

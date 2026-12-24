@@ -2,7 +2,7 @@
 
 use crate::app::SchreibApp;
 use crate::toolbar::{swatch, to_color32};
-use egui::{Painter, PopupCloseBehavior, Pos2, Rect, Sense, Vec2};
+use egui::{Painter, Pos2, Rect, Sense, Vec2};
 use ink_core::document::PageMark;
 use ink_core::pages;
 use ink_core::paper::{PaperKind, PaperMark, PaperTemplate};
@@ -171,10 +171,11 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
                     let n = sel.len();
                     app.apply(tx, "Seiten löschen");
                     app.tab.page_selection.clear();
-                    app.set_status(
-                        format!("{n} Seite(n) gelöscht (Rückgängig mit Strg+Z)"),
-                        false,
-                    );
+                    app.set_status_undo(if n == 1 {
+                        "1 Seite gelöscht".to_owned()
+                    } else {
+                        format!("{n} Seiten gelöscht")
+                    });
                 }
                 None => app.set_status("Mindestens eine Seite muss bleiben", true),
             }
@@ -193,7 +194,7 @@ pub(crate) fn run(app: &mut SchreibApp, action: PageAction) {
         PageAction::Delete(i) => match pages::delete_at(&app.tab.doc, i) {
             Some(tx) => {
                 app.apply(tx, "Seite löschen");
-                app.set_status("Seite gelöscht (Rückgängig mit Strg+Z)", false);
+                app.set_status_undo("Seite gelöscht");
             }
             None => app.set_status("Die letzte Seite kann nicht gelöscht werden", true),
         },
@@ -228,10 +229,15 @@ fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
     }
 }
 
-/// Seitenleiste: Miniaturen aller Seiten. Klick springt zur Seite, Ziehen
-/// sortiert um, Rechtsklick öffnet das Kontextmenü.
+/// Seitenleiste: Miniaturen aller Seiten. Antippen springt zur Seite. Mit der
+/// Maus sortiert Ziehen um und die rechte Taste öffnet das Menü. Finger und Stift
+/// wischen zum Scrollen, langes Drücken öffnet das Menü, Weiterziehen sortiert um.
 pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action: Option<PageAction> = None;
+    // Die Leiste ist schmal: Mit den üblichen Abständen ragten „Anmerkungen“,
+    // „Exportieren“ und der Seitenfilter über den Rand hinaus.
+    ui.spacing_mut().button_padding.x = 6.0;
+    ui.spacing_mut().item_spacing.x = 4.0;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.strong("Seiten");
@@ -280,7 +286,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .into_iter()
             .map(|e| (e.page, e.title.to_owned(), e.color))
             .collect();
-        ui.menu_button(egui::RichText::new("Inhalt").small(), |ui| {
+        crate::menu_ui::menu_button(ui, egui::RichText::new("Inhalt").small(), |ui| {
             if toc.is_empty() {
                 ui.weak("Noch keine Lesezeichen.\nTitel im Seitenmenü vergeben.");
             }
@@ -296,12 +302,12 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 });
             }
         })
-        .response
         .on_hover_text("Inhaltsverzeichnis (Seiten mit Titel)");
         let current = app.page_filter.map_or("Alle Seiten", PageMark::label);
         egui::ComboBox::from_id_salt("seitenfilter")
             .selected_text(egui::RichText::new(current).small())
-            .width(ui.available_width() - 8.0)
+            .width(ui.available_width())
+            .truncate()
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut app.page_filter, None, "Alle Seiten");
                 for m in PageMark::ALL {
@@ -312,9 +318,14 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             .on_hover_text("Nur markierte Seiten zeigen");
     });
     let selected = app.tab.page_selection.len();
-    if selected > 0 {
+    // Im Auswahlmodus steht die Leiste von Anfang an da. Erschiene sie erst mit der
+    // ersten Seite, rutschten die Seiten unter dem Finger weg.
+    if selected > 0 || app.select_mode {
         ui.label(format!("{selected} ausgewählt"));
         ui.horizontal_wrapped(|ui| {
+            if selected == 0 {
+                ui.disable();
+            }
             if ui.small_button("Duplizieren").clicked() {
                 action = Some(PageAction::DuplicateSelection);
             }
@@ -337,9 +348,16 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     ui.separator();
     let frame_nr = ui.ctx().cumulative_pass_nr();
     let n = app.tab.doc.pages.len();
+    let salt = "seitenleiste";
+    let area = crate::press::scroll_area_id(ui, salt);
     egui::ScrollArea::vertical()
+        .id_salt(salt)
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            let dragged = egui::DragAndDrop::payload::<usize>(ui.ctx()).map(|p| *p);
+            if dragged.is_some() {
+                crate::press::scroll_at_edges(ui);
+            }
             for i in 0..n {
                 let Some(page) = app.tab.doc.pages.get(i) else {
                     break;
@@ -474,9 +492,17 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             mark,
                         );
                     }
+                    if dragged == Some(i) {
+                        // Diese Seite ist gerade „in der Hand“.
+                        painter.rect_filled(rect, 1.0, ui.visuals().panel_fill.gamma_multiply(0.6));
+                    }
                     // Ablagemarke beim Umsortieren per Ziehen.
                     if resp.dnd_hover_payload::<usize>().is_some() {
-                        let y = rect.min.y - 3.0;
+                        let y = if drop_slot(i, rect, ui.ctx().pointer_latest_pos()) > i {
+                            outer.max.y - 1.0
+                        } else {
+                            rect.min.y - 3.0
+                        };
                         painter.line_segment(
                             [Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, y)],
                             egui::Stroke::new(3.0, ui.visuals().selection.bg_fill),
@@ -502,12 +528,16 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         ui.visuals().text_color(),
                     );
                 }
-                resp.dnd_set_drag_payload(i);
+                if !crate::press::swipe_scrolls(&resp, area) {
+                    resp.dnd_set_drag_payload(i);
+                }
+                if crate::press::lifted(&resp) {
+                    egui::Popup::close_all(ui.ctx());
+                    egui::DragAndDrop::set_payload(ui.ctx(), i);
+                }
                 if let Some(from) = resp.dnd_release_payload::<usize>() {
-                    let from = *from;
-                    // Vor dieser Seite ablegen.
-                    let to = if from < i { i - 1 } else { i };
-                    action = Some(PageAction::Move { from, to });
+                    let slot = drop_slot(i, rect, ui.ctx().pointer_latest_pos());
+                    action = move_into_slot(*from, slot);
                 } else if resp.clicked() {
                     let mods = ui.input(|inp| inp.modifiers);
                     action = Some(if mods.shift {
@@ -526,7 +556,7 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         PageAction::Show(i)
                     });
                 }
-                resp.context_menu(|ui| {
+                crate::menu_ui::context_menu(&resp, |ui| {
                     if ui.button("Neue Seite davor").clicked() {
                         action = Some(PageAction::InsertAt(i));
                     }
@@ -591,15 +621,24 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             let (_, end) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 40.0), Sense::hover());
             if let Some(from) = end.dnd_release_payload::<usize>() {
-                action = Some(PageAction::Move {
-                    from: *from,
-                    to: n.saturating_sub(1),
-                });
+                action = move_into_slot(*from, n);
             }
         });
     if let Some(a) = action {
         run(app, a);
     }
+}
+
+/// Lücke, in die eine gezogene Seite fällt: über der oberen Hälfte der Miniatur
+/// vor Seite `i`, über der unteren dahinter.
+fn drop_slot(i: usize, thumb: Rect, pointer: Option<Pos2>) -> usize {
+    i + usize::from(pointer.is_some_and(|p| p.y > thumb.center().y))
+}
+
+/// Seite `from` in die Lücke vor Seite `slot` schieben; `None`, wenn sie dort schon liegt.
+fn move_into_slot(from: usize, slot: usize) -> Option<PageAction> {
+    let to = if from < slot { slot - 1 } else { slot };
+    (to != from).then_some(PageAction::Move { from, to })
 }
 
 /// Seiten, auf die das Seiten-Menü wirkt: alle, die Auswahl oder die aktuelle Seite.
@@ -688,281 +727,272 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action: Option<PageAction> = None;
     let button = crate::theme::icon_button(ui, crate::theme::Icon::Page, false)
         .on_hover_text("Seite: Vorlage, Format, Farben");
-    let shown = egui::Popup::menu(&button)
-        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| {
-            ui.set_min_width(300.0);
-
-            let selected = app.tab.page_selection.len();
-            if selected > 0 {
-                ui.label(format!("Auswahl: {selected} Seite(n)"));
-            } else {
-                if !app.title_editing {
-                    app.title_buf.clone_from(&page_title);
+    let shown = crate::menu_ui::popover(&button, 300.0, |ui| {
+        let selected = app.tab.page_selection.len();
+        if selected > 0 {
+            ui.label(format!("Auswahl: {selected} Seite(n)"));
+        } else {
+            if !app.title_editing {
+                app.title_buf.clone_from(&page_title);
+            }
+            ui.horizontal(|ui| {
+                ui.label(format!("Seite {} von {n}", cur + 1));
+                let r = ui.add(
+                    crate::theme::text_field(&mut app.title_buf)
+                        .id_salt("seitentitel")
+                        .hint_text("Titel (Inhaltsverzeichnis)")
+                        .desired_width(180.0),
+                );
+                app.title_editing = r.has_focus();
+                if r.lost_focus() && app.title_buf.trim() != page_title {
+                    action = Some(PageAction::SetTitle(cur, app.title_buf.clone()));
                 }
+            });
+            // Farbe des Lesezeichens (nur mit Titel).
+            if !page_title.is_empty() {
                 ui.horizontal(|ui| {
-                    ui.label(format!("Seite {} von {n}", cur + 1));
-                    let r = ui.add(
-                        egui::TextEdit::singleline(&mut app.title_buf)
-                            .id_salt("seitentitel")
-                            .hint_text("Titel (Inhaltsverzeichnis)")
-                            .desired_width(180.0),
-                    );
-                    app.title_editing = r.has_focus();
-                    if r.lost_focus() && app.title_buf.trim() != page_title {
-                        action = Some(PageAction::SetTitle(cur, app.title_buf.clone()));
+                    ui.label("Lesezeichen");
+                    let current = bookmark_color.unwrap_or(pages::BOOKMARK_COLORS[0].1);
+                    for (name, c) in pages::BOOKMARK_COLORS {
+                        if swatch(ui, c, c == current, 18.0)
+                            .on_hover_text(name)
+                            .clicked()
+                        {
+                            // Standardfarbe nicht eigens speichern.
+                            let pick = (c != pages::BOOKMARK_COLORS[0].1).then_some(c);
+                            action = Some(PageAction::SetBookmarkColor(cur, pick));
+                        }
                     }
                 });
-                // Farbe des Lesezeichens (nur mit Titel).
-                if !page_title.is_empty() {
-                    ui.horizontal(|ui| {
-                        ui.label("Lesezeichen");
-                        let current = bookmark_color.unwrap_or(pages::BOOKMARK_COLORS[0].1);
-                        for (name, c) in pages::BOOKMARK_COLORS {
-                            if swatch(ui, c, c == current, 18.0)
-                                .on_hover_text(name)
-                                .clicked()
-                            {
-                                // Standardfarbe nicht eigens speichern.
-                                let pick = (c != pages::BOOKMARK_COLORS[0].1).then_some(c);
-                                action = Some(PageAction::SetBookmarkColor(cur, pick));
-                            }
-                        }
+            }
+        }
+        ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
+        ui.separator();
+        ui.strong("Markieren");
+        ui.horizontal_wrapped(|ui| {
+            let sel = app.selected_indices();
+            let pages = if sel.is_empty() { vec![cur] } else { sel };
+            let marks = app
+                .tab
+                .doc
+                .pages
+                .get(cur)
+                .map(|p| p.marks.clone())
+                .unwrap_or_default();
+            for m in PageMark::ALL {
+                let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter()
+                    .circle_filled(dot.center(), 5.0, to_color32(m.color()));
+                if ui.selectable_label(marks.contains(&m), m.label()).clicked() {
+                    action = Some(PageAction::ToggleMark {
+                        pages: pages.clone(),
+                        mark: m,
                     });
                 }
             }
-            ui.checkbox(&mut app.apply_to_all, "Änderungen auf alle Seiten anwenden");
-            ui.separator();
-            ui.strong("Markieren");
-            ui.horizontal_wrapped(|ui| {
-                let sel = app.selected_indices();
-                let pages = if sel.is_empty() { vec![cur] } else { sel };
-                let marks = app
-                    .tab
-                    .doc
-                    .pages
-                    .get(cur)
-                    .map(|p| p.marks.clone())
-                    .unwrap_or_default();
-                for m in PageMark::ALL {
-                    let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
-                    ui.painter()
-                        .circle_filled(dot.center(), 5.0, to_color32(m.color()));
-                    if ui.selectable_label(marks.contains(&m), m.label()).clicked() {
-                        action = Some(PageAction::ToggleMark {
-                            pages: pages.clone(),
-                            mark: m,
-                        });
-                    }
-                }
-            });
-            ui.separator();
-            ui.strong("Vorlage");
-            ui.horizontal_wrapped(|ui| {
-                for kind in PaperKind::ALL {
-                    if ui
-                        .selectable_label(tpl.kind == kind, kind.label())
-                        .clicked()
-                    {
-                        set_template(
-                            app,
-                            PaperTemplate {
-                                kind,
-                                spacing_mm: kind.default_spacing_mm(),
-                                ..tpl.clone()
-                            },
-                        );
-                    }
-                }
-            });
-            let choices = spacing_choices(tpl.kind);
-            if !choices.is_empty() {
-                ui.horizontal(|ui| {
-                    ui.label(if tpl.kind == PaperKind::Music {
-                        "Linienabstand"
-                    } else if tpl.kind == PaperKind::Hexagonal {
-                        "Kantenlänge"
-                    } else if tpl.kind == PaperKind::Logarithmic {
-                        "Abstand (Dekade = 10×)"
-                    } else {
-                        "Abstand"
-                    });
-                    for &mm in choices {
-                        let sel = (tpl.spacing_mm - mm).abs() < 0.01;
-                        if ui.selectable_label(sel, format!("{mm} mm")).clicked() {
-                            set_template(
-                                app,
-                                PaperTemplate {
-                                    spacing_mm: mm,
-                                    ..tpl.clone()
-                                },
-                            );
-                        }
-                    }
-                });
-            }
-            ui.horizontal(|ui| {
-                ui.label("Papier");
-                for (name, c) in PAPER_COLORS {
-                    if swatch(ui, c, tpl.paper_color == c, 18.0)
-                        .on_hover_text(name)
-                        .clicked()
-                    {
-                        set_template(
-                            app,
-                            PaperTemplate {
-                                paper_color: c,
-                                ..tpl.clone()
-                            },
-                        );
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Linien");
-                for (name, c) in LINE_COLORS {
-                    if swatch(ui, c, tpl.line_color == c, 18.0)
-                        .on_hover_text(name)
-                        .clicked()
-                    {
-                        set_template(
-                            app,
-                            PaperTemplate {
-                                line_color: c,
-                                ..tpl.clone()
-                            },
-                        );
-                    }
-                }
-            });
-            match app.paper_presets_ui(ui, &tpl) {
-                Some(crate::app::PaperChange::Apply(t)) => set_template(app, t),
-                Some(crate::app::PaperChange::Preview(t)) => {
-                    app.preview_background(&targets(app), &t);
-                }
-                None => {}
-            }
-            ui.collapsing("Eigene Farbe …", |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut app.color_edit_lines, false, "Papier");
-                    ui.selectable_value(&mut app.color_edit_lines, true, "Linien");
-                });
-                let lines = app.color_edit_lines;
-                let current = if lines {
-                    tpl.line_color
-                } else {
-                    tpl.paper_color
-                };
-                let mut c = to_color32(current);
-                if egui::color_picker::color_picker_color32(
-                    ui,
-                    &mut c,
-                    egui::color_picker::Alpha::Opaque,
-                ) {
-                    let picked = Rgba::rgb(c.r(), c.g(), c.b());
-                    let t = if lines {
-                        PaperTemplate {
-                            line_color: picked,
-                            ..tpl.clone()
-                        }
-                    } else {
-                        PaperTemplate {
-                            paper_color: picked,
-                            ..tpl.clone()
-                        }
-                    };
-                    app.preview_background(&targets(app), &t);
-                }
-            });
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.strong("Format");
-                ui.weak(size.describe());
-            });
-            let landscape = size.is_landscape();
-            ui.horizontal(|ui| {
-                for preset in PageSize::presets() {
-                    if ui
-                        .selectable_label(size.matches_preset(preset), preset.label())
-                        .clicked()
-                    {
-                        set_size(app, preset.oriented(landscape));
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Ausrichtung");
-                if ui.selectable_label(!landscape, "Hochformat").clicked() {
-                    set_size(app, size.oriented(false));
-                }
-                if ui.selectable_label(landscape, "Querformat").clicked() {
-                    set_size(app, size.oriented(true));
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Eigenes Maß");
-                let [w, h] = &mut app.custom_size_mm;
-                ui.add(
-                    egui::DragValue::new(w)
-                        .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
-                        .speed(1.0)
-                        .suffix(" mm"),
-                );
-                ui.label("×");
-                ui.add(
-                    egui::DragValue::new(h)
-                        .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
-                        .speed(1.0)
-                        .suffix(" mm"),
-                );
-                if ui.button("Übernehmen").clicked() {
-                    let [w, h] = app.custom_size_mm;
-                    set_size(
-                        app,
-                        PageSize::from_dimensions(
-                            w.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
-                            h.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
-                        ),
-                    );
-                }
-            });
-            ui.separator();
-            if ui.button("Neue Seite danach").clicked() {
-                action = Some(PageAction::InsertAt(cur + 1));
-            }
-            if ui.button("Seite duplizieren").clicked() {
-                action = Some(PageAction::Duplicate(cur));
-            }
-            if ui
-                .button("Seite kopieren")
-                .on_hover_text("Zum Einfügen in ein anderes Dokument")
-                .clicked()
-            {
-                action = Some(PageAction::Copy(cur));
-            }
-            let n_clip = app.page_clipboard.pages.len();
-            if ui
-                .add_enabled(
-                    n_clip > 0,
-                    egui::Button::new(if n_clip > 1 {
-                        format!("{n_clip} kopierte Seiten einfügen")
-                    } else {
-                        "Kopierte Seite einfügen".to_owned()
-                    }),
-                )
-                .clicked()
-            {
-                action = Some(PageAction::Paste(cur + 1));
-            }
-            if ui
-                .add_enabled(n > 1, egui::Button::new("Seite löschen"))
-                .clicked()
-            {
-                action = Some(PageAction::Delete(cur));
-            }
-            ui.separator();
-            app.page_columns_row(ui);
         });
+        ui.separator();
+        ui.strong("Vorlage");
+        ui.horizontal_wrapped(|ui| {
+            for kind in PaperKind::ALL {
+                if ui
+                    .selectable_label(tpl.kind == kind, kind.label())
+                    .clicked()
+                {
+                    set_template(
+                        app,
+                        PaperTemplate {
+                            kind,
+                            spacing_mm: kind.default_spacing_mm(),
+                            ..tpl.clone()
+                        },
+                    );
+                }
+            }
+        });
+        let choices = spacing_choices(tpl.kind);
+        if !choices.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label(if tpl.kind == PaperKind::Music {
+                    "Linienabstand"
+                } else if tpl.kind == PaperKind::Hexagonal {
+                    "Kantenlänge"
+                } else if tpl.kind == PaperKind::Logarithmic {
+                    "Abstand (Dekade = 10×)"
+                } else {
+                    "Abstand"
+                });
+                for &mm in choices {
+                    let sel = (tpl.spacing_mm - mm).abs() < 0.01;
+                    if ui.selectable_label(sel, format!("{mm} mm")).clicked() {
+                        set_template(
+                            app,
+                            PaperTemplate {
+                                spacing_mm: mm,
+                                ..tpl.clone()
+                            },
+                        );
+                    }
+                }
+            });
+        }
+        ui.horizontal(|ui| {
+            ui.label("Papier");
+            for (name, c) in PAPER_COLORS {
+                if swatch(ui, c, tpl.paper_color == c, 18.0)
+                    .on_hover_text(name)
+                    .clicked()
+                {
+                    set_template(
+                        app,
+                        PaperTemplate {
+                            paper_color: c,
+                            ..tpl.clone()
+                        },
+                    );
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Linien");
+            for (name, c) in LINE_COLORS {
+                if swatch(ui, c, tpl.line_color == c, 18.0)
+                    .on_hover_text(name)
+                    .clicked()
+                {
+                    set_template(
+                        app,
+                        PaperTemplate {
+                            line_color: c,
+                            ..tpl.clone()
+                        },
+                    );
+                }
+            }
+        });
+        match app.paper_presets_ui(ui, &tpl) {
+            Some(crate::app::PaperChange::Apply(t)) => set_template(app, t),
+            Some(crate::app::PaperChange::Preview(t)) => {
+                app.preview_background(&targets(app), &t);
+            }
+            None => {}
+        }
+        ui.collapsing("Eigene Farbe …", |ui| {
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut app.color_edit_lines, false, "Papier");
+                ui.selectable_value(&mut app.color_edit_lines, true, "Linien");
+            });
+            let lines = app.color_edit_lines;
+            let current = if lines {
+                tpl.line_color
+            } else {
+                tpl.paper_color
+            };
+            let mut picked = current;
+            if crate::color_ui::color_picker(ui, &mut picked) {
+                let t = if lines {
+                    PaperTemplate {
+                        line_color: picked,
+                        ..tpl.clone()
+                    }
+                } else {
+                    PaperTemplate {
+                        paper_color: picked,
+                        ..tpl.clone()
+                    }
+                };
+                app.preview_background(&targets(app), &t);
+            }
+        });
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("Format");
+            ui.weak(size.describe());
+        });
+        let landscape = size.is_landscape();
+        ui.horizontal(|ui| {
+            for preset in PageSize::presets() {
+                if ui
+                    .selectable_label(size.matches_preset(preset), preset.label())
+                    .clicked()
+                {
+                    set_size(app, preset.oriented(landscape));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Ausrichtung");
+            if ui.selectable_label(!landscape, "Hochformat").clicked() {
+                set_size(app, size.oriented(false));
+            }
+            if ui.selectable_label(landscape, "Querformat").clicked() {
+                set_size(app, size.oriented(true));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Eigenes Maß");
+            let [w, h] = &mut app.custom_size_mm;
+            ui.add(
+                crate::theme::number(w)
+                    .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
+                    .speed(1.0)
+                    .suffix(" mm"),
+            );
+            ui.label("×");
+            ui.add(
+                crate::theme::number(h)
+                    .range(CUSTOM_MM_MIN..=CUSTOM_MM_MAX)
+                    .speed(1.0)
+                    .suffix(" mm"),
+            );
+            if ui.button("Übernehmen").clicked() {
+                let [w, h] = app.custom_size_mm;
+                set_size(
+                    app,
+                    PageSize::from_dimensions(
+                        w.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
+                        h.clamp(CUSTOM_MM_MIN, CUSTOM_MM_MAX) * ink_core::document::PT_PER_MM,
+                    ),
+                );
+            }
+        });
+        ui.separator();
+        if ui.button("Neue Seite danach").clicked() {
+            action = Some(PageAction::InsertAt(cur + 1));
+        }
+        if ui.button("Seite duplizieren").clicked() {
+            action = Some(PageAction::Duplicate(cur));
+        }
+        if ui
+            .button("Seite kopieren")
+            .on_hover_text("Zum Einfügen in ein anderes Dokument")
+            .clicked()
+        {
+            action = Some(PageAction::Copy(cur));
+        }
+        let n_clip = app.page_clipboard.pages.len();
+        if ui
+            .add_enabled(
+                n_clip > 0,
+                egui::Button::new(if n_clip > 1 {
+                    format!("{n_clip} kopierte Seiten einfügen")
+                } else {
+                    "Kopierte Seite einfügen".to_owned()
+                }),
+            )
+            .clicked()
+        {
+            action = Some(PageAction::Paste(cur + 1));
+        }
+        if ui
+            .add_enabled(n > 1, egui::Button::new("Seite löschen"))
+            .clicked()
+        {
+            action = Some(PageAction::Delete(cur));
+        }
+        ui.separator();
+        app.page_columns_row(ui);
+    });
     // Menü während der Titeleingabe geschlossen: Titel trotzdem übernehmen.
     if shown.is_none() && app.title_editing {
         app.title_editing = false;
@@ -989,5 +1019,22 @@ mod tests {
         // Normale Seiten im Hochformat werden weiterhin ganz eingepasst.
         let normal = thumb_scale(w, h * 6.0, false);
         assert!(h * 6.0 * normal <= THUMB_WIDTH * THUMB_MAX_ASPECT + 1e-3);
+    }
+
+    #[test]
+    fn a_dragged_page_lands_in_the_marked_gap() {
+        let thumb = Rect::from_min_size(Pos2::new(0.0, 100.0), Vec2::new(100.0, 140.0));
+        let slot = |y| drop_slot(2, thumb, Some(Pos2::new(50.0, y)));
+        assert_eq!((slot(110.0), slot(230.0)), (2, 3));
+        let to = |from, slot| match move_into_slot(from, slot) {
+            Some(PageAction::Move { from: f, to }) if f == from => Some(to),
+            _ => None,
+        };
+        // Nach unten rückt die Lücke um die entnommene Seite auf.
+        assert_eq!(to(0, 2), Some(1));
+        assert_eq!(to(0, 4), Some(3));
+        assert_eq!(to(3, 1), Some(1));
+        // Direkt vor und hinter sich selbst bleibt sie liegen.
+        assert_eq!((to(2, 2), to(2, 3)), (None, None));
     }
 }

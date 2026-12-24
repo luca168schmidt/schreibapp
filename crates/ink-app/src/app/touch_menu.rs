@@ -23,7 +23,11 @@ use ink_core::{Item, Point, Rgba, StrokePoint};
 /// Einblenden des Menüs (s).
 const MENU_FADE_SECS: f64 = 0.2;
 /// Breite des Menüs.
-const MENU_W: f32 = 248.0;
+const MENU_W: f32 = 304.0;
+/// Beginn des Textes in einer Zeile (hinter dem Symbol).
+const ROW_TEXT_X: f32 = 46.0;
+/// Schriftgröße der Zeilen.
+const ROW_FONT: f32 = 15.0;
 /// Höhe einer Menüzeile (gut mit dem Finger zu treffen).
 const ROW_H: f32 = 44.0;
 /// Abstand des Menüs zur Druckstelle (nicht unter dem Finger).
@@ -32,9 +36,6 @@ const MENU_GAP: f32 = 28.0;
 const SCREEN_MARGIN: f32 = 8.0;
 /// Innenabstand des Menürahmens.
 const MENU_PAD: i8 = 8;
-/// Haltering: Radius am Anfang und am Ende.
-const RING_R0: f32 = 14.0;
-const RING_R1: f32 = 30.0;
 /// Halbe Größe einer eingefügten Form (Punkt, ≈ 3 cm breit).
 const SHAPE_HALF: f32 = 42.0;
 
@@ -236,10 +237,10 @@ fn menu_row(ui: &mut egui::Ui, icon: Option<MenuIcon>, label: &str, enabled: boo
         paint_icon(painter, r, icon, color);
     }
     painter.text(
-        pos2(rect.left() + 46.0, rect.center().y),
+        pos2(rect.left() + ROW_TEXT_X, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(ROW_FONT),
         color,
     );
     enabled && resp.clicked()
@@ -690,28 +691,7 @@ impl SchreibApp {
         let Some((at, progress)) = self.touch.gestures.hold_progress(now) else {
             return;
         };
-        let accent = theme::accent();
-        if !self.settings.animations {
-            painter.circle_stroke(
-                at,
-                RING_R1 * 0.8,
-                Stroke::new(3.0, accent.gamma_multiply(0.7)),
-            );
-            return;
-        }
-        let r = RING_R0 + (RING_R1 - RING_R0) * progress;
-        painter.circle_filled(at, r, accent.gamma_multiply(0.10 * progress));
-        painter.circle_stroke(at, r, Stroke::new(2.0, accent.gamma_multiply(0.25)));
-        // Bogen wächst im Uhrzeigersinn von oben bis zum vollen Kreis.
-        let n = 48;
-        let end = progress * std::f32::consts::TAU;
-        let pts: Vec<Pos2> = (0..=n)
-            .map(|i| {
-                let a = -std::f32::consts::FRAC_PI_2 + end * i as f32 / n as f32;
-                at + vec2(a.cos(), a.sin()) * r
-            })
-            .collect();
-        painter.add(egui::Shape::line(pts, Stroke::new(3.0, accent)));
+        crate::press::paint_ring(painter, at, progress, theme::accent());
     }
 
     /// Das Menü selbst (nach der Fläche gezeichnet, im Vordergrund).
@@ -762,13 +742,11 @@ impl SchreibApp {
                     .inner_margin(egui::Margin::same(MENU_PAD))
                     .show(ui, |ui| {
                         ui.set_width(MENU_W);
-                        egui::ScrollArea::vertical()
-                            .max_height(max_h)
-                            .show(ui, |ui| {
-                                ui.set_width(MENU_W);
-                                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                                picked = self.menu_contents(ui, &mut menu);
-                            });
+                        crate::menu_ui::scroll_up_to(max_h).show(ui, |ui| {
+                            ui.set_width(MENU_W);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                            picked = self.menu_contents(ui, &mut menu);
+                        });
                     });
             });
         let new_rect = area.response.rect;
@@ -1005,27 +983,34 @@ impl SchreibApp {
                 }
             }
             Sub::Colors => {
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    let mut seen: Vec<Rgba> = Vec::new();
-                    for c in self
-                        .settings
-                        .favorites
-                        .iter()
-                        .chain(&self.settings.recent_colors)
-                    {
-                        if seen.contains(c) || seen.len() >= 18 {
-                            continue;
-                        }
-                        seen.push(*c);
-                        let col = Color32::from_rgb(c.r, c.g, c.b);
-                        if theme::color_dot(ui, col, false, 40.0)
-                            .on_hover_text(c.to_string())
-                            .clicked()
+                /// Höhe von sechs Reihen; mehr Farben rollen.
+                const MAX_H: f32 = 240.0;
+                let list = egui::ScrollArea::vertical()
+                    .max_height(MAX_H)
+                    .min_scrolled_height(MAX_H);
+                list.show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                        let mut seen: Vec<Rgba> = Vec::new();
+                        for c in self
+                            .settings
+                            .favorites
+                            .iter()
+                            .chain(&self.settings.recent_colors)
                         {
-                            out = Some(Pick::Color(*c));
+                            if seen.contains(c) {
+                                continue;
+                            }
+                            seen.push(*c);
+                            let col = Color32::from_rgb(c.r, c.g, c.b);
+                            if theme::color_dot(ui, col, false, 40.0)
+                                .on_hover_text(c.to_string())
+                                .clicked()
+                            {
+                                out = Some(Pick::Color(*c));
+                            }
                         }
-                    }
+                    })
                 });
             }
             Sub::Width => {
@@ -1068,7 +1053,7 @@ impl SchreibApp {
                 for m in PageMark::ALL {
                     let on = marks.contains(&m);
                     let label = if on {
-                        format!("✓ {}", m.label())
+                        format!("✔ {}", m.label())
                     } else {
                         m.label().to_owned()
                     };
@@ -1087,7 +1072,7 @@ impl SchreibApp {
                 let cur = page.map(|p| p.background.template().kind);
                 for k in PaperKind::ALL {
                     let label = if cur == Some(k) {
-                        format!("✓ {}", k.label())
+                        format!("✔ {}", k.label())
                     } else {
                         k.label().to_owned()
                     };
@@ -1128,7 +1113,10 @@ impl SchreibApp {
                         }
                         let can_move = self.tab.doc.pages.len() > 1;
                         if ui
-                            .add_enabled(can_move, egui::Button::new("Verschieben"))
+                            .add_enabled(
+                                can_move,
+                                egui::Button::new("Verschieben").min_size(vec2(w, ROW_H)),
+                            )
                             .on_disabled_hover_text("Die letzte Seite kann nur kopiert werden")
                             .clicked()
                         {
@@ -1144,7 +1132,7 @@ impl SchreibApp {
                     "https://… oder Seite 3"
                 };
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut menu.input)
+                    crate::theme::text_field(&mut menu.input)
                         .hint_text(hint)
                         .desired_width(MENU_W),
                 );
@@ -1529,6 +1517,31 @@ fn separator(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kein Eintrag läuft über den rechten Rand des Menüs.
+    #[test]
+    fn every_label_fits_into_the_menu() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let labels: Vec<String> = MenuItem::ALL
+            .iter()
+            .map(|i| i.label().to_owned())
+            .chain(ShapeKind::ALL.iter().map(|k| k.label().to_owned()))
+            .chain(PaperKind::ALL.iter().map(|k| format!("✔ {}", k.label())))
+            .chain(PageMark::ALL.iter().map(|m| format!("✔ {}", m.label())))
+            .chain(["Gruppierung aufheben", "In anderes Dokument"].map(str::to_owned))
+            .collect();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for label in &labels {
+                let font = egui::FontId::proportional(ROW_FONT);
+                let galley =
+                    ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, Color32::BLACK));
+                let end = ROW_TEXT_X + galley.size().x + 8.0;
+                assert!(end <= MENU_W, "„{label}“ braucht {end} Punkte");
+            }
+        });
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn long_press_menu_depends_on_what_is_under_the_finger() {

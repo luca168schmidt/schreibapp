@@ -3,6 +3,7 @@
 //! Rückfragen, wenn Speichern nicht klappt.
 
 use super::SchreibApp;
+use super::loading::OpenAs;
 use crate::docfile::{self, FileKind, SaveError, SaveJob, Stamp};
 use ink_core::Document;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,23 @@ pub(crate) struct SaveProblem {
     key: u64,
     file: PathBuf,
     error: SaveError,
+}
+
+/// Letztes Speichern eines bereits geschlossenen Tabs. Schlägt es fehl, wird
+/// aus dem Auftrag eine Kopie im Speicherordner.
+pub(crate) struct ClosingSave {
+    key: u64,
+    job: SaveJob,
+}
+
+/// Lohnt das Journal nach einer Notfallkopie nicht mehr? Ist die Datei nur
+/// gesperrt, passt es noch und wird beim nächsten Start übernommen. Wurde sie
+/// geändert oder verschoben, ließe es sich nicht mehr anwenden.
+pub(super) const fn journal_useless_after_rescue(e: &SaveError) -> bool {
+    matches!(
+        e,
+        SaveError::Conflict | SaveError::Missing | SaveError::ReadOnly(_)
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -95,6 +113,12 @@ fn key_of(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
+/// Esc in einer Rückfrage: wählt wie überall die harmlose Antwort und wird
+/// verbraucht, damit dahinter nichts weiter darauf reagiert.
+fn escape(ui: &egui::Ui) -> bool {
+    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+}
+
 impl SchreibApp {
     /// Ordner für Entwürfe (neue Dokumente, die noch keinen Ort haben).
     pub(crate) fn drafts_dir(&self) -> PathBuf {
@@ -159,72 +183,80 @@ impl SchreibApp {
                 return;
             }
         }
-        if !self.load_into_tab(path) {
-            crate::filelock::release(path);
-        }
+        self.begin_open(path, OpenAs::Edit);
     }
 
-    /// Lädt die Datei in einen neuen Tab. `false`, wenn das nicht ging.
-    fn load_into_tab(&mut self, path: &Path) -> bool {
+    /// Wie [`Self::open_file`], wartet aber, bis die Datei geladen ist
+    /// (Start der App, Tausch mit dem schwebenden Dokument).
+    pub(crate) fn open_file_now(&mut self, path: &Path) {
+        self.open_file(path);
+        self.settle_openings();
+    }
+
+    /// Zeigt eine geladene Datei; `now` ist ihr Stand beim Laden.
+    pub(super) fn show_loaded(
+        &mut self,
+        path: &Path,
+        how: OpenAs,
+        loaded: docfile::Loaded,
+        now: Option<Stamp>,
+    ) {
+        if how == OpenAs::Float {
+            self.show_float_file(path.to_path_buf(), loaded.doc);
+            return;
+        }
+        // Inzwischen auf anderem Weg geöffnet („Speichern unter“ an diesen Ort).
+        if let Some(i) = self.tab_index_of(path) {
+            self.activate(i);
+            return;
+        }
         let kind = docfile::kind_of(path);
-        match docfile::load(path, None) {
-            Ok(docfile::Loaded {
-                doc,
-                marker,
-                embedded,
-                notes_lost,
-            }) => {
-                let now = docfile::stamp(path);
-                let known = self.settings.file_stamps.get(&key_of(path)).copied();
-                // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
-                // Stand als die Datei: dann vor dem Überschreiben fragen.
-                let changed_outside = kind == FileKind::Pdf
-                    && embedded
-                    && matches!((known, now), (Some(k), Some(n)) if k != n);
-                self.add_tab(doc, path.to_path_buf(), marker);
-                self.tab.disk = if changed_outside { known } else { now };
-                self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
-                self.tab.draft = self.is_draft_path(path);
-                if !self.tab.draft {
-                    self.settings.mark_opened(path);
-                    self.settings_changed();
-                }
-                if notes_lost {
-                    self.set_status(
-                        format!(
-                            "„{}“ wurde von einem anderen Programm neu geschrieben: Die Notizen \
-                             sind sichtbar, lassen sich aber nicht mehr als Striche bearbeiten.",
-                            display_name(path)
-                        ),
-                        true,
-                    );
-                } else if changed_outside {
-                    self.set_status(
-                        format!(
-                            "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
-                             Vor dem Überschreiben fragt die App nach.",
-                            display_name(path)
-                        ),
-                        false,
-                    );
-                } else if self.tab.foreign_pdf {
-                    self.set_status(
-                        "PDF geöffnet – Notizen werden beim Speichern direkt in diese PDF geschrieben",
-                        false,
-                    );
-                }
-                true
-            }
-            Err(e) => {
-                self.set_status(format!("Öffnen fehlgeschlagen: {e}"), true);
-                false
-            }
+        let docfile::Loaded {
+            doc,
+            marker,
+            embedded,
+            notes_lost,
+        } = loaded;
+        let known = self.settings.file_stamps.get(&key_of(path)).copied();
+        // Nur bei PDFs mit eingebetteter Notiz zeigt die App einen älteren
+        // Stand als die Datei: dann vor dem Überschreiben fragen.
+        let changed_outside = kind == FileKind::Pdf
+            && embedded
+            && matches!((known, now), (Some(k), Some(n)) if k != n);
+        self.add_tab(doc, path.to_path_buf(), marker);
+        self.tab.disk = if changed_outside { known } else { now };
+        self.tab.foreign_pdf = kind == FileKind::Pdf && !embedded;
+        self.tab.draft = self.is_draft_path(path);
+        if !self.tab.draft {
+            self.settings.mark_opened(path);
+            self.settings_changed();
         }
-    }
-
-    /// Datei ist anderswo zum Schreiben gesperrt: nur lesen, nie dorthin speichern.
-    fn open_read_only(&mut self, path: &Path) {
-        if self.load_into_tab(path) {
+        if notes_lost {
+            self.set_status(
+                format!(
+                    "„{}“ wurde von einem anderen Programm neu geschrieben: Die Notizen \
+                     sind sichtbar, lassen sich aber nicht mehr als Striche bearbeiten.",
+                    display_name(path)
+                ),
+                true,
+            );
+        } else if changed_outside {
+            self.set_status(
+                format!(
+                    "„{}“ wurde seit dem letzten Speichern in einem anderen Programm geändert. \
+                     Vor dem Überschreiben fragt die App nach.",
+                    display_name(path)
+                ),
+                false,
+            );
+        } else if self.tab.foreign_pdf {
+            self.set_status(
+                "PDF geöffnet – Notizen werden beim Speichern direkt in diese PDF geschrieben",
+                false,
+            );
+        }
+        // Datei ist anderswo zum Schreiben gesperrt: nur lesen, nie dorthin speichern.
+        if how == OpenAs::ReadOnly {
             crate::filelock::release(path);
             self.tab.read_only = true;
             self.set_status(
@@ -272,7 +304,7 @@ impl SchreibApp {
                 if ui.button("Als Kopie öffnen").clicked() {
                     choice = Some(LockChoice::Copy);
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked() || escape(ui) {
                     choice = Some(LockChoice::Cancel);
                 }
             });
@@ -282,7 +314,7 @@ impl SchreibApp {
         };
         self.lock_prompt = None;
         match choice {
-            LockChoice::ReadOnly => self.open_read_only(&path),
+            LockChoice::ReadOnly => self.begin_open(&path, OpenAs::ReadOnly),
             LockChoice::Copy => self.open_copy(&path),
             LockChoice::Cancel => {}
         }
@@ -386,9 +418,68 @@ impl SchreibApp {
         if (ask || self.tab.draft || self.tab.read_only) && !self.save_as_dialog() {
             return false;
         }
+        self.finish_edits();
         self.tab.save_block = SaveBlock::None;
         self.save_now();
         true
+    }
+
+    /// Wartet auf laufende Speicheraufträge und übernimmt deren Ergebnisse.
+    /// Nötig, bevor eine Datei umbenannt, verschoben oder weggelegt wird.
+    pub(crate) fn settle_saves(&mut self) {
+        self.storage.flush();
+        self.handle_storage_events();
+    }
+
+    /// Speichert den Tab `i` vor dem Schließen. Das Ergebnis wird in
+    /// `closing` abgewartet; ist Speichern gerade nicht möglich, entsteht
+    /// sofort eine Kopie im Speicherordner.
+    pub(super) fn save_closing(&mut self, i: usize) {
+        if let Some(t) = self.tab_mut(i) {
+            t.doc.title = t.title();
+        }
+        let Some(t) = self.tab_ref(i) else { return };
+        if !t.dirty && !t.saving {
+            return;
+        }
+        let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
+            return;
+        };
+        let (key, seq) = (j.key, j.seq);
+        let job = self.save_job_for(t, path.clone(), seq);
+        if t.read_only || t.save_block == SaveBlock::Paused {
+            self.rescue_closed(key, job, &SaveError::Conflict);
+            return;
+        }
+        if t.dirty {
+            self.storage.save(key, self.save_job_for(t, path, seq));
+        }
+        self.closing.push(ClosingSave { key, job });
+    }
+
+    /// Ein geschlossener Tab ließ sich nicht speichern: Kopie anlegen und melden.
+    fn rescue_closed(&mut self, key: u64, job: SaveJob, error: &SaveError) {
+        let name = display_name(&job.file);
+        if let Some(copy) = self.rescue_copy(job) {
+            if journal_useless_after_rescue(error) {
+                self.storage.discard_closed(key);
+            }
+            self.set_status(
+                format!(
+                    "„{name}“ konnte nicht gespeichert werden. Deine Änderungen liegen in {}",
+                    copy.display()
+                ),
+                true,
+            );
+            self.library.refresh();
+        } else {
+            self.set_status(
+                format!(
+                    "„{name}“ konnte nicht gespeichert werden. Der Absturzschutz bleibt erhalten."
+                ),
+                true,
+            );
+        }
     }
 
     /// Fragt nach Ort und Format (Notiz oder PDF) und stellt den Tab dorthin um.
@@ -474,6 +565,18 @@ impl SchreibApp {
         file: &Path,
         result: Result<Stamp, SaveError>,
     ) {
+        if let Some(at) = self.closing.iter().position(|c| c.key == key) {
+            let done = self.closing.get(at).is_some_and(|c| seq >= c.job.seq);
+            if done {
+                let c = self.closing.swap_remove(at);
+                if let Err(e) = &result {
+                    self.rescue_closed(key, c.job, e);
+                }
+            }
+            if result.is_err() {
+                return;
+            }
+        }
         let idx = self.tab_index_by_key(key);
         match result {
             Ok(stamp) => {
@@ -506,11 +609,18 @@ impl SchreibApp {
                     SaveError::Other(_) => SaveBlock::RetryAt(Instant::now() + ERROR_RETRY),
                     _ => SaveBlock::Paused,
                 };
-                if let Some(t) = idx.and_then(|i| self.tab_mut(i)) {
-                    t.saving = false;
-                    t.dirty = true;
-                    t.save_block = block;
+                let Some(t) = idx.and_then(|i| self.tab_mut(i)) else {
+                    self.set_status(format!("„{name}“ nicht gespeichert: {error}"), true);
+                    return;
+                };
+                t.saving = false;
+                t.dirty = true;
+                if t.path.as_deref() != Some(file) {
+                    // Inzwischen umbenannt oder unter neuem Namen gespeichert:
+                    // Am neuen Ort wird ohnehin noch gespeichert.
+                    return;
                 }
+                t.save_block = block;
                 match &error {
                     SaveError::Locked(_) => self.set_status(
                         format!(
@@ -547,6 +657,10 @@ impl SchreibApp {
 
     /// Schließen eines Tabs: Entwürfe mit Inhalt fragen vorher nach.
     pub(crate) fn close_tab(&mut self, i: usize) {
+        if Some(i) == self.active_tab {
+            // Ein offenes Textfeld zählt zum Inhalt.
+            self.finish_edits();
+        }
         let Some(t) = self.tab_ref(i) else {
             return;
         };
@@ -555,10 +669,12 @@ impl SchreibApp {
             let key = t.journal.as_ref().map(|j| j.key);
             let path = t.path.clone();
             if !empty && let Some(k) = key {
-                self.draft_close = Some(k);
+                self.draft_close.get_or_insert(k);
                 return;
             }
             self.close_tab_now(i, true);
+            // Ein noch laufendes Autosave würde den gelöschten Entwurf neu anlegen.
+            self.settle_saves();
             if let Some(p) = path {
                 let _ = std::fs::remove_file(p);
             }
@@ -625,7 +741,7 @@ impl SchreibApp {
                 if missing && folder_exists && ui.button("Am alten Ort neu anlegen").clicked() {
                     choice = Some(ProblemChoice::Recreate);
                 }
-                if ui.button("Später").clicked() {
+                if ui.button("Später").clicked() || escape(ui) {
                     choice = Some(ProblemChoice::Later);
                 }
             });
@@ -684,7 +800,7 @@ impl SchreibApp {
                 if ui.button("Verwerfen").clicked() {
                     choice = Some(DraftChoice::Discard);
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked() || escape(ui) {
                     choice = Some(DraftChoice::Cancel);
                 }
             });
@@ -701,6 +817,7 @@ impl SchreibApp {
             DraftChoice::Discard => {
                 let path = self.tab_ref(i).and_then(|t| t.path.clone());
                 self.close_tab_now(i, true);
+                self.settle_saves();
                 if let Some(p) = path {
                     let _ = std::fs::remove_file(p);
                 }
@@ -711,8 +828,11 @@ impl SchreibApp {
 
     /// Notfall beim Beenden: Konnte nicht an den Ursprungsort gespeichert
     /// werden, landet eine Kopie im Standardordner.
-    pub(super) fn rescue_copy(&self, job: SaveJob) -> Option<PathBuf> {
+    pub(super) fn rescue_copy(&mut self, job: SaveJob) -> Option<PathBuf> {
         let root = self.library_root()?;
+        if let Err(e) = std::fs::create_dir_all(&root) {
+            tracing::warn!(?root, "Speicherordner nicht verfügbar: {e}");
+        }
         let stem = job
             .file
             .file_stem()
@@ -733,9 +853,12 @@ impl SchreibApp {
             backup_dir: None,
             ..job
         };
-        docfile::write(&job, None, None, &mut engine)
-            .ok()
-            .map(|_| target)
+        docfile::write(&job, None, None, &mut engine).ok()?;
+        // Die Bibliothek zeigt nur Notizen; so steht auch eine PDF-Kopie dort
+        // unter „Zuletzt geöffnet“.
+        self.settings.mark_opened(&target);
+        self.settings_changed();
+        Some(target)
     }
 }
 

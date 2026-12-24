@@ -449,6 +449,13 @@ impl SchreibApp {
         out
     }
 
+    /// Wird gerade die Auswahl gezogen (nicht das Lasso gezeichnet)?
+    pub(super) fn selection_dragging(&self) -> bool {
+        self.lasso
+            .as_ref()
+            .is_some_and(|l| matches!(l.state, LassoState::Dragging { .. }))
+    }
+
     /// Bewegung während der Lasso-Eingabe (`pt` in Koordinaten von [`Self::lasso_page`]).
     pub(crate) fn lasso_move(&mut self, pt: Point) {
         let unit = self.units_per_screen_pt();
@@ -939,7 +946,7 @@ impl SchreibApp {
         let tx = edit::remove_items(page, &sel.ids);
         let n = tx.changes.len();
         self.execute_with_selection(tx, sel.page, HashSet::new(), "Löschen");
-        self.set_status(format!("{} gelöscht", elements(n)), false);
+        self.set_status_undo(format!("{} gelöscht", elements(n)));
     }
 
     pub(crate) fn copy_selection(&mut self, ctx: &egui::Context) {

@@ -4,7 +4,6 @@
 //!
 //! Auf anderen Plattformen sind die Funktionen wirkungslos bzw. melden einen Fehler.
 
-
 /// Ein Registry-Eintrag unter `HKEY_CURRENT_USER`: Schlüssel, Wertname (`None` =
 /// Standardwert), Text.
 #[derive(Debug, Clone, PartialEq, Eq)]

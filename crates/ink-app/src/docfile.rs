@@ -253,7 +253,9 @@ pub(crate) fn write(
     if job.keep_original && kind_of(file) == FileKind::Pdf && file.is_file() {
         let copy = original_copy_path(file);
         if !copy.exists() {
-            std::fs::copy(file, &copy).map_err(|e| folder_error(&e))?;
+            // Atomar: Eine halbe Kopie (voller Datenträger) gälte sonst für immer als Original.
+            let original = std::fs::read(file).map_err(|e| folder_error(&e))?;
+            write_atomic(&copy, &original)?;
         }
     }
     write_atomic(file, &bytes)?;

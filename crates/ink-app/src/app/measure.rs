@@ -252,8 +252,8 @@ impl SchreibApp {
     fn measure_bar(&mut self, ctx: &egui::Context, value: Option<String>, scale: &MeasureScale) {
         let p = crate::theme::palette(ctx);
         let mut action = None;
-        egui::Area::new(egui::Id::unique("messwerkzeug"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        let bar = egui::Area::new(egui::Id::unique("messwerkzeug"))
+            .anchor(egui::Align2::CENTER_BOTTOM, self.bottom.offset(24.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 crate::theme::float_frame(p)
@@ -304,6 +304,7 @@ impl SchreibApp {
                         ui.label(egui::RichText::new(m.mode.hint()).small().weak());
                     });
             });
+        self.bottom.add(ctx, bar.response.rect.top());
         match action {
             Some("calib") => self.open_calibration(),
             Some("label") => self.measure_label(ctx),
@@ -354,7 +355,7 @@ impl SchreibApp {
                 ui.horizontal(|ui| {
                     ui.label("1 :");
                     ui.add(
-                        egui::DragValue::new(&mut f.ratio)
+                        crate::theme::number(&mut f.ratio)
                             .range(0.001..=1_000_000.0)
                             .speed(1.0),
                     );
@@ -382,11 +383,11 @@ impl SchreibApp {
                     });
                     ui.horizontal(|ui| {
                         ui.add(
-                            egui::DragValue::new(&mut f.ref_value)
+                            crate::theme::number(&mut f.ref_value)
                                 .range(0.000_001..=1e9)
                                 .speed(0.1),
                         );
-                        ui.add(egui::TextEdit::singleline(&mut f.ref_unit).desired_width(60.0))
+                        ui.add(crate::theme::text_field(&mut f.ref_unit).desired_width(60.0))
                             .on_hover_text("Einheit, z. B. m, cm oder px");
                         ui.label("lang");
                     });
@@ -424,7 +425,9 @@ impl SchreibApp {
                 {
                     result = Some(Some(None));
                 }
-                if ui.button("Abbrechen").clicked() {
+                if ui.button("Abbrechen").clicked()
+                    || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                {
                     result = Some(None);
                 }
             });

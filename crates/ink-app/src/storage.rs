@@ -27,6 +27,8 @@ pub(crate) const BACKUPS_KEEP: usize = 10;
 pub(crate) const BACKUP_INTERVAL: Duration = Duration::from_secs(10 * 60);
 /// Spätestens nach dieser Zeit wird das Journal auf den Datenträger durchgeschrieben.
 const SYNC_INTERVAL: Duration = Duration::from_secs(1);
+/// Nach einem Schreibfehler wird das Journal frühestens so spät neu angelegt.
+const JOURNAL_RETRY: Duration = Duration::from_secs(5);
 
 enum Cmd {
     Open {
@@ -55,6 +57,10 @@ enum Cmd {
     Discard {
         path: PathBuf,
     },
+    /// Meldet sich, sobald alle vorherigen Aufträge erledigt sind.
+    Barrier {
+        reply: Sender<()>,
+    },
 }
 
 /// Rückmeldung des Speicher-Threads.
@@ -70,7 +76,11 @@ pub(crate) enum StorageEvent {
 }
 
 struct OpenJournal {
+    /// `None` nach einem Schreibfehler; [`rewrite`] legt das Journal dann neu an.
     writer: Option<JournalWriter>,
+    path: PathBuf,
+    /// Letzter Schreibfehler (bremst neue Versuche).
+    failed_at: Option<Instant>,
     header: JournalHeader,
     /// Einträge, die noch nicht in der Datei stecken.
     entries: Vec<JournalEntry>,
@@ -201,7 +211,31 @@ impl Storage {
 
     /// Löscht ein übernommenes Journal einer früheren Sitzung.
     pub(crate) fn discard(&self, path: PathBuf) {
-        self.send(Cmd::Discard { path });
+        if self.tx.is_some() {
+            self.send(Cmd::Discard { path });
+        } else {
+            // Speicher-Thread schon beendet (beim Schließen der App).
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    /// Löscht das Journal eines geschlossenen (oder gerade schließenden) Tabs dieser Sitzung.
+    pub(crate) fn discard_closed(&self, key: u64) {
+        // Falls noch offen: erst den Schreiber schließen.
+        self.close(key, true);
+        self.discard(journal_path(&self.recovery_dir, &self.session, key));
+    }
+
+    /// Meldet sich (oder schließt den Kanal), sobald alle bisherigen Aufträge erledigt sind.
+    pub(crate) fn barrier(&self) -> Receiver<()> {
+        let (reply, done) = crossbeam_channel::bounded(1);
+        self.send(Cmd::Barrier { reply });
+        done
+    }
+
+    /// Wartet, bis alle bisherigen Aufträge erledigt sind.
+    pub(crate) fn flush(&self) {
+        let _ = self.barrier().recv();
     }
 
     pub(crate) fn poll(&self) -> Vec<StorageEvent> {
@@ -226,6 +260,20 @@ impl Drop for Storage {
     }
 }
 
+/// Legt ein (teilweise) nicht anwendbares Journal beiseite, statt es zu löschen.
+pub(crate) fn set_aside(recovery_dir: &Path, journal: &Path) {
+    let failed = recovery_dir.join("nicht-wiederherstellbar");
+    let moved = std::fs::create_dir_all(&failed).and_then(|()| {
+        std::fs::rename(
+            journal,
+            failed.join(journal.file_name().unwrap_or_default()),
+        )
+    });
+    if let Err(e) = moved {
+        tracing::warn!("Journal konnte nicht beiseitegelegt werden: {e}");
+    }
+}
+
 fn journal_path(dir: &Path, session: &str, key: u64) -> PathBuf {
     dir.join(format!("{session}-{key}.{}", journal::JOURNAL_EXTENSION))
 }
@@ -247,13 +295,16 @@ fn worker(
         let _ = events.send(e);
         notify();
     };
+    let mut last_sync = Instant::now();
     loop {
+        // Auch bei ununterbrochenem Schreiben (nie eine Sekunde Pause) durchschreiben.
+        if last_sync.elapsed() >= SYNC_INTERVAL {
+            sync_all(&mut open);
+            last_sync = Instant::now();
+        }
         let cmd = match rx.recv_timeout(SYNC_INTERVAL) {
             Ok(c) => c,
-            Err(RecvTimeoutError::Timeout) => {
-                sync_all(&mut open);
-                continue;
-            }
+            Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => break,
         };
         match cmd {
@@ -272,7 +323,9 @@ fn worker(
                 open.insert(
                     key,
                     OpenJournal {
+                        failed_at: writer.is_none().then(Instant::now),
                         writer,
+                        path,
                         header,
                         entries: Vec::new(),
                         last_backup: None,
@@ -284,17 +337,22 @@ fn worker(
                 let Some(j) = open.get_mut(&key) else {
                     continue;
                 };
-                if let Some(w) = &mut j.writer
-                    && let Err(e) = w.append(&entry)
-                {
+                let failed = j.writer.as_mut().and_then(|w| w.append(&entry).err());
+                j.unsynced = true;
+                j.entries.push(entry);
+                if let Some(e) = failed {
                     j.writer = None;
+                    j.failed_at = Some(Instant::now());
                     report(StorageEvent::Error(format!(
                         "Absturzschutz für „{}“ ausgefallen: {e}",
                         j.header.title
                     )));
+                } else if j.writer.is_none()
+                    && j.failed_at.is_none_or(|t| t.elapsed() >= JOURNAL_RETRY)
+                {
+                    // Neuer Versuch; schreibt alle noch offenen Einträge.
+                    rewrite(j);
                 }
-                j.unsynced = true;
-                j.entries.push(entry);
             }
             Cmd::Save { key, job, reply } => {
                 let mine = own.get(&job.file).copied();
@@ -322,20 +380,25 @@ fn worker(
             }
             Cmd::Close { key, discard } => {
                 if let Some(mut j) = open.remove(&key) {
-                    let path = j.writer.as_ref().map(|w| w.path().to_path_buf());
                     if j.entries.is_empty() || discard {
                         drop(j.writer.take());
-                        if let Some(p) = path {
-                            let _ = std::fs::remove_file(p);
-                        }
-                    } else if let Some(w) = &mut j.writer {
+                        let _ = std::fs::remove_file(&j.path);
+                    } else {
                         // Nicht gespeichert: Journal bleibt für die nächste Sitzung liegen.
-                        let _ = w.sync();
+                        if j.writer.is_none() {
+                            rewrite(&mut j);
+                        }
+                        if let Some(w) = &mut j.writer {
+                            let _ = w.sync();
+                        }
                     }
                 }
             }
             Cmd::Discard { path } => {
                 let _ = std::fs::remove_file(path);
+            }
+            Cmd::Barrier { reply } => {
+                let _ = reply.send(());
             }
         }
     }
@@ -353,14 +416,19 @@ fn sync_all(open: &mut HashMap<u64, OpenJournal>) {
     }
 }
 
+/// Schreibt das Journal mit allen offenen Einträgen neu. Legt es auch nach
+/// einem früheren Schreibfehler wieder an.
 fn rewrite(j: &mut OpenJournal) {
-    let Some(path) = j.writer.as_ref().map(|w| w.path().to_path_buf()) else {
-        return;
-    };
     drop(j.writer.take());
-    match JournalWriter::rewrite(&path, &j.header, &j.entries) {
-        Ok(w) => j.writer = Some(w),
-        Err(e) => tracing::error!("Journal konnte nicht neu geschrieben werden: {e}"),
+    match JournalWriter::rewrite(&j.path, &j.header, &j.entries) {
+        Ok(w) => {
+            j.writer = Some(w);
+            j.failed_at = None;
+        }
+        Err(e) => {
+            j.failed_at = Some(Instant::now());
+            tracing::error!("Journal konnte nicht neu geschrieben werden: {e}");
+        }
     }
 }
 
@@ -617,6 +685,83 @@ mod tests {
             tx.apply(&mut got).unwrap();
         }
         assert_eq!(got.pages, doc.pages);
+    }
+
+    /// Nach einem Schreibfehler wird das Journal wieder angelegt und enthält alles.
+    #[test]
+    fn journal_comes_back_after_a_write_error() {
+        use ink_core::document::Item;
+        use ink_core::history::{Change, Transaction};
+        use ink_core::stroke::{Stroke, StrokePoint, StrokeStyle};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("fehlt").join("x-1.journal");
+        let doc = Document::new("Notiz");
+        let mut s = Stroke::new(StrokeStyle::default());
+        s.push(StrokePoint::new(1.0, 0.0, 0.5), 0.0);
+        let p = &doc.pages[0];
+        let tx = Transaction::new(vec![Change::InsertItems {
+            page: p.id,
+            layer: p.layers[0].id,
+            at: 0,
+            items: vec![Item::Stroke(s)],
+        }]);
+        // Zustand nach einem Fehler: kein Schreiber, aber offene Einträge.
+        let mut j = OpenJournal {
+            writer: None,
+            path: path.clone(),
+            failed_at: Some(Instant::now()),
+            header: JournalHeader {
+                session: "x".into(),
+                doc_id: doc.id,
+                file: dir.path().join("Notiz.snote"),
+                title: "Notiz".into(),
+                base: None,
+            },
+            entries: vec![JournalEntry::Tx { seq: 1, tx }],
+            last_backup: None,
+            unsynced: true,
+        };
+        rewrite(&mut j);
+        assert!(j.writer.is_some() && j.failed_at.is_none());
+        let found = leftovers(&dir.path().join("fehlt"), "andere");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].contents.entries.len(), 1);
+    }
+
+    /// `flush` kehrt erst zurück, wenn der Auftrag erledigt und gemeldet ist.
+    #[test]
+    fn flush_waits_for_queued_saves_and_close_removes_the_journal() {
+        let dir = tempfile::tempdir().unwrap();
+        let rdir = dir.path().join("recovery");
+        let file = dir.path().join("Notiz.snote");
+        let doc = Document::new("Notiz");
+        ink_format::save(&doc, &file).unwrap();
+        let mut storage = Storage::start(rdir.clone(), Box::new(|| {}));
+        let key = storage.open(&doc, &file, None);
+        storage.save(
+            key,
+            SaveJob {
+                doc: doc.clone(),
+                file: file.clone(),
+                seq: 0,
+                backup_dir: None,
+                expect: crate::docfile::stamp(&file),
+                keep_original: false,
+            },
+        );
+        storage.flush();
+        let events = storage.poll();
+        assert!(matches!(
+            events.as_slice(),
+            [StorageEvent::Saved { result: Ok(_), .. }]
+        ));
+        storage.close(key, false);
+        storage.flush();
+        assert!(!journal_path(&rdir, &storage.session, key).exists());
+        storage.shutdown();
+        // Nach dem Beenden blockiert nichts mehr.
+        storage.flush();
     }
 
     /// „Speichern unter“: danach gilt der neue Ort, auch für das Absturz-Journal.

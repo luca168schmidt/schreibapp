@@ -30,8 +30,6 @@ pub(crate) const ICON_STROKE: f32 = 1.75;
 pub(crate) const CONTROL_H: f32 = 38.0;
 /// Dauer der kurzen Übergänge (Menüs, Tabs, Werkzeugwahl).
 pub(crate) const ANIM_SECS: f32 = 0.18;
-/// Deckkraft schwebender Flächen (leichte Transparenz).
-const FLOAT_ALPHA: f32 = 0.96;
 
 // ------------------------------------------------------------------ Akzent
 
@@ -155,6 +153,24 @@ pub(crate) fn pal(ui: &egui::Ui) -> &'static Palette {
     }
 }
 
+/// Rot für Fehlertexte und „falsch“; im dunklen Design heller, damit es lesbar ist.
+pub(crate) fn danger(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0xFF, 0x8A, 0x80)
+    } else {
+        Color32::from_rgb(0xC6, 0x28, 0x28)
+    }
+}
+
+/// Grün für „richtig“; im dunklen Design heller.
+pub(crate) fn success(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(0x81, 0xD4, 0x8A)
+    } else {
+        Color32::from_rgb(0x2E, 0x7D, 0x32)
+    }
+}
+
 /// Weicher Schatten schwebender Flächen.
 pub(crate) fn float_shadow(p: &Palette) -> egui::Shadow {
     egui::Shadow {
@@ -165,10 +181,11 @@ pub(crate) fn float_shadow(p: &Palette) -> egui::Shadow {
     }
 }
 
-/// Rahmen einer schwebenden Fläche (Werkzeugleiste, Popover).
+/// Rahmen einer schwebenden Fläche (Werkzeugleiste, Popover). Deckend: Darunter
+/// liegen Seiten und Symbole, die sonst als Schatten durch den Text schimmern.
 pub(crate) fn float_frame(p: &Palette) -> egui::Frame {
     egui::Frame::new()
-        .fill(p.bar.gamma_multiply(FLOAT_ALPHA))
+        .fill(p.bar)
         .corner_radius(RADIUS_L)
         .shadow(float_shadow(p))
         .stroke(Stroke::new(
@@ -204,13 +221,73 @@ pub(crate) fn apply(ctx: &egui::Context, settings: &crate::settings::Settings) {
     set_appearance(ctx, settings.appearance);
 }
 
+/// Einzeiliges Textfeld. egui setzt den Text sonst oben an den Rand, weil unsere
+/// Felder höher sind als eine Zeile, und zu dicht an die runde Kante.
+pub(crate) fn text_field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .align(egui::Align2::LEFT_CENTER)
+        .margin(egui::Margin::symmetric(10, 4))
+}
+
+/// Zahl aus einem Eingabefeld; Komma und Punkt gelten beide als Dezimalzeichen.
+fn parse_number(text: &str) -> Option<f64> {
+    let text: String = text
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .map(|c| match c {
+            ',' => '.',
+            '−' => '-',
+            c => c,
+        })
+        .collect();
+    text.parse().ok().filter(|v: &f64| v.is_finite())
+}
+
+/// Zahlenfeld (ziehen oder tippen) mit deutscher Schreibweise.
+pub(crate) fn number<N: egui::emath::Numeric>(value: &mut N) -> egui::DragValue<'_> {
+    egui::DragValue::new(value).custom_parser(parse_number)
+}
+
+/// Schieberegler; seine Zahl lässt sich ebenfalls mit Komma eintippen.
+pub(crate) fn slider<N: egui::emath::Numeric>(
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).custom_parser(parse_number)
+}
+
+/// Kommazahl als Text, z. B. „2,2“.
+pub(crate) fn decimal(value: f32, places: usize) -> String {
+    format!("{value:.places$}").replace('.', ",")
+}
+
+/// Schriften einrichten (einmal beim Start).
+///
+/// Die Standardschrift kennt weder Pfeile noch „⋯“; sie erschienen als leere
+/// Kästchen. Hack (sonst nur für feste Zeichenbreite) springt dafür ein. Haken
+/// und Abspielsymbole kommen aus den Symbolschriften von egui.
+pub(crate) fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+}
+
+fn fonts() -> egui::FontDefinitions {
+    let mut f = egui::FontDefinitions::default();
+    if let Some(list) = f.families.get_mut(&egui::FontFamily::Proportional) {
+        list.push("Hack".to_owned());
+    }
+    f
+}
+
 fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32) {
     let acc = accent();
     ctx.style_mut_of(theme, |style| {
         style.animation_time = anim;
+        style.number_formatter = egui::style::NumberFormatter::new(|v, decimals| {
+            egui::emath::format_with_decimals_in_range(v, decimals).replace('.', ",")
+        });
         let v = &mut style.visuals;
         v.panel_fill = p.bar;
-        v.window_fill = p.window.gamma_multiply(FLOAT_ALPHA);
+        v.window_fill = p.window;
         v.extreme_bg_color = p.field;
         v.faint_bg_color = p.faint;
         v.window_corner_radius = CornerRadius::same(RADIUS_XL);
@@ -229,6 +306,9 @@ fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32
         v.override_text_color = Some(p.ink);
         v.indent_has_left_vline = false;
         v.slider_trailing_fill = true;
+        // Der rechteckige Griff wird mit unseren Radien oval und ist schmaler als
+        // der Überhang der gefüllten Schiene; die ragte rechts heraus.
+        v.handle_shape = egui::style::HandleShape::Circle;
         let r = CornerRadius::same(RADIUS_M);
         for w in [
             &mut v.widgets.noninteractive,
@@ -944,4 +1024,96 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
         [rect.center_top(), rect.center_bottom()],
         Stroke::new(1.0, pal(ui).line),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Nicht-ASCII-Zeichen aus Textkonstanten einer Quelldatei (mit Zeilennummer).
+    /// Kommentare und einzelne Zeichen (`'→'`) zählen nicht.
+    fn text_chars(source: &str) -> Vec<(usize, char)> {
+        let mut found = Vec::new();
+        let mut in_text = false;
+        for (nr, line) in source.lines().enumerate() {
+            let mut chars = line.chars().peekable();
+            let mut last = ' ';
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if in_text => {
+                        chars.next();
+                    }
+                    '"' if last != '\'' || in_text => in_text = !in_text,
+                    '/' if !in_text && chars.peek() == Some(&'/') => break,
+                    c if in_text && !c.is_ascii() => found.push((nr + 1, c)),
+                    _ => {}
+                }
+                last = c;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn text_scanner_skips_comments_and_single_characters() {
+        let src = "let a = \"x → y\"; // Pfeil ↑\nmatch c { '\"' => \"✔\", '√' => 1 }\n/// ß";
+        assert_eq!(text_chars(src), [(1, '→'), (2, '✔')]);
+    }
+
+    #[test]
+    fn numbers_accept_comma_and_point() {
+        assert_eq!(super::parse_number(" 2,5 "), Some(2.5));
+        assert_eq!(super::parse_number("−0.75"), Some(-0.75));
+        assert_eq!(super::parse_number("zwei"), None);
+        assert_eq!(super::parse_number("inf"), None);
+        assert_eq!(super::decimal(2.25, 1), "2,2");
+    }
+
+    /// Jedes Zeichen der Oberfläche muss in den Schriften vorkommen, sonst
+    /// steht dort ein leeres Kästchen.
+    #[test]
+    fn fonts_cover_every_character_of_the_ui() {
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let mut files = Vec::new();
+        for dir in [
+            "src",
+            "../ink-core/src",
+            "../ink-pdf/src",
+            "../ink-format/src",
+        ] {
+            rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut files);
+        }
+        assert!(files.len() > 50, "Quelldateien nicht gefunden");
+        let font = egui::FontId::proportional(14.0);
+        let mut missing = Vec::new();
+        for file in &files {
+            let source = std::fs::read_to_string(file).unwrap_or_default();
+            for (line, c) in text_chars(&source) {
+                if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+                    missing.push(format!("{c} {}:{line}", file.display()));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Zeichen fehlen:\n{}",
+            missing.join("\n")
+        );
+    }
 }

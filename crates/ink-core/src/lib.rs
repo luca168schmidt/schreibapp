@@ -27,6 +27,7 @@ pub mod outline;
 pub mod pages;
 pub mod paper;
 pub mod redact;
+pub mod rub;
 pub mod scribble;
 pub mod selection;
 pub mod shapes;
@@ -35,8 +36,8 @@ pub mod stroke;
 pub mod svg;
 pub mod templates;
 pub mod tessellate;
-pub mod tip;
 pub mod tidy;
+pub mod tip;
 pub mod writing_guide;
 
 pub use color::Rgba;

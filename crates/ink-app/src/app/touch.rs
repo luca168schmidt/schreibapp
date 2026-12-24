@@ -66,6 +66,15 @@ pub(super) struct TouchState {
     /// Finger, die nicht zur Geste gehören (Lineal, außerhalb der Seite).
     ignored: Vec<u64>,
     last_time: Option<f64>,
+    /// Zeit und Ort des letzten Ein-Finger-Tipps (für den Doppeltipp).
+    last_tap: Option<(f64, Pos2)>,
+}
+
+/// Gehört ein Tipp mit dem vorigen zusammen?
+fn is_double_tap(last: Option<(f64, Pos2)>, now: f64, pos: Pos2) -> bool {
+    /// Längster Abstand der beiden Tipps in Sekunden und in Punkten.
+    const GAP: (f64, f32) = (0.4, 30.0);
+    last.is_some_and(|(t, p)| now - t <= GAP.0 && p.distance(pos) <= GAP.1)
 }
 
 impl TouchState {
@@ -181,6 +190,15 @@ impl SchreibApp {
             }
             Action::Tap { fingers: 1, pos } => {
                 let swallowed = std::mem::take(&mut self.touch.swallow_tap);
+                let now = ctx.input(|i| i.time);
+                let last = self.touch.last_tap.replace((now, pos));
+                if !swallowed
+                    && is_double_tap(last, now, pos)
+                    && self.edit_text_at(canvas_rect, slots, pos)
+                {
+                    self.touch.last_tap = None;
+                    return;
+                }
                 // Antippen eines verlinkten Elements öffnet den Link.
                 if !swallowed && let Some(link) = self.link_at(canvas_rect, slots, pos) {
                     self.open_link(ctx, &link);
@@ -289,6 +307,15 @@ impl SchreibApp {
 mod tests {
     use super::*;
     use egui::pos2;
+
+    #[test]
+    fn two_quick_taps_at_the_same_place_are_a_double_tap() {
+        let at = pos2(100.0, 100.0);
+        assert!(!is_double_tap(None, 1.0, at));
+        assert!(is_double_tap(Some((0.8, pos2(110.0, 95.0))), 1.0, at));
+        assert!(!is_double_tap(Some((0.4, at)), 1.0, at));
+        assert!(!is_double_tap(Some((0.8, pos2(160.0, 100.0))), 1.0, at));
+    }
 
     #[test]
     fn touch_on_selection_vs_outside() {

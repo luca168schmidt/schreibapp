@@ -1,5 +1,139 @@
 # Fortschritt
 
+## Bedienung 24.12. (abends): langes Drücken, Wischen, Zurückholen
+
+**Kurz:** Lucas Wunsch, eigene Farben durch langes Drücken zu löschen, und dieselbe Frage für die ganze App: Wo erwartet
+man eine direkte Bedienung und bekommt keine? „Lange drücken“ heißt überall 0,5 s halten, ein Ring schließt sich dabei.
+Es geht mit Finger, Stift und Maus. Dateiformat unverändert. Tests: 495 (18 neu). Geprüft unter Linux mit Maus und
+nachgestelltem Finger, **auf dem Surface mit Stift und Finger noch nicht.**
+
+### Neu
+
+| Funktion | Testen |
+|---|---|
+| Eigene Stiftfarbe löschen, Standardfarben bleiben | Farbe in der Leiste oder im „+“-Menü lange drücken. Mit Dunkelblau, Blau, Rot, Grün oder Schwarz: Hinweis, nichts passiert. Fehlt eine Standardfarbe von früher: „+“ → „Bearbeiten“ → „Standardfarben zurückholen“ |
+| „Zurückholen“ oder „Rückgängig“ direkt in der Meldung | Nach dem Löschen einer Farbe, eines Stickers, einer Seite oder Auswahl, nach dem Verschieben einer Notiz unten auf den Knopf tippen (6 s lang) |
+| Sticker, Preset, eigene Seitenvorlage, „Zuletzt benutzt“ löschen | Eintrag im jeweiligen Menü lange drücken |
+| Einstellungen eines Werkzeugs öffnen | Stift, Radierer, Lasso, Text oder Lineal lange drücken, auch wenn es nicht gewählt ist |
+| Rückgängig und Wiederholen laufen weiter | Knopf gedrückt halten |
+| Zoomstufen | Zoomanzeige lange drücken oder rechts klicken |
+| Notizen auf Ordner ziehen | Bibliothek: Kachel mit der Maus auf einen Ordner oder den Pfad oben ziehen. Mit Finger und Stift erst kurz halten |
+| Seite auch hinter eine andere legen | Seitenleiste: Seite auf die untere Hälfte einer anderen ziehen |
+| Text bearbeiten ohne Text-Werkzeug | Mit dem Finger doppelt auf ein Textfeld tippen |
+| Tab-Menü mit „Schließen“ und „Andere schließen“ | Tab lange drücken |
+| Zuletzt geöffnete Datei aus der Liste nehmen | Bibliothek: Eintrag lange drücken |
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Wischen in der Seitenleiste verschob Seiten im Dokument | Jede Berührung mit Bewegung galt als Ziehen | Mit dem Finger über die Seiten wischen: Sie rollen. Halten und dann ziehen sortiert um |
+| Wischen über die Tabs sortierte sie um | Dieselbe Ursache | Über die Tabs wischen |
+| Zoomanzeige antippen sprang auf Seite 1 | Einpassen setzte auch die Position zurück | Auf Seite 5 die Zoomanzeige antippen |
+| Langes Drücken löschte auch Standardfarben, ohne Meldung | Die Farbleiste hatte keinen Schutz | – |
+| Sticker ließ sich nicht löschen („No such file“) | Der Papierkorb-Ordner entsteht erst mit der ersten gelöschten Notiz | nur bei leerem Papierkorb |
+| Am Rand eines Tabs passierte beim Antippen nichts | Nur die Schrift reagierte | Tab links neben dem Namen antippen |
+| Beim schnellen Ziehen wurde der falsche Tab aktiv, schmale und breite Tabs sprangen hin und her | Aktiviert wurde erst nach dem Umsortieren | Tab mit der Maus zügig wegziehen |
+| Bibliothek-Symbol tat beim zweiten Antippen nichts | Es öffnete nur | Symbol zweimal antippen: zurück in der Notiz |
+
+## Rückmeldung vom Surface 24.12.: Radierer und Stiftfarben
+
+| Wunsch | Ursache oder Umsetzung | Testen |
+|---|---|---|
+| Radierer wird beim schnellen Hin und Her größer | Gab es noch nicht. Neues Modul `ink_core::rub`: Ab zwei Richtungswechseln in 0,6 s wächst der Kreis mit der Geschwindigkeit, höchstens auf das Sechsfache; langsamer werden oder absetzen macht ihn wieder klein | Mit Radierer oder Stift-Rückseite schnell über eine beschriebene Stelle reiben. Danach langsam eine Linie radieren: Größe bleibt. Abschalten: Radierer antippen → „Wächst bei schnellem Reiben“ |
+| Beliebig viele eigene Stiftfarben | Fehler: Das „+“-Menü schloss sich nach der ersten eigenen Farbe (die Kennung des Knopfs hing von der Zahl der Farbpunkte ab), und die nächste Farbe ersetzte die vorige | „+“ → Farbe wählen → daneben tippen: Der Punkt bleibt. Mehrere hintereinander: „Behalten und weitere wählen“. Entfernen: „+“ → „Bearbeiten“ → Farbe antippen |
+
+Mit 40 Farben geprüft: Passen nicht alle Punkte in die Leiste, stehen dort die ersten und die aktuelle Farbe, im „+“-Menü
+alle. Werkzeuge klappen dafür nicht ein. Tests: 477 (9 neu). In der laufenden App unter Linux mit der Maus geprüft, das
+Gefühl beim Reiben mit dem Stift zeigt erst das Surface.
+
+Gemessen mit `erase_profile` (volle Seite, 1.728 Striche, 80 pt Radius, im Container): schlechtester Frame 4,9 ms beim
+Teilradieren, 2,7 ms bei ganzen Strichen. Der größte Kreis bleibt damit unter den 8,3 ms eines 120-Hz-Bilds.
+
+## Durchsicht 24.12.: Anzeigefehler in Menüs, Fenstern und Leisten
+
+**Kurz:** Jedes Menü, jedes Fenster und jedes Werkzeug in der laufenden App geöffnet und angesehen: hell und dunkel,
+1440 bis 456 Punkte breit, Hochformat 912 × 1368, 200 % Skalierung, Maus und nachgestellte Berührung. Behoben sind
+die Punkte unten (je Fix ein Commit). Dateiformat unverändert. Tests: 468 (18 neu). Geprüft unter Linux, **auf dem
+Surface mit Stift und Finger noch nicht.**
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Leere Kästchen statt Pfeilen, Haken und Abspielsymbolen | Die Schriften enthielten diese Zeichen nicht | „⋯“ → „Lernen“, Strich-Replay, Messen |
+| Lange Menüs ragten aus dem Fenster, Text klebte am Rand, Hinweise hatten große Lücken | egui begrenzt Menüs nicht in der Höhe, gibt 2 Punkte Rand und setzt Menütext im Blocksatz | „⋯“ und Seiten-Menü in einem niedrigen Fenster öffnen |
+| Inhalt schien durch Menüs und Leisten | Flächen waren leicht durchsichtig | Menü über einer beschriebenen Seite öffnen |
+| Manche Menüs und Fenster öffneten zu klein und sprangen | Der Rollbereich merkte sich die Höhe der vorigen Öffnung | „Koordinaten, Funktion, Tabelle …“, zwischen den Reitern wechseln |
+| Knöpfe der Werkzeugleiste lagen übereinander | Bei wenig Breite wurde nichts ausgeblendet | Fenster schmal ziehen: Überzähliges steht oben im „⋯“-Menü |
+| Leisten am unteren Rand verdeckten sich | Jede hatte einen festen Platz | Messen, Zoom-Box und Suche zusammen öffnen |
+| Lange Dateinamen schoben die Tabs aus dem Bild | Titel waren unbegrenzt breit | Mehrere PDFs mit langen Namen öffnen; Mausrad über den Tabs |
+| Bibliothek: Namen lagen auf dem Datum, Knöpfe auf dem Ordnerpfad | Namen durften beliebig viele Zeilen haben, die Kopfzeile brach nicht um | Notiz mit langem Namen, Unterordner, schmales Fenster |
+| Seitenleiste schnitt Knöpfe ab; beim Auswählen rutschten die Vorschauen weg | Zu wenig Platz; Leiste erschien erst mit der ersten Auswahl | „Auswählen“ antippen, Seiten anhaken |
+| Finger-Menü: Einträge liefen über den Rand | Menü war schmaler als die längsten Texte | Mit dem Finger lange auf eine Auswahl drücken |
+| Textfeld ging beim Loslassen wieder zu, Text dunkel auf dunkel | egui nimmt nach einem Klick auf die Fläche den Fokus weg; Schreibmarke hatte die Designfarbe | Textwerkzeug, auf die Seite tippen, schreiben |
+| PDF-Suche: erst ins Feld klicken, Treffer blieben nach dem Schließen stehen | Fokus und Trefferliste wurden nicht gesetzt | Strg+F, tippen, Esc |
+| Farbwähler änderte Farben schon beim Öffnen und war englisch | Rundung im egui-Farbwähler | „+“ neben den Farben, wieder schließen |
+| Zahlenfelder nahmen kein Komma an | egui kennt nur den Punkt | Liniendicke „1,5“ eintippen |
+| Rechnung: Schriftgröße ließ sich nicht eintippen | Das Ausdruck-Feld holte sich den Fokus zurück | „⋯“ → „Rechnen …“, Schriftgröße antippen |
+| Lineal: Winkel und Drehknopf lagen auf der Skala | Feste Plätze ohne Rücksicht auf die Zahlen | Lineal einblenden und drehen |
+| Esc schloss manche Rückfragen nicht | Nicht abgefragt | Neue Notiz beschreiben, Tab schließen, Esc |
+| Kleineres | Regler-Füllung ragte heraus, Rot und Grün im dunklen Design schlecht lesbar, Zeichenhilfen-Menü sprang beim Umschalten, Vorschlag beim neuen Ordner musste erst gelöscht werden, Auswahl-Menü blieb hinter der Sticker-Vorschau offen, „1 Einträge“ | – |
+
+## Durchsicht 22.12.: Fehler und Ruckler
+
+**Kurz:** Kompletter Code noch einmal gelesen, Schwerpunkt Datensicherheit. Behoben sind die Punkte unten (je Fix ein
+Commit). Design und Dateiformat sind unverändert. Neue Tests: 12 (jetzt 450). Zusätzlich unter Linux in der laufenden
+App geprüft (Maus statt Stift): PDF beschreiben, sofort beenden und neu starten; Absturz mitten im Schreiben; Tab bei
+fremd geänderter Datei schließen; große Auswahl ziehen. **Auf dem Surface mit Stift noch nicht geprüft.**
+
+### Behoben (mit Ursache)
+
+| Fehler | Ursache | Testen |
+|---|---|---|
+| Autosave kam bei Dauerschreiben nie | Die 30 s (PDF 120 s) zählten ab der letzten Änderung, jeder Strich setzte sie zurück | 1 min ohne Pause schreiben, Änderungszeit der Datei ansehen |
+| Absturzschutz konnte unbrauchbar werden | Autosave speicherte mitten im Ziehen einer Auswahl, das Journal passte dann nicht mehr zur Datei | Auswahl länger als 30 s ziehen, danach normal weiterarbeiten |
+| Absturzschutz nach einem Schreibfehler für die ganze Sitzung aus | Journal wurde nie neu angelegt | nur per Test |
+| Falsche Meldung „in einem anderen Programm geändert“ nach dem Beenden | Der Dateistand vom letzten Speichern kam nicht mehr in die Einstellungen | PDF beschreiben, sofort Fenster schließen, neu starten |
+| Änderungen nach dem Schließen eines Tabs nicht mehr erreichbar | War Speichern blockiert (Datei fremd geändert, schreibgeschützt), blieb nur das Journal, das nicht mehr passte. Jetzt entsteht eine Kopie im Speicherordner, die Meldung nennt den Ort | Schreibgeschützt geöffnete Datei beschreiben, Tab schließen |
+| Gesperrte Datei in einem anderen Tab wurde nie erneut gespeichert | Autosave sah nur den aktiven Tab | – |
+| Umbenennen/Verschieben/Papierkorb während des Speicherns: falscher Konflikt | Der Auftrag lief noch auf den alten Pfad | Notiz ändern, sofort in der Bibliothek umbenennen |
+| ZIP-Sicherung konnte den alten Stand enthalten | Packen begann vor dem Ende des Speicherns | Schreiben, sofort „Als ZIP sichern“ |
+| Stift schrieb hinter Rückfragen | Drei Dialoge fehlten in der Liste, die den Stift auf Maus umschaltet | Entwurf schließen, Dialog mit dem Stift bedienen |
+| Schwärzung war im SVG- und Anmerkungs-Export umgehbar | SVG enthielt die Striche und das PDF-Bild darunter, TXT/CSV/Markdown den markierten Text | Markierten Text schwärzen, Seite als SVG und Anmerkungen als TXT exportieren |
+| Handyfotos lagen quer | Drehung steht in EXIF und wurde ignoriert (gilt für neu eingefügte Bilder) | Hochkantfoto vom Handy einfügen |
+| Kleineres | Drucken öffnete nach einem Fehler das alte PDF; `Name.original.pdf` konnte halb geschrieben bleiben; „Wiederholen“ mitten im Strich; gelöschter Entwurf tauchte wieder auf | – |
+
+### Messungen
+
+`cargo run --release -p ink-format --example kernzeiten` (4 Kerne, Linux):
+
+| Operation | vorher | nachher |
+|---|---|---|
+| 400 Striche ziehen, Netz je Frame | 9,1 ms | 3,0 ms |
+| 50 Striche ziehen, Netz je Frame | 1,1 ms | 0,8 ms |
+| Seite erstmals aufbauen | 8,1 ms | 2,8 ms |
+
+Beim Ziehen mit dem Stift wird außerdem nur noch die letzte Position je Frame berechnet. PDF-Kacheln, die gerade
+gerendert werden, werden nicht noch einmal angefordert. Bildtexturen sind auf 512 MB begrenzt.
+
+### Danach: Laden im Hintergrund und schmale Werkzeugleiste
+
+| Änderung | Vorher | Testen |
+|---|---|---|
+| Notizen und PDFs öffnen, ohne dass die App steht | 167 MB mit Notizen: 1,0 s Stillstand (Linux, ohne Datenträger) | Große PDF öffnen, währenddessen in einer anderen Notiz weiterschreiben: Der neue Tab erscheint erst, wenn der Strich fertig ist |
+| Bilder einfügen, ohne dass die App steht | Foto mit 48 Megapixeln, hochkant: 1,9 s Stillstand, jetzt höchstens 0,08 s | Großes Handyfoto einfügen, sofort weiterschreiben; noch einmal einfügen und den Tab sofort schließen: Das Bild ist nach dem Öffnen da |
+| Auswahl-Aktionen im Menü „Auswahl“, wenn sie rechts nicht mehr hinpassen (Lucas Entscheidung) | Knöpfe lagen übereinander | Fenster schmal ziehen, etwas mit dem Lasso auswählen; im breiten Fenster ist alles wie bisher |
+
+In der laufenden App unter Linux mit der Maus geprüft (300-MB-PDF, 48-Megapixel-Foto, 1200 px breites Fenster). Der
+Aufruf „Bild einfügen“ lief dabei über eine Testtaste, nicht über Dateidialog oder Zwischenablage.
+Messung Öffnen: `cargo run --release -p ink-pdf --example oeffnen`.
+
+### Geprüft, nicht geändert
+
+- Miniaturen der Seitenleiste: Netze sind gecacht und nur sichtbare Seiten werden gezeichnet; kein Anlass gefunden.
+- „PDF importieren“ in eine Notiz und das Öffnen der letzten Tabs beim Start laufen weiter im UI-Thread.
+
 ## Auftrag 16.12. abends: Teil A (Fixes) und Teil B (neue Funktionen) – Stand 19.12.
 
 **Kurz:** Teil A ist komplett, von Teil B ist alles fertig bis auf drei bewusst eingeschränkte Punkte (unten).

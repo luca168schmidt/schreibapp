@@ -212,7 +212,7 @@ impl SchreibApp {
 /// Einträge im Menü „Einfügen“ der Leiste.
 pub(crate) fn insert_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
     let ctx = ui.ctx().clone();
-    ui.menu_button("Stempel und Unterschrift", |ui| {
+    crate::menu_ui::menu_button(ui, "Stempel und Unterschrift", |ui| {
         let has = app.has_signature();
         let resp = ui
             .add_enabled(has, egui::Button::new("Unterschrift"))

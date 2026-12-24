@@ -5,7 +5,7 @@
 use super::{InputSource, SchreibApp};
 use crate::canvas::PageSlot;
 use crate::settings::Tool;
-use egui::{Color32, Pos2, Rect, Stroke, vec2};
+use egui::{Pos2, Rect, Stroke, vec2};
 use ink_core::document::{Item, TextItem};
 use ink_core::{ItemId, Point, Rgba};
 
@@ -235,8 +235,8 @@ impl SchreibApp {
                     .inner_margin(egui::Margin::symmetric(8, 6))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let green = Color32::from_rgb(0x2E, 0x7D, 0x32);
-                            let red = Color32::from_rgb(0xC6, 0x28, 0x28);
+                            let green = crate::theme::success(ui);
+                            let red = crate::theme::danger(ui);
                             if ui
                                 .add(
                                     egui::Button::new(
@@ -251,7 +251,7 @@ impl SchreibApp {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new("✘ Nicht gewusst").color(red),
+                                        egui::RichText::new("× Nicht gewusst").color(red),
                                     )
                                     .min_size(vec2(84.0, 32.0)),
                                 )
@@ -271,8 +271,8 @@ impl SchreibApp {
     fn cover_bar(&mut self, ctx: &egui::Context) {
         let p = crate::theme::palette(ctx);
         let mut done = false;
-        egui::Area::new(egui::Id::unique("abdeckstift_leiste"))
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -24.0))
+        let bar = egui::Area::new(egui::Id::unique("abdeckstift_leiste"))
+            .anchor(egui::Align2::CENTER_BOTTOM, self.bottom.offset(24.0))
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 crate::theme::float_frame(p)
@@ -288,7 +288,7 @@ impl SchreibApp {
                             ui.separator();
                             ui.label("Breite");
                             ui.add(
-                                egui::Slider::new(&mut self.cover.thickness, THICKNESS_RANGE)
+                                crate::theme::slider(&mut self.cover.thickness, THICKNESS_RANGE)
                                     .suffix(" pt")
                                     .max_decimals(0),
                             );
@@ -299,6 +299,7 @@ impl SchreibApp {
                         });
                     });
             });
+        self.bottom.add(ctx, bar.response.rect.top());
         if done {
             self.set_tool(Tool::Pen);
         }

@@ -4,7 +4,7 @@
 use crate::engine::{Engine, PdfInfo, PixelRegion, SearchHit};
 use crate::export::ExportOptions;
 use crate::{PdfError, Result};
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, unbounded};
 use ink_core::Document;
 use ink_core::asset::{Asset, AssetId};
 use std::path::PathBuf;
@@ -160,8 +160,15 @@ pub struct Thumbnail {
 #[derive(Debug, Clone)]
 pub enum ExportKind {
     Pdf(ExportOptions),
-    Png { page: usize, dpi: f32 },
-    Jpg { page: usize, dpi: f32, quality: u8 },
+    Png {
+        page: usize,
+        dpi: f32,
+    },
+    Jpg {
+        page: usize,
+        dpi: f32,
+        quality: u8,
+    },
     /// Seite als SVG; mit `items` nur diese Elemente (Auswahl).
     Svg {
         page: usize,
@@ -200,7 +207,42 @@ enum Cmd {
 
 type Notify = Arc<dyn Fn() + Send + Sync>;
 /// Wunschliste: Kachel und Seitengröße in Punkt.
-type Wanted = Vec<(TileKey, (f32, f32))>;
+type TileList = Vec<(TileKey, (f32, f32))>;
+
+/// Offene Kachelwünsche und die Kachel, die gerade gerendert wird.
+#[derive(Default)]
+struct Wanted {
+    list: TileList,
+    /// Die Oberfläche wünscht sich diese Kachel in jedem Frame weiter, bis sie
+    /// ankommt; ohne diesen Merker würde jede langsame Kachel doppelt gerendert.
+    rendering: Option<TileKey>,
+}
+
+impl Wanted {
+    /// Neue Wunschliste; `false`, wenn sich nichts geändert hat.
+    fn replace(&mut self, mut tiles: TileList) -> bool {
+        tiles.retain(|(k, _)| self.rendering.as_ref() != Some(k));
+        if self.list == tiles {
+            return false;
+        }
+        self.list = tiles;
+        true
+    }
+
+    /// Nächste Kachel zum Rendern (gilt bis [`Self::finished`] als in Arbeit).
+    fn start_next(&mut self) -> Option<(TileKey, (f32, f32))> {
+        if self.list.is_empty() {
+            return None;
+        }
+        let next = self.list.remove(0);
+        self.rendering = Some(next.0.clone());
+        Some(next)
+    }
+
+    fn finished(&mut self) {
+        self.rendering = None;
+    }
+}
 
 /// Griff auf den Dienst-Thread. Beim Fallenlassen endet der Thread.
 pub struct PdfService {
@@ -250,10 +292,9 @@ impl PdfService {
     pub fn want_tiles(&self, tiles: Vec<(TileKey, (f32, f32))>) -> Result<()> {
         {
             let mut w = self.wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            if *w == tiles {
+            if !w.replace(tiles) {
                 return Ok(());
             }
-            *w = tiles;
         }
         self.send(Cmd::Wake)
     }
@@ -326,27 +367,22 @@ fn worker(
     };
     loop {
         // Erst alle Befehle abarbeiten, dann eine Kachel, dann wieder Befehle.
-        let next_tile = {
-            let mut w = wanted.lock().unwrap_or_else(PoisonError::into_inner);
-            (!w.is_empty()).then(|| w.remove(0))
-        };
-        let cmd = if next_tile.is_some() {
-            cmds.try_recv().ok()
-        } else {
+        let lock = || wanted.lock().unwrap_or_else(PoisonError::into_inner);
+        match cmds.try_recv() {
+            Ok(cmd) => {
+                handle(&mut engine, cmd, &emit);
+                continue;
+            }
+            Err(TryRecvError::Disconnected) => return,
+            Err(TryRecvError::Empty) => {}
+        }
+        let next_tile = lock().start_next();
+        if next_tile.is_none() {
+            // Nichts zu tun: auf den nächsten Befehl warten.
             match cmds.recv() {
-                Ok(c) => Some(c),
+                Ok(cmd) => handle(&mut engine, cmd, &emit),
                 Err(_) => return,
             }
-        };
-        if let Some(cmd) = cmd {
-            if let Some(t) = next_tile {
-                // Kachel zurücklegen, Befehl hat Vorrang.
-                wanted
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(0, t);
-            }
-            handle(&mut engine, cmd, &emit);
             continue;
         }
         if let Some((key, (pw, ph))) = next_tile {
@@ -363,6 +399,7 @@ fn worker(
                 })),
                 Err(e) => emit(ServiceEvent::TileFailed(key, e.to_string())),
             }
+            lock().finished();
         }
     }
 }
@@ -487,6 +524,25 @@ fn thumbnail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tile_in_progress_is_not_queued_again() {
+        let id = AssetId::of(b"x");
+        let all: TileList = tiles_for(&id, 0, 595.0, 842.0, 0, [0.0, 0.0, 595.0, 842.0])
+            .into_iter()
+            .map(|k| (k, (595.0, 842.0)))
+            .collect();
+        let mut w = Wanted::default();
+        assert!(w.replace(all.clone()));
+        let (first, _) = w.start_next().unwrap();
+        // Nächster Frame: Oberfläche wünscht sich noch alle vier Kacheln.
+        assert!(!w.replace(all.clone()), "nichts Neues");
+        assert_eq!(w.list.len(), 3);
+        assert!(w.list.iter().all(|(k, _)| *k != first));
+        w.finished();
+        assert!(w.replace(all), "danach darf sie wieder angefordert werden");
+        assert_eq!(w.list.len(), 4);
+    }
 
     #[test]
     fn tiles_cover_visible_area() {

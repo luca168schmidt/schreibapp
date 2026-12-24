@@ -5,6 +5,7 @@
 //! `.schreibapp/backups` und `.schreibapp/papierkorb`.
 
 use crate::app::SchreibApp;
+use crate::app::take_back::TakeBack;
 use egui::{Color32, Pos2, Rect, Sense, Vec2};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime};
 pub(crate) const THUMB_PX: u32 = 240;
 const TILE_W: f32 = 150.0;
 const TILE_H: f32 = 210.0;
+/// So viel höher sind die Kacheln eines Ordners, in dem ein Name zwei Zeilen braucht.
+const SECOND_ROW: f32 = 14.0;
 const REFRESH: Duration = Duration::from_secs(3);
 
 /// Ordnername unter „Dokumente“, wenn kein Speicherordner gewählt ist.
@@ -254,6 +257,20 @@ pub(crate) fn move_into(path: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     })
 }
 
+/// Legt eine verschobene Notiz (oder einen Ordner) an ihren alten Platz `before`
+/// zurück. Ist er inzwischen besetzt, bekommt sie daneben einen freien Namen.
+pub(crate) fn put_back(now: &Path, before: &Path) -> std::io::Result<PathBuf> {
+    if before.exists() {
+        let dir = before
+            .parent()
+            .ok_or_else(|| std::io::Error::other("Der alte Ordner fehlt"))?;
+        return move_into(now, dir);
+    }
+    crate::filelock::relocate(now, || {
+        std::fs::rename(now, before).map(|()| before.to_path_buf())
+    })
+}
+
 /// Legt Notiz oder Ordner in den Papierkorb der Bibliothek (nichts wird endgültig gelöscht).
 pub(crate) fn move_to_trash(library: &Path, path: &Path) -> std::io::Result<PathBuf> {
     let trash = trash_dir(library);
@@ -481,6 +498,131 @@ enum Action {
     },
 }
 
+/// Ordner vom Speicherordner bis zum gezeigten Ordner.
+fn crumbs(root: &Path, dir: &Path) -> Vec<PathBuf> {
+    let mut crumbs = vec![root.to_path_buf()];
+    if let Ok(rel) = dir.strip_prefix(root) {
+        let mut acc = root.to_path_buf();
+        for c in rel.components() {
+            acc = acc.join(c);
+            crumbs.push(acc.clone());
+        }
+    }
+    crumbs
+}
+
+/// Ordnerpfad als Überschrift; ein Klick springt in den Ordner.
+fn crumbs_ui(ui: &mut egui::Ui, crumbs: &[PathBuf], action: &mut Option<Action>) {
+    for (i, c) in crumbs.iter().enumerate() {
+        if i > 0 {
+            ui.label(egui::RichText::new("›").size(22.0).weak());
+        }
+        let name = if i == 0 {
+            "Alle Notizen".to_owned()
+        } else {
+            c.file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+        };
+        let last = i + 1 == crumbs.len();
+        let text = egui::RichText::new(name).size(22.0);
+        let text = if last { text.strong() } else { text.weak() };
+        let label = egui::Label::new(text)
+            .sense(Sense::click())
+            .selectable(false);
+        let resp = ui.add(label);
+        if resp.clicked() && !last {
+            *action = Some(Action::Enter(c.clone()));
+        }
+        // Auf den Pfad gezogen: Notiz in einen Ordner weiter oben verschieben.
+        if let Some(moved) = drop_target(ui, &resp, resp.rect.expand(4.0), c) {
+            *action = Some(moved);
+        }
+    }
+}
+
+/// Notiz oder Ordner, der gerade gezogen wird.
+struct Dragged(PathBuf);
+
+fn dragged_entry(ctx: &egui::Context) -> Option<std::sync::Arc<Dragged>> {
+    egui::DragAndDrop::payload::<Dragged>(ctx)
+}
+
+/// Darf `entry` in den Ordner `dir`? Nicht dorthin, wo er schon liegt, und kein
+/// Ordner in sich selbst.
+fn may_drop(entry: &Path, dir: &Path) -> bool {
+    entry.parent() != Some(dir) && !dir.starts_with(entry)
+}
+
+/// Ordner als Ablageziel: beim Darüberziehen umrandet, Loslassen verschiebt.
+fn drop_target(ui: &egui::Ui, resp: &egui::Response, rect: Rect, dir: &Path) -> Option<Action> {
+    if !ui.is_visible() {
+        // Der Pfad wird erst unsichtbar gemessen. Dieser Durchgang darf den
+        // Eintrag nicht schon entgegennehmen.
+        return None;
+    }
+    let over = resp.dnd_hover_payload::<Dragged>()?;
+    if !may_drop(&over.0, dir) {
+        return None;
+    }
+    let accent = crate::theme::accent();
+    let painter = ui.painter();
+    painter.rect_filled(rect, 10.0, accent.gamma_multiply(0.12));
+    let frame = egui::Stroke::new(2.0, accent);
+    painter.rect_stroke(rect, 10.0, frame, egui::StrokeKind::Inside);
+    let entry = resp.dnd_release_payload::<Dragged>()?;
+    Some(Action::Move(entry.0.clone(), dir.to_path_buf()))
+}
+
+/// Name des gezogenen Eintrags neben dem Zeiger.
+fn hand_label(ui: &egui::Ui, name: &str) {
+    let Some(at) = ui.input(|i| i.pointer.latest_pos()) else {
+        return;
+    };
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("bibliothek-ziehen"));
+    let painter = ui.ctx().layer_painter(layer);
+    let text = tile_name(&painter, name, Color32::WHITE);
+    let rect = Rect::from_min_size(
+        at + Vec2::new(16.0, 12.0),
+        text.size() + Vec2::new(20.0, 10.0),
+    );
+    painter.rect_filled(rect, 8.0, crate::theme::accent());
+    painter.galley(rect.min + Vec2::new(10.0, 5.0), text, Color32::WHITE);
+}
+
+/// Knöpfe rechts in der Kopfzeile, von rechts nach links.
+fn header_buttons(app: &mut SchreibApp, ui: &mut egui::Ui, action: &mut Option<Action>) {
+    let primary = egui::Button::new(
+        egui::RichText::new("+ Neue Notiz")
+            .color(Color32::WHITE)
+            .strong(),
+    )
+    .fill(crate::theme::accent());
+    if ui.add(primary).clicked() {
+        *action = Some(Action::NewNote);
+    }
+    if ui.button("Neuer Ordner").clicked() {
+        app.library.dialog = Some(Dialog::NewFolder {
+            name: "Neuer Ordner".into(),
+        });
+    }
+    if ui
+        .add_enabled(app.pdf.available(), egui::Button::new("PDF öffnen …"))
+        .on_hover_text(
+            "Die PDF an ihrem Ort bearbeiten; Speichern schreibt die Notizen in diese PDF",
+        )
+        .clicked()
+    {
+        app.open_pdf_dialog();
+    }
+    if ui
+        .button("Öffnen …")
+        .on_hover_text("Notiz oder PDF aus einem beliebigen Ordner öffnen")
+        .clicked()
+    {
+        app.open_dialog();
+    }
+}
+
 pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let Some(root) = app.library_root() else {
         ui.label("Kein Speicherordner verfügbar. Bitte einen Ordner wählen.");
@@ -497,68 +639,29 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(24, 18))
         .show(ui, |ui| {
             // Kopfzeile: Ordnerpfad als Überschrift, rechts die Aktionen.
-            ui.horizontal(|ui| {
-                let mut crumbs = vec![root.clone()];
-                if let Ok(rel) = dir.strip_prefix(&root) {
-                    let mut acc = root.clone();
-                    for c in rel.components() {
-                        acc = acc.join(c);
-                        crumbs.push(acc.clone());
-                    }
-                }
-                let last = crumbs.len() - 1;
-                for (i, c) in crumbs.iter().enumerate() {
-                    if i > 0 {
-                        ui.label(egui::RichText::new("›").size(22.0).weak());
-                    }
-                    let name = if i == 0 {
-                        "Alle Notizen".to_owned()
-                    } else {
-                        c.file_name()
-                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
-                    };
-                    let text = egui::RichText::new(name).size(22.0);
-                    let text = if i == last { text.strong() } else { text.weak() };
-                    if ui
-                        .add(egui::Label::new(text).sense(Sense::click()).selectable(false))
-                        .clicked()
-                        && i != last
-                    {
-                        action = Some(Action::Enter(c.clone()));
-                    }
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let primary = egui::Button::new(
-                        egui::RichText::new("+ Neue Notiz").color(Color32::WHITE).strong(),
-                    )
-                    .fill(crate::theme::accent());
-                    if ui.add(primary).clicked() {
-                        action = Some(Action::NewNote);
-                    }
-                    if ui.button("Neuer Ordner").clicked() {
-                        app.library.dialog = Some(Dialog::NewFolder {
-                            name: "Neuer Ordner".into(),
-                        });
-                    }
-                    if ui
-                        .add_enabled(app.pdf.available(), egui::Button::new("PDF öffnen …"))
-                        .on_hover_text(
-                            "Die PDF an ihrem Ort bearbeiten; Speichern schreibt die Notizen in diese PDF",
-                        )
-                        .clicked()
-                    {
-                        app.open_pdf_dialog();
-                    }
-                    if ui
-                        .button("Öffnen …")
-                        .on_hover_text("Notiz oder PDF aus einem beliebigen Ordner öffnen")
-                        .clicked()
-                    {
-                        app.open_dialog();
-                    }
+            let crumbs = crumbs(&root, &dir);
+            let gap = ui.spacing().item_spacing.x;
+            let needed = crate::toolbar::width_of(ui, "bibliothek-pfad", |ui| {
+                ui.horizontal(|ui| crumbs_ui(ui, &crumbs, &mut None));
+            }) + crate::toolbar::width_of(ui, "bibliothek-aktionen", |ui| {
+                ui.horizontal(|ui| header_buttons(app, ui, &mut None));
+            }) + gap;
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            if needed <= ui.available_width() {
+                ui.horizontal(|ui| {
+                    crumbs_ui(ui, &crumbs, &mut action);
+                    ui.with_layout(right, |ui| header_buttons(app, ui, &mut action));
                 });
-            });
-            ui.horizontal(|ui| {
+            } else {
+                // Zu schmal für beides: Der Pfad bekommt eine eigene Zeile.
+                ui.horizontal_wrapped(|ui| crumbs_ui(ui, &crumbs, &mut action));
+                ui.horizontal(|ui| {
+                    ui.with_layout(right.with_main_wrap(true), |ui| {
+                        header_buttons(app, ui, &mut action);
+                    });
+                });
+            }
+            ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.weak(format!("Gespeichert in {}", root.display()));
                 if ui.link("ändern").clicked() {
@@ -639,11 +742,21 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             } else {
                                 name
                             };
-                            if ui
-                                .button(label)
-                                .on_hover_text(p.display().to_string())
-                                .clicked()
-                            {
+                            let entry = ui
+                                .add(egui::Button::new(label).truncate())
+                                .on_hover_text(p.display().to_string());
+                            crate::menu_ui::context_menu(&entry, |ui| {
+                                if ui
+                                    .button("Aus dieser Liste entfernen")
+                                    .on_hover_text("Die Datei selbst bleibt, wo sie ist")
+                                    .clicked()
+                                {
+                                    app.settings.opened_at.retain(|k, _| Path::new(k) != p);
+                                    app.settings_changed();
+                                    ui.close();
+                                }
+                            });
+                            if entry.clicked() {
                                 action = Some(Action::Open(p));
                             }
                         }
@@ -671,13 +784,25 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 ui.label("Hier ist noch nichts. „+ Neue Notiz“ legt eine an, oder zieh eine PDF ins Fenster.");
             }
             let folders = all_folders(&root);
+            let salt = "bibliothek-kacheln";
+            let area = crate::press::scroll_area_id(ui, salt);
             egui::ScrollArea::vertical()
+                .id_salt(salt)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if dragged_entry(ui.ctx()).is_some() {
+                        crate::press::scroll_at_edges(ui);
+                    }
+                    let color = ui.visuals().text_color();
+                    let names: Vec<_> = entries
+                        .iter()
+                        .map(|e| tile_name(ui.painter(), &e.name, color))
+                        .collect();
+                    let height = tile_height(names.iter().map(|g| g.rows.len()).max());
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::splat(14.0);
-                        for e in &entries {
-                            if let Some(a) = tile(app, ui, e, &folders) {
+                        for (e, name) in entries.iter().zip(names) {
+                            if let Some(a) = tile(app, ui, e, name, (height, area), &folders) {
                                 action = Some(a);
                             }
                         }
@@ -692,8 +817,55 @@ pub(crate) fn library_ui(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf]) -> Option<Action> {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(TILE_W, TILE_H), Sense::click());
+/// Name unter einer Kachel: höchstens zwei Zeilen, der Rest wird mit „…“ gekürzt.
+fn tile_name(painter: &egui::Painter, name: &str, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(
+        name.to_owned(),
+        egui::FontId::proportional(13.0),
+        color,
+        TILE_W - 12.0,
+    );
+    job.wrap.max_rows = 2;
+    painter.layout_job(job)
+}
+
+/// Kachelhöhe eines Ordners aus der größten Zeilenzahl seiner Namen, damit kein
+/// Name auf dem Datum liegt.
+fn tile_height(rows: Option<usize>) -> f32 {
+    if rows.unwrap_or(1) > 1 {
+        TILE_H + SECOND_ROW
+    } else {
+        TILE_H
+    }
+}
+
+fn tile(
+    app: &mut SchreibApp,
+    ui: &mut egui::Ui,
+    e: &Entry,
+    name: std::sync::Arc<egui::Galley>,
+    (height, area): (f32, egui::Id),
+    folders: &[PathBuf],
+) -> Option<Action> {
+    let size = Vec2::new(TILE_W, height);
+    let (rect, mut resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let mut action = None;
+    // Ziehen auf einen Ordner verschiebt; Finger und Stift halten dafür erst kurz.
+    let mut picked_up = !crate::press::swipe_scrolls(&resp, area) && resp.drag_started();
+    if crate::press::lifted(&resp) {
+        egui::Popup::close_all(ui.ctx());
+        picked_up = true;
+    }
+    if picked_up {
+        egui::DragAndDrop::set_payload(ui.ctx(), Dragged(e.path.clone()));
+    }
+    if e.is_dir {
+        action = drop_target(ui, &resp, rect.expand(2.0), &e.path);
+    }
+    let in_hand = dragged_entry(ui.ctx()).is_some_and(|d| d.0 == e.path);
+    if name.elided {
+        resp = resp.on_hover_text(&e.name);
+    }
     let visuals = ui.visuals().clone();
     let painter = ui.painter_at(rect.expand(2.0));
     if resp.hovered() {
@@ -740,13 +912,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
         crate::library_pins::draw_pin(&painter, img_rect.right_top(), crate::theme::accent());
     }
     let text_pos = rect.left_top() + Vec2::new(6.0, TILE_H - 42.0);
-    let galley = painter.layout(
-        e.name.clone(),
-        egui::FontId::proportional(13.0),
-        visuals.text_color(),
-        TILE_W - 12.0,
-    );
-    painter.galley(text_pos, galley, visuals.text_color());
+    painter.galley(text_pos, name, visuals.text_color());
     if let Some(m) = e.modified {
         let when: chrono::DateTime<chrono::Local> = m.into();
         painter.text(
@@ -758,7 +924,15 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
         );
     }
 
-    let mut action = None;
+    if in_hand {
+        painter.rect_filled(
+            rect.expand(2.0),
+            10.0,
+            visuals.panel_fill.gamma_multiply(0.6),
+        );
+        hand_label(ui, &e.name);
+    }
+
     if resp.clicked() {
         action = Some(if e.is_dir {
             Action::Enter(e.path.clone())
@@ -766,7 +940,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
             Action::Open(e.path.clone())
         });
     }
-    resp.context_menu(|ui| {
+    crate::menu_ui::context_menu(&resp, |ui| {
         if e.is_dir {
             ui.label(egui::RichText::new("Farbe").small().weak());
             ui.horizontal(|ui| {
@@ -821,7 +995,7 @@ fn tile(app: &mut SchreibApp, ui: &mut egui::Ui, e: &Entry, folders: &[PathBuf])
             });
             ui.close();
         }
-        ui.menu_button("Verschieben nach", |ui| {
+        crate::menu_ui::menu_button(ui, "Verschieben nach", |ui| {
             let root = folders.first().cloned().unwrap_or_default();
             let here = e.path.parent().map(Path::to_path_buf);
             for f in folders {
@@ -941,6 +1115,17 @@ fn draw_note(painter: &egui::Painter, r: Rect, tex: Option<&egui::TextureHandle>
     );
 }
 
+/// Ganzen Text eines Eingabefelds markieren.
+fn select_all(ctx: &egui::Context, field: egui::Id, text: &str) {
+    use egui::text::{CCursor, CCursorRange};
+    let mut state = egui::TextEdit::load_state(ctx, field).unwrap_or_default();
+    let end = CCursor::new(text.chars().count());
+    state
+        .cursor
+        .set_char_range(Some(CCursorRange::two(CCursor::new(0), end)));
+    state.store(ctx, field);
+}
+
 fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut Option<Action>) {
     if let Some(Dialog::Versions { path, list }) = &app.library.dialog {
         let mut close = false;
@@ -957,8 +1142,7 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
                     crate::storage::BACKUP_INTERVAL.as_secs() / 60
                 ));
             }
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
+            crate::menu_ui::scroll_up_to(320.0)
                 .show(ui, |ui| {
                     for b in list {
                         ui.horizontal(|ui| {
@@ -1002,9 +1186,13 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
             Dialog::Versions { .. } => return,
         };
         ui.heading(title);
-        let edit = ui.text_edit_singleline(name);
+        let edit = ui.add(crate::theme::text_field(name));
         if !edit.has_focus() && !edit.lost_focus() {
             edit.request_focus();
+            // Vorgeschlagenen Namen markieren, damit Tippen ihn ersetzt.
+            if !is_tags {
+                select_all(ui.ctx(), edit.id, name);
+            }
         }
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         if is_tags {
@@ -1105,18 +1293,48 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
             Some(n) => std::fs::create_dir(unique_path(dir, &n, "")),
             None => Err(std::io::Error::other("Ungültiger Name")),
         },
-        Action::Rename(path, name) => rename(&path, &name).map(|new| app.path_moved(&path, &new)),
-        Action::Move(path, to) => move_into(&path, &to).map(|new| app.path_moved(&path, &new)),
+        Action::Rename(path, name) => {
+            app.settle_openings();
+            app.settle_saves();
+            rename(&path, &name).map(|new| app.path_moved(&path, &new))
+        }
+        Action::Move(path, to) => {
+            app.settle_openings();
+            app.settle_saves();
+            move_into(&path, &to).map(|new| {
+                app.path_moved(&path, &new);
+                let name = |p: &Path| {
+                    let n = if p.is_dir() {
+                        p.file_name()
+                    } else {
+                        p.file_stem()
+                    };
+                    n.map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+                };
+                let target = if to == root {
+                    "Alle Notizen".to_owned()
+                } else {
+                    name(&to)
+                };
+                let msg = format!("„{}“ nach „{target}“ verschoben", name(&new));
+                let what = TakeBack::File {
+                    now: new,
+                    before: path.clone(),
+                };
+                app.set_status_with(msg, what);
+            })
+        }
         Action::Trash(path) => {
+            app.settle_openings();
             app.close_tabs_under(&path);
-            move_to_trash(root, &path).map(|_| {
-                app.set_status(
-                    format!(
-                        "In den Papierkorb gelegt (wiederherstellbar in {})",
-                        trash_dir(root).display()
-                    ),
-                    false,
+            app.settle_saves();
+            move_to_trash(root, &path).map(|now| {
+                let msg = format!(
+                    "In den Papierkorb gelegt (wiederherstellbar in {})",
+                    trash_dir(root).display()
                 );
+                let before = path.clone();
+                app.set_status_with(msg, TakeBack::File { now, before });
             })
         }
         Action::ChooseLibrary => {
@@ -1134,6 +1352,29 @@ fn perform(app: &mut SchreibApp, root: &Path, dir: &Path, a: Action) {
 mod tests {
     use super::*;
 
+    /// Lange Namen dürfen nicht bis auf das Datum darunter laufen.
+    #[test]
+    fn tile_names_never_reach_the_date() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        for name in [
+            "Mathe",
+            "Vorlesung Thermodynamik Kapitel 1",
+            "Höhere Mathematik 2 – Übungsblatt 07 Lineare Abbildungen und Eigenwerte",
+            "Hoehere_Mathematik_2_Uebungsblatt_07_Lineare_Abbildungen_und_Eigenwerte",
+        ] {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let galley = tile_name(ui.painter(), name, Color32::BLACK);
+                let height = tile_height(Some(galley.rows.len()));
+                // Der Name beginnt 42 über der Unterkante, das Datum ist 11 hoch.
+                let room = 42.0 + (height - TILE_H) - 4.0 - 11.0;
+                assert!(galley.size().y <= room, "{name}: {}", galley.size().y);
+                assert!(galley.size().x <= TILE_W - 12.0, "{name}");
+            });
+            out.textures_delta.clear();
+        }
+    }
+
     #[test]
     fn names_are_sanitized() {
         assert_eq!(
@@ -1147,6 +1388,71 @@ mod tests {
         assert_eq!(sanitize_name("con"), Some("con-".into()));
         assert_eq!(sanitize_name("COM1"), Some("COM1-".into()));
         assert_eq!(sanitize_name("Comic"), Some("Comic".into()));
+    }
+
+    #[test]
+    fn dropping_is_only_offered_where_it_changes_something() {
+        let p = Path::new;
+        assert!(may_drop(p("/n/a.snote"), p("/n/Mathe")));
+        assert!(may_drop(p("/n/Mathe/a.snote"), p("/n")));
+        // Liegt schon dort, Ordner auf sich selbst oder in seinen Unterordner.
+        assert!(!may_drop(p("/n/a.snote"), p("/n")));
+        assert!(!may_drop(p("/n/Mathe"), p("/n/Mathe")));
+        assert!(!may_drop(p("/n/Mathe"), p("/n/Mathe/Alt")));
+    }
+
+    #[test]
+    fn a_note_dropped_on_the_path_moves_although_the_path_is_measured_first() {
+        let crumbs = [PathBuf::from("/n"), PathBuf::from("/n/Mathe")];
+        let note = PathBuf::from("/n/Mathe/A.snote");
+        let ctx = egui::Context::default();
+        let at = egui::pos2(30.0, 15.0);
+        let mut moved = None;
+        for n in 0..4 {
+            let press = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let input = egui::RawInput {
+                events: match n {
+                    1 => vec![egui::Event::PointerMoved(at), press(true)],
+                    3 => vec![press(false)],
+                    _ => Vec::new(),
+                },
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                if n == 2 {
+                    egui::DragAndDrop::set_payload(ui.ctx(), Dragged(note.clone()));
+                }
+                crate::toolbar::width_of(ui, "pfad", |ui| {
+                    ui.horizontal(|ui| crumbs_ui(ui, &crumbs, &mut None));
+                });
+                ui.horizontal(|ui| crumbs_ui(ui, &crumbs, &mut moved));
+            });
+            out.textures_delta.clear();
+        }
+        let ok =
+            matches!(&moved, Some(Action::Move(from, to)) if *from == note && *to == crumbs[0]);
+        assert!(ok, "nicht verschoben");
+    }
+
+    #[test]
+    fn a_moved_note_goes_back_to_its_old_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let before = tmp.path().join("a.snote");
+        std::fs::write(&before, b"x").unwrap();
+        let now = move_to_trash(tmp.path(), &before).unwrap();
+        assert_eq!(put_back(&now, &before).unwrap(), before);
+        // Ist der Platz inzwischen besetzt, wird nichts überschrieben.
+        let now = move_to_trash(tmp.path(), &before).unwrap();
+        std::fs::write(&before, b"neu").unwrap();
+        let back = put_back(&now, &before).unwrap();
+        assert_ne!(back, before);
+        assert_eq!(std::fs::read(&before).unwrap(), b"neu");
+        assert_eq!(std::fs::read(&back).unwrap(), b"x");
     }
 
     #[test]

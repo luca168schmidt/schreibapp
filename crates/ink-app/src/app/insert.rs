@@ -2,7 +2,7 @@
 
 use super::SchreibApp;
 use super::lasso::Selection;
-use crate::images::{self, Prepared};
+use crate::images;
 use crate::settings::Tool;
 use egui::{Pos2, Rect};
 use ink_core::Point;
@@ -40,15 +40,12 @@ impl SchreibApp {
             return;
         }
         let name = super::file_name_of(path, "Bild.png");
-        match std::fs::read(path)
-            .map_err(|e| e.to_string())
-            .and_then(images::prepare)
-        {
-            Ok(p) => {
-                self.insert_prepared(&name, p, at, PT_PER_PX);
-            }
-            Err(e) => self.set_status(format!("Bild konnte nicht eingefügt werden: {e}"), true),
-        }
+        let path = path.to_path_buf();
+        self.begin_insert(name, at, PT_PER_PX, None, move || {
+            std::fs::read(path)
+                .map_err(|e| e.to_string())
+                .and_then(images::prepare)
+        });
     }
 
     /// Bild aus der Zwischenablage einfügen.
@@ -61,42 +58,32 @@ impl SchreibApp {
             let [w, h] = img.resolution();
             self.paste_pt_per_px(w, h)
         };
-        match images::prepare_color_image(img) {
-            Ok(p) => {
-                self.insert_prepared("Zwischenablage.png", p, None, pt_per_px);
-            }
-            Err(e) => self.set_status(format!("Bild konnte nicht eingefügt werden: {e}"), true),
-        }
+        let img = img.clone();
+        self.begin_insert(
+            "Zwischenablage.png".to_owned(),
+            None,
+            pt_per_px,
+            None,
+            move || images::prepare_color_image(&img),
+        );
     }
 
-    /// Fügt ein vorbereitetes Bild ein und wählt es aus; `pt_per_px` gibt die
-    /// natürliche Größe an. `true`, wenn es eingefügt wurde.
-    pub(crate) fn insert_prepared(
-        &mut self,
-        name: &str,
-        p: Prepared,
-        at: Option<Pos2>,
-        pt_per_px: f32,
-    ) -> bool {
-        self.commit_stroke();
-        self.end_erase();
-        self.lasso_up();
+    /// Zielseite und -punkt eines neuen Bildes: unter `at` (Bildschirm), sonst
+    /// die Mitte des sichtbaren Teils der aktuellen Seite.
+    pub(super) fn insert_target(&self, at: Option<Pos2>) -> Option<(usize, Point)> {
         let canvas = self.last_canvas;
         let slots = self.tab.slots();
-        // Zielseite und -punkt: unter dem Zeiger, sonst Mitte des sichtbaren Teils der aktuellen Seite.
         let hit = at
             .filter(|p| canvas.contains(*p))
             .and_then(|p| self.tab.camera.hit_page(canvas, &slots, p));
-        let (page_idx, center) = match hit {
-            Some(h) => h,
+        match hit {
+            Some(h) => Some(h),
             None => {
                 let idx = self
                     .tab
                     .current_page
                     .min(self.tab.doc.pages.len().saturating_sub(1));
-                let Some(slot) = slots.get(idx) else {
-                    return false;
-                };
+                let slot = slots.get(idx)?;
                 let c = if canvas.width() > 0.0 {
                     let cam = self.tab.camera;
                     let on_screen = Rect::from_min_max(
@@ -107,9 +94,27 @@ impl SchreibApp {
                 } else {
                     Point::new(slot.rect.width() * 0.5, slot.rect.height() * 0.3)
                 };
-                (idx, c)
+                Some((idx, c))
             }
+        }
+    }
+
+    /// Fügt ein aufbereitetes Bild ein (`target`: Seite und Mitte) und wählt es
+    /// aus; `pt_per_px` gibt die natürliche Größe an. `true`, wenn es eingefügt wurde.
+    pub(super) fn insert_prepared(
+        &mut self,
+        asset: Asset,
+        px: [u32; 2],
+        target: Option<(usize, Point)>,
+        pt_per_px: f32,
+    ) -> bool {
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        let Some((page_idx, center)) = target.or_else(|| self.insert_target(None)) else {
+            return false;
         };
+        let canvas = self.last_canvas;
         let Some(page) = self.tab.doc.pages.get(page_idx) else {
             return false;
         };
@@ -120,8 +125,8 @@ impl SchreibApp {
         } else {
             ph
         };
-        let aspect = p.px[1].max(1) as f32 / p.px[0].max(1) as f32;
-        let width = fit_width(p.px, pt_per_px, pw, visible_h);
+        let aspect = px[1].max(1) as f32 / px[0].max(1) as f32;
+        let width = fit_width(px, pt_per_px, pw, visible_h);
         // Ganz auf der Seite halten.
         let half = Point::new(width * 0.5, width * aspect * 0.5);
         let center = Point::new(
@@ -133,11 +138,8 @@ impl SchreibApp {
                 .clamp(half.y.min(ph * 0.5), (ph - half.y).max(ph * 0.5)),
         );
 
-        let asset = self
-            .tab
-            .doc
-            .add_asset(Asset::new(p.kind, name.to_owned(), p.data));
-        let item = ImageItem::new(asset, p.px, center, width);
+        let asset = self.tab.doc.add_asset(asset);
+        let item = ImageItem::new(asset, px, center, width);
         let id = item.id;
         let Some(page) = self.tab.doc.pages.get(page_idx) else {
             return false;

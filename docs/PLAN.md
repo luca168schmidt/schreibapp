@@ -6,6 +6,10 @@ Toolchain: Rust stable (aktuell 1.97), Edition 2024.
 
 Annahmen, die noch bestätigt werden müssen, sind mit **[A]** markiert.
 
+> Hinweis (22.12.2026): Das ist der ursprüngliche Plan. `ink-raster` und `xtask` wurden nie angelegt: PNG-Export läuft
+> über pdfium, Miniaturen über den normalen Renderer, pdfium holt `tools\pdfium-holen.cmd`.
+> Die tatsächliche Modulstruktur steht in der [README](../README.md).
+
 ---
 
 ## 1. Technologie-Entscheidungen

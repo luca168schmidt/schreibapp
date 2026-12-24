@@ -42,10 +42,15 @@ impl SchreibApp {
         let mut export: Option<ExportFormat> = None;
         ui.horizontal(|ui| {
             ui.label(
-                egui::RichText::new(format!("{} Einträge", self.annot_list.cache.len())).small(),
+                egui::RichText::new(super::count(
+                    self.annot_list.cache.len(),
+                    "Eintrag",
+                    "Einträge",
+                ))
+                .small(),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(egui::RichText::new("Exportieren").small(), |ui| {
+                crate::menu_ui::menu_button(ui, egui::RichText::new("Exportieren").small(), |ui| {
                     for f in ExportFormat::ALL {
                         if ui.button(f.label()).clicked() {
                             export = Some(f);
@@ -53,7 +58,6 @@ impl SchreibApp {
                         }
                     }
                 })
-                .response
                 .on_hover_text("Anmerkungen und markierte Texte als Datei speichern");
             });
         });
@@ -90,7 +94,7 @@ impl SchreibApp {
 
     /// Anmerkungen als TXT/CSV/Markdown speichern (Dateidialog).
     pub(crate) fn export_annotations(&mut self, format: ExportFormat) {
-        let list = annot::collect(&self.tab.doc);
+        let list = annot::collect_for_export(&self.tab.doc);
         if list.is_empty() {
             self.set_status("Dieses Dokument hat noch keine Anmerkungen", false);
             return;

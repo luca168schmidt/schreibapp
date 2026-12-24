@@ -3,6 +3,7 @@
 mod aids;
 mod annot_list;
 mod barrel;
+pub(crate) mod bottom;
 mod buttons_ui;
 mod callout;
 mod cover;
@@ -17,6 +18,7 @@ mod insert;
 mod laser;
 mod lasso;
 mod learn;
+mod loading;
 mod markup_pages;
 mod measure;
 mod menus;
@@ -25,19 +27,20 @@ mod palette_file;
 mod paper_presets;
 mod pdf_gesture;
 pub(crate) use pdf_gesture::{TOGGLE_HELP as PDF_GESTURE_HELP, TOGGLE_LABEL as PDF_GESTURE_LABEL};
+mod page_view;
 mod pdf_text;
 mod pipette;
-mod replay;
 mod quick_diagram;
 mod redact_ui;
+mod replay;
 mod ruler;
-mod page_view;
 mod scroller;
 mod settings_ui;
 mod snap;
 mod snip;
 pub(crate) mod stamps;
 mod stickers;
+pub(crate) mod take_back;
 pub(crate) use paper_presets::Change as PaperChange;
 pub(crate) use stickers::paint_preview as paint_sticker_preview;
 mod templates_ui;
@@ -59,6 +62,7 @@ use ink_core::history::{Change, History, Transaction};
 use ink_core::id::PageId;
 use ink_core::mesh_cache::{ChunkedMesh, Counter, SyncStats};
 use ink_core::pages;
+use ink_core::rub::Rub;
 use ink_core::shapes::{self, Shape};
 use ink_core::smoothing::{self, Stabilizer};
 use ink_core::tessellate::{self, LayeredMesh, TessOptions};
@@ -120,6 +124,12 @@ struct EraseSession {
     source: InputSource,
     pointer_id: u32,
     stroke: EraseStroke,
+    /// Aufsetzen; Zeitbasis für `rub`.
+    started: Instant,
+    /// Wächst bei schnellem Reiben.
+    rub: Rub,
+    /// Letzte Position auf der Seite.
+    at: Point,
 }
 
 /// Netz einer Seite in Blöcken; `dirty` = beim nächsten Zeichnen abgleichen.
@@ -154,6 +164,8 @@ pub(crate) struct DocTab {
     pub(crate) history: History,
     pub(crate) camera: Camera,
     pub(crate) needs_fit: bool,
+    /// Zoomstufe aus der Leiste, beim nächsten Bild anzuwenden.
+    pub(crate) zoom_to: Option<canvas::ZoomTo>,
     /// Seiten nebeneinander (1, 2 oder 4), siehe `app/page_view.rs`.
     pub(crate) columns: usize,
     meshes: HashMap<PageId, PageMesh>,
@@ -170,6 +182,8 @@ pub(crate) struct DocTab {
     journal: Option<JournalLink>,
     /// Zeitpunkt der letzten Änderung (für Autosave nach Leerlauf).
     last_change: Instant,
+    /// Seit wann es ungespeicherte Änderungen gibt (Höchstabstand fürs Autosave).
+    dirty_since: Option<Instant>,
     /// Ein Speichern läuft im Hintergrund.
     saving: bool,
     /// Lasso-Auswahl.
@@ -197,6 +211,7 @@ impl DocTab {
             history: History::default(),
             camera: Camera::default(),
             needs_fit: true,
+            zoom_to: None,
             columns: 1,
             meshes: HashMap::new(),
             current_page: 0,
@@ -207,6 +222,7 @@ impl DocTab {
             scroll_target: None,
             journal: None,
             last_change: Instant::now(),
+            dirty_since: None,
             saving: false,
             disk: None,
             foreign_pdf: false,
@@ -250,6 +266,20 @@ fn autosave_timing(path: Option<&std::path::Path>) -> (Duration, Duration) {
         Some(crate::docfile::FileKind::Pdf) => (AUTOSAVE_IDLE_PDF, AUTOSAVE_MAX_PDF),
         _ => (AUTOSAVE_IDLE, AUTOSAVE_MAX),
     }
+}
+
+/// Ist jetzt ein Autosave fällig? `busy`: Eingabe läuft (Maustaste oder Finger
+/// unten); `editing`: Das Dokument ist mitten in einer Bearbeitung, die noch
+/// nicht im Journal steht (Strich, Radieren, Auswahl ziehen). Dann wird nie
+/// gespeichert, sonst passte das Journal nicht mehr zur Datei.
+fn autosave_due(
+    (idle_needed, max): (Duration, Duration),
+    idle: Duration,
+    unsaved_for: Duration,
+    busy: bool,
+    editing: bool,
+) -> bool {
+    !editing && ((!busy && idle >= idle_needed) || unsaved_for >= max)
 }
 
 #[derive(Default)]
@@ -342,6 +372,8 @@ pub struct SchreibApp {
     pub(crate) page_clipboard: ink_core::pages::PageClipboard,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
+    /// Was am unteren Rand schon belegt ist (Leisten, Zoom-Box).
+    pub(crate) bottom: bottom::BottomStack,
     /// Seitenschieber am Rand.
     scroller: scroller::ScrollerState,
     /// Schwebendes zweites Dokument (Pop-up-Fenster).
@@ -383,6 +415,12 @@ pub struct SchreibApp {
     pub(crate) page_filter: Option<ink_core::document::PageMark>,
     /// Rückfrage nach fehlgeschlagenem Speichern.
     save_problem: Option<files::SaveProblem>,
+    /// Geschlossene Tabs, deren letztes Speichern noch läuft.
+    closing: Vec<files::ClosingSave>,
+    /// Dateien, die gerade im Hintergrund geladen werden.
+    opening: Vec<loading::Opening>,
+    /// Bilder für den aktiven Tab, die gerade aufbereitet werden.
+    inserting: Vec<loading::Inserting>,
     /// Rückfrage beim Schließen eines Entwurfs (Journal-Schlüssel des Tabs).
     draft_close: Option<u64>,
     /// Datei ist in einem anderen Programm zum Schreiben geöffnet: Rückfrage.
@@ -443,10 +481,15 @@ pub struct SchreibApp {
     /// Finger: Gesten, Schwung, Ziel.
     touch: touch::TouchState,
     pub(crate) status: Option<(String, bool, Instant)>,
+    /// Was der Knopf in der gezeigten Meldung zurücknimmt.
+    take_back: Option<take_back::TakeBack>,
+    /// Fläche dieses Knopfs: Dort bedient der Stift ihn, statt zu schreiben.
+    pub(crate) take_back_button: Option<Rect>,
     window_title: String,
     pub(crate) debug: DebugInfo,
     /// Eingabefelder der Werkzeugleiste (Hex-Farbe, Preset-Name).
     pub(crate) hex_input: String,
+    pub(crate) own_colors: crate::toolbar::OwnColors,
     pub(crate) preset_name: String,
     /// PDF-Hintergründe, Import/Export/Suche.
     pub(crate) pdf: crate::pdf_view::PdfView,
@@ -454,6 +497,8 @@ pub struct SchreibApp {
     pub(crate) search_input: String,
     /// Suchfeld in der Werkzeugleiste sichtbar.
     pub(crate) search_open: bool,
+    /// Das Suchfeld soll den Tastaturfokus bekommen.
+    pub(crate) search_focus: bool,
     /// Fokus/Zwischenablage für das automatische Einfügen von Ausschnitten.
     pub(crate) clip_watch: snip::ClipWatch,
 }
@@ -525,6 +570,7 @@ impl SchreibApp {
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
+            bottom: bottom::BottomStack::default(),
             scroller: scroller::ScrollerState::default(),
             float_doc: None,
             images: crate::images::ImageCache::default(),
@@ -549,6 +595,9 @@ impl SchreibApp {
             timer_custom_min: 20,
             page_filter: None,
             save_problem: None,
+            closing: Vec::new(),
+            opening: Vec::new(),
+            inserting: Vec::new(),
             draft_close: None,
             lock_prompt: None,
             instance: None,
@@ -580,15 +629,20 @@ impl SchreibApp {
             touch_active: false,
             touch: touch::TouchState::default(),
             status: None,
+            take_back: None,
+            take_back_button: None,
             window_title: String::new(),
             debug: DebugInfo::default(),
             hex_input: String::new(),
+            own_colors: crate::toolbar::OwnColors::default(),
             preset_name: String::new(),
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
             search_open: false,
+            search_focus: false,
             clip_watch: snip::ClipWatch::default(),
         };
+        crate::theme::install_fonts(&cc.egui_ctx);
         crate::theme::apply(&cc.egui_ctx, &app.settings);
         if let Some(log) = &mut app.latency {
             log.header(&format!(
@@ -663,6 +717,7 @@ impl SchreibApp {
             tracing::info!("{msg}");
         }
         self.status = Some((msg, error, Instant::now()));
+        self.take_back = None;
     }
 
     /// Ist das Dokument leer und unverändert (eine leere Seite)?
@@ -724,7 +779,10 @@ impl SchreibApp {
         }
         self.apply(Transaction::new(changes), "PDF importieren");
         self.scroll_to_page(at);
-        self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+        self.set_status(
+            format!("PDF importiert: {name} ({})", count(n, "Seite", "Seiten")),
+            false,
+        );
     }
 
     /// Export als PDF oder PNG im Hintergrund.
@@ -758,12 +816,24 @@ impl SchreibApp {
         if path.extension().is_none() {
             path.set_extension(ext);
         }
-        self.commit_stroke();
-        self.end_erase();
-        self.finish_background_preview();
+        self.finish_edits();
         match self.pdf.export(self.tab.doc.clone(), kind, path) {
             Ok(()) => self.set_status("Exportiere …", false),
             Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
+        }
+    }
+
+    /// Suchfeld ein- oder ausblenden; geschlossen verschwinden auch die Treffer.
+    pub(crate) fn toggle_search(&mut self) {
+        self.search_open = !self.search_open;
+        self.search_focus = self.search_open;
+        if !self.search_open {
+            self.pdf.clear_search();
+        } else if !self.search_input.trim().is_empty() {
+            let q = self.search_input.clone();
+            if let Err(e) = self.pdf.search(&self.tab.doc, &q) {
+                self.set_status(e, true);
+            }
         }
     }
 
@@ -830,10 +900,13 @@ impl SchreibApp {
                 }
             })
             .collect();
-        let path = dir.join(format!("{safe}.pdf"));
-        self.commit_stroke();
-        self.end_erase();
-        self.finish_background_preview();
+        let mut path = dir.join(format!("{safe}.pdf"));
+        // Altes Druck-PDF weg: Schlägt der Export fehl, würde sonst das alte geöffnet.
+        // Ist es noch in einem Programm offen, einen freien Namen nehmen.
+        if path.exists() && std::fs::remove_file(&path).is_err() {
+            path = crate::library::unique_path(&dir, &safe, "pdf");
+        }
+        self.finish_edits();
         let kind = ink_pdf::ExportKind::Pdf(ink_pdf::ExportOptions::default());
         match self.pdf.export(self.tab.doc.clone(), kind, path.clone()) {
             Ok(()) => {
@@ -867,11 +940,17 @@ impl SchreibApp {
         if dest.extension().is_none() {
             dest.set_extension("zip");
         }
-        // Speichern, damit der aktuelle Stand mit drin ist.
-        self.save(false);
+        // Speichern, damit der aktuelle Stand mit drin ist (Entwürfe haben noch keinen Ort).
+        self.finish_edits();
+        if !self.tab.draft {
+            self.save_now();
+        }
+        let saved = self.storage.barrier();
         let backups = crate::library::backup_dir(&root);
         let shown = dest.display().to_string();
         self.folder_backup = Some(std::thread::spawn(move || {
+            // Erst packen, wenn alle laufenden Speicheraufträge fertig sind.
+            let _ = saved.recv();
             ink_format::archive::zip_folder(&root, &dest, &|rel| root.join(rel) == backups)
                 .map(|n| (n, shown))
                 .map_err(|e| e.to_string())
@@ -893,7 +972,10 @@ impl SchreibApp {
             return;
         };
         match handle.join() {
-            Ok(Ok((n, path))) => self.set_status(format!("{n} Dateien gesichert in {path}"), false),
+            Ok(Ok((n, path))) => self.set_status(
+                format!("{} gesichert in {path}", count(n, "Datei", "Dateien")),
+                false,
+            ),
             Ok(Err(e)) => self.set_status(format!("Sicherung fehlgeschlagen: {e}"), true),
             Err(_) => self.set_status("Sicherung abgebrochen", true),
         }
@@ -1017,18 +1099,29 @@ impl SchreibApp {
         self.remember_tabs();
     }
 
+    /// Notiz, zu der das Bibliothek-Symbol zurückführt, solange die Bibliothek offen ist.
+    pub(crate) fn note_behind_library(&self) -> Option<usize> {
+        self.active_tab.filter(|_| self.show_library)
+    }
+
     /// Vor dem Wechsel weg vom aktiven Tab: alles abschließen und speichern.
     fn leave_tab(&mut self) {
-        self.commit_stroke();
-        self.end_erase();
-        self.lasso_up();
-        self.commit_text();
-        self.finish_background_preview();
+        self.finish_edits();
         if self.tab.dirty {
             self.save_now();
         } else {
             self.pump_journal();
         }
+    }
+
+    /// Schließt laufende Bearbeitungen (Strich, Radieren, Auswahl ziehen, Textfeld) ab.
+    pub(crate) fn finish_edits(&mut self) {
+        self.settle_inserts();
+        self.commit_stroke();
+        self.end_erase();
+        self.lasso_up();
+        self.commit_text();
+        self.finish_background_preview();
     }
 
     /// Schließt den Tab `i` (vorher wird gespeichert, außer bei `discard`).
@@ -1041,11 +1134,14 @@ impl SchreibApp {
         }
         if Some(i) == self.active_tab {
             if discard {
+                self.inserting.clear();
                 self.commit_stroke();
                 self.end_erase();
                 self.tab.dirty = false;
             } else {
-                self.leave_tab();
+                self.finish_edits();
+                self.pump_journal();
+                self.save_closing(i);
             }
             let key = self.tab.journal.as_ref().map(|j| j.key);
             if let Some(k) = key {
@@ -1064,6 +1160,9 @@ impl SchreibApp {
                 self.activate(next);
             }
         } else {
+            if !discard {
+                self.save_closing(i);
+            }
             if let Some(Some(t)) = self.tabs.get(i)
                 && let Some(j) = &t.journal
             {
@@ -1132,7 +1231,7 @@ impl SchreibApp {
                 .to_owned();
             tab.path = Some(moved.clone());
             // Neuer Titel steht erst nach dem nächsten Speichern in der Datei.
-            tab.dirty = true;
+            tab.dirty = !tab.read_only;
             if let Some(j) = &tab.journal {
                 retarget.push((j.key, moved, tab.doc.title.clone()));
             }
@@ -1220,11 +1319,58 @@ impl SchreibApp {
         self.storage.save(key, job);
         self.tab.saving = true;
         self.tab.dirty = false;
+        self.tab.dirty_since = None;
+    }
+
+    /// Autosave für Tabs im Hintergrund: Beim Wechseln wird gespeichert; hier
+    /// geht es um Fehlversuche (Datei war gesperrt) und umbenannte Notizen.
+    fn autosave_background(&mut self, ctx: &egui::Context) {
+        let now = Instant::now();
+        for i in 0..self.tabs.len() {
+            if Some(i) == self.active_tab {
+                continue;
+            }
+            let Some(t) = self.tab_mut(i) else { continue };
+            if !t.dirty || t.saving || t.read_only || t.is_placeholder() {
+                continue;
+            }
+            match t.save_block {
+                files::SaveBlock::Paused => continue,
+                files::SaveBlock::RetryAt(at) if now < at => {
+                    ctx.request_repaint_after(at - now);
+                    continue;
+                }
+                files::SaveBlock::RetryAt(_) | files::SaveBlock::None => {}
+            }
+            t.doc.title = t.title();
+            let Some(t) = self.tab_ref(i) else { continue };
+            let (Some(path), Some(j)) = (t.path.clone(), &t.journal) else {
+                continue;
+            };
+            let key = j.key;
+            let job = self.save_job_for(t, path, j.seq);
+            self.storage.save(key, job);
+            if let Some(t) = self.tab_mut(i) {
+                t.saving = true;
+                t.dirty = false;
+                t.dirty_since = None;
+            }
+        }
+    }
+
+    /// Läuft gerade eine Bearbeitung (Strich, Radieren, Auswahl ziehen,
+    /// Farbvorschau), die noch nicht im Dokument abgeschlossen ist?
+    fn editing(&self) -> bool {
+        self.active.is_some()
+            || self.erasing.is_some()
+            || self.lasso.is_some()
+            || self.tab.live_bg.is_active()
     }
 
     /// Autosave: nach kurzer Pause ohne Eingabe, bei Dauerschreiben spätestens alle 30 s.
     fn autosave(&mut self, ctx: &egui::Context) {
         self.pump_journal();
+        self.autosave_background(ctx);
         if !self.tab.dirty || self.tab.saving || self.tab.is_placeholder() || self.tab.read_only {
             return;
         }
@@ -1239,14 +1385,17 @@ impl SchreibApp {
             }
             files::SaveBlock::None => {}
         }
-        let busy = self.active.is_some()
-            || self.erasing.is_some()
-            || self.tab.live_bg.is_active()
-            || ctx.input(|i| i.pointer.any_down());
+        let editing = self.editing();
+        let busy = ctx.input(|i| i.pointer.any_down());
         let idle = self.tab.last_change.elapsed();
-        let (idle_needed, max) = autosave_timing(self.tab.path.as_deref());
-        let overdue = idle >= max;
-        if (!busy && idle >= idle_needed) || (overdue && self.active.is_none()) {
+        let unsaved_for = self
+            .tab
+            .dirty_since
+            .get_or_insert_with(Instant::now)
+            .elapsed();
+        let timing = autosave_timing(self.tab.path.as_deref());
+        let idle_needed = timing.0;
+        if autosave_due(timing, idle, unsaved_for, busy, editing) {
             self.save_now();
         } else {
             ctx.request_repaint_after(
@@ -1280,7 +1429,7 @@ impl SchreibApp {
             if !p.exists() {
                 continue;
             }
-            self.open_file(p);
+            self.open_file_now(p);
             if Some(k) == wanted_active {
                 active_path = Some(p.clone());
             }
@@ -1332,7 +1481,12 @@ impl SchreibApp {
                     }
                     self.tab.dirty = true;
                     self.pump_journal();
-                    self.storage.discard(l.path);
+                    if applied == n {
+                        self.storage.discard(l.path);
+                    } else {
+                        // Rest nicht anwendbar: Journal aufheben statt löschen.
+                        crate::storage::set_aside(&self.storage.recovery_dir, &l.path);
+                    }
                     active_path = Some(file);
                     let changes = |k: usize| {
                         if k == 1 {
@@ -1348,14 +1502,7 @@ impl SchreibApp {
                     });
                 }
                 Err(e) => {
-                    let failed = self.storage.recovery_dir.join("nicht-wiederherstellbar");
-                    let moved = std::fs::create_dir_all(&failed).and_then(|()| {
-                        let name = l.path.file_name().unwrap_or_default();
-                        std::fs::rename(&l.path, failed.join(name))
-                    });
-                    if let Err(me) = moved {
-                        tracing::warn!("Journal konnte nicht beiseitegelegt werden: {me}");
-                    }
+                    crate::storage::set_aside(&self.storage.recovery_dir, &l.path);
                     self.set_status(
                         format!("Wiederherstellung von „{title}“ nicht möglich: {e}"),
                         true,
@@ -1384,7 +1531,12 @@ impl SchreibApp {
 
     /// Beim Beenden: alles speichern und die Journale schließen.
     fn shutdown(&mut self) {
-        self.leave_tab();
+        self.finish_edits();
+        self.pump_journal();
+        // Laufende Aufträge abwarten: Was schon gespeichert ist, nicht noch einmal
+        // schreiben (große PDFs brauchen dafür Sekunden).
+        self.storage.flush();
+        self.handle_storage_events();
         self.remember_tabs();
         for i in 0..self.tabs.len() {
             let Some(t) = self.tab_mut(i) else { continue };
@@ -1394,6 +1546,7 @@ impl SchreibApp {
                 continue;
             };
             let (key, seq) = (j.key, j.seq);
+            let mut discard = false;
             if t.dirty || t.saving {
                 let paused = t.save_block == files::SaveBlock::Paused || t.read_only;
                 let job = self.save_job_for(t, path.clone(), seq);
@@ -1406,16 +1559,22 @@ impl SchreibApp {
                 if let Err(e) = result {
                     tracing::error!(?path, "Speichern beim Beenden fehlgeschlagen: {e}");
                     match self.rescue_copy(job) {
-                        Some(copy) => tracing::warn!(?copy, "Kopie gesichert"),
+                        Some(copy) => {
+                            tracing::warn!(?copy, "Kopie gesichert");
+                            discard = files::journal_useless_after_rescue(&e);
+                        }
                         None => {
                             tracing::error!("Auch die Notfallkopie schlug fehl; das Journal bleibt")
                         }
                     }
                 }
             }
-            self.storage.close(key, false);
+            self.storage.close(key, discard);
         }
         self.storage.shutdown();
+        // Neue Dateistände in die Einstellungen übernehmen: Sonst hielte der nächste
+        // Start das eigene Speichern beim Beenden für eine fremde Änderung.
+        self.handle_storage_events();
         self.flush_settings(true);
     }
 
@@ -1517,6 +1676,8 @@ impl SchreibApp {
 
     pub(crate) fn redo(&mut self) {
         self.finish_background_preview();
+        self.commit_stroke();
+        self.end_erase();
         self.lasso_up();
         self.commit_text();
         match self.tab.history.redo(&mut self.tab.doc) {
@@ -1756,10 +1917,13 @@ impl SchreibApp {
                 Ok(pages) => {
                     self.invalidate(&pages);
                     self.tab.dirty = true;
-                    self.set_status(
-                        format!("Durchstreichen: {removed} Strich(e) gelöscht"),
-                        false,
-                    );
+                    // Ohne Knopf: Mitten im Schreiben soll nichts auf der Seite im Weg sein.
+                    let msg = if removed == 1 {
+                        "Durchstreichen: 1 Strich gelöscht".to_owned()
+                    } else {
+                        format!("Durchstreichen: {removed} Striche gelöscht")
+                    };
+                    self.set_status(msg, false);
                 }
                 Err(e) => self.set_status(format!("Durchstreichen fehlgeschlagen: {e}"), true),
             }
@@ -1824,7 +1988,14 @@ impl SchreibApp {
 
     // ---------------------------------------------------------------- Radieren
 
-    fn begin_erase(&mut self, page: usize, source: InputSource, pointer_id: u32, at: Point) {
+    fn begin_erase(
+        &mut self,
+        page: usize,
+        source: InputSource,
+        pointer_id: u32,
+        at: Point,
+        now: Instant,
+    ) {
         self.commit_stroke();
         self.end_erase();
         let Some(p) = self.tab.doc.pages.get(page) else {
@@ -1842,17 +2013,44 @@ impl SchreibApp {
             source,
             pointer_id,
             stroke,
+            started: now,
+            rub: Rub::default(),
+            at,
         });
-        self.erase_to(at);
+        self.erase_to(at, now);
+    }
+
+    /// Durchmesser des Radierers in Punkt; beim schnellen Reiben größer als eingestellt.
+    fn eraser_diameter(&self) -> f32 {
+        let size = self.settings.eraser_size;
+        match &self.erasing {
+            Some(e) if self.settings.eraser_grows => {
+                size * e.rub.factor(size / self.units_per_screen_pt())
+            }
+            _ => size,
+        }
+    }
+
+    /// Reibt der Stift gerade? Misst auf dem Bildschirm, unabhängig vom Zoom.
+    fn track_rub(&mut self, at: Point, now: Instant) {
+        let scale = 1.0 / self.units_per_screen_pt();
+        if let Some(e) = &mut self.erasing {
+            e.at = at;
+            let t = now.saturating_duration_since(e.started).as_secs_f32();
+            e.rub.update(t, Point::new(at.x * scale, at.y * scale));
+        }
     }
 
     /// Radiert von der letzten Position bis `to` (Seitenkoordinaten der Startseite).
     /// Der Weg wird als Kapsel geprüft; die Netze werden erst beim Zeichnen
     /// (einmal pro Frame) und nur für geänderte Blöcke neu aufgebaut.
-    fn erase_to(&mut self, to: Point) {
+    fn erase_to(&mut self, to: Point, now: Instant) {
+        self.track_rub(to, now);
+        let radius = self.eraser_diameter() * 0.5;
         let Some(session) = &mut self.erasing else {
             return;
         };
+        session.stroke.set_radius(radius);
         let Some(page) = self.tab.doc.pages.get_mut(session.page) else {
             return;
         };
@@ -1903,7 +2101,9 @@ impl SchreibApp {
             || self.settings_dialog.is_some()
             || self.sticker_draft.is_some()
             || self.palette.is_some()
-            || self.measure_dialog_open();
+            || self.measure_dialog_open()
+            // Rückfragen (Speicherproblem, Entwurf schließen, Datei gesperrt …).
+            || ctx.memory(|m| m.top_modal_layer().is_some());
         let mut menu_open = !dialog && (ctx.any_popup_open() || self.touch.menu.is_some());
         let capture = (!dialog).then_some([
             canvas_rect.min.x * ppp,
@@ -1926,9 +2126,11 @@ impl SchreibApp {
         };
         // Schwebendes Dokument: dort wirkt der Stift wie eine Maus.
         holes.extend(self.float_capture_hole(canvas_rect, ppp));
+        let button = self.take_back_button.map(|r| (egui::Order::Foreground, r));
+        holes.extend(menus::capture_holes(button, canvas_rect, ppp));
         pen.set_capture_holes(&holes);
         let samples: Vec<PenSample> = pen.drain().collect();
-        for s in samples {
+        for (k, &s) in samples.iter().enumerate() {
             self.debug.record(s);
             if let Some(log) = &mut self.latency {
                 log.event(&s);
@@ -1977,7 +2179,13 @@ impl SchreibApp {
                         zoom_box::ZoomDown::Ignored => continue,
                         zoom_box::ZoomDown::Write(page, pt) => {
                             if self.wants_erase(s.eraser) {
-                                self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                                self.begin_erase(
+                                    page,
+                                    InputSource::NativePen,
+                                    s.pointer_id,
+                                    pt,
+                                    s.received,
+                                );
                             } else {
                                 let p = to_stroke_point(pt, &s, 0);
                                 self.begin_stroke(
@@ -2087,7 +2295,13 @@ impl SchreibApp {
                         continue;
                     };
                     if self.wants_erase(s.eraser) {
-                        self.begin_erase(page, InputSource::NativePen, s.pointer_id, pt);
+                        self.begin_erase(
+                            page,
+                            InputSource::NativePen,
+                            s.pointer_id,
+                            pt,
+                            s.received,
+                        );
                     } else {
                         let p = to_stroke_point(pt, &s, 0);
                         self.begin_stroke(page, InputSource::NativePen, s.pointer_id, s.time_ms, p);
@@ -2143,7 +2357,14 @@ impl SchreibApp {
                         && l.source == InputSource::NativePen
                         && l.pointer_id == s.pointer_id
                     {
+                        // Auswahl ziehen: Nur die letzte Position dieses Frames zählt. Jede
+                        // Bewegung bildet alle ausgewählten Elemente neu ab, der Stift
+                        // liefert aber mehrere Punkte je Frame.
+                        let superseded = samples.get(k + 1).is_some_and(|n| {
+                            n.phase == PenPhase::Move && n.pointer_id == s.pointer_id
+                        });
                         if s.phase == PenPhase::Move
+                            && !(superseded && self.selection_dragging())
                             && let Some(slot) = self.lasso_page().and_then(|p| slots.get(p))
                         {
                             let pt = self.tab.camera.page_point(canvas_rect, slot, screen);
@@ -2169,7 +2390,7 @@ impl SchreibApp {
                             Some(self.tab.camera.page_point(canvas_rect, slot, screen))
                         }) && s.phase != PenPhase::Cancel
                         {
-                            self.erase_to(pt);
+                            self.erase_to(pt, s.received);
                         }
                         if s.phase != PenPhase::Move {
                             self.end_erase();
@@ -2240,7 +2461,7 @@ impl SchreibApp {
                     false,
                 );
                 if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, screen) {
-                    self.begin_erase(page, source, s.pointer_id, pt);
+                    self.begin_erase(page, source, s.pointer_id, pt, s.received);
                 }
             }
             barrel::BarrelTool::Action(_) => {}
@@ -2311,7 +2532,13 @@ impl SchreibApp {
                             zoom_box::ZoomDown::Ignored => continue,
                             zoom_box::ZoomDown::Write(page, pt) => {
                                 if self.wants_erase(false) {
-                                    self.begin_erase(page, InputSource::Pointer, 0, pt);
+                                    self.begin_erase(
+                                        page,
+                                        InputSource::Pointer,
+                                        0,
+                                        pt,
+                                        Instant::now(),
+                                    );
                                 } else {
                                     let p = StrokePoint::new(pt.x, pt.y, 1.0);
                                     self.begin_stroke(page, InputSource::Pointer, 0, 0, p);
@@ -2361,7 +2588,7 @@ impl SchreibApp {
                         if let Some((page, pt)) = self.tab.camera.hit_page(canvas_rect, slots, pos)
                         {
                             if self.wants_erase(false) {
-                                self.begin_erase(page, InputSource::Pointer, 0, pt);
+                                self.begin_erase(page, InputSource::Pointer, 0, pt, Instant::now());
                             } else {
                                 self.begin_stroke(
                                     page,
@@ -2452,7 +2679,7 @@ impl SchreibApp {
                             let slot = slots.get(e.page)?;
                             Some(self.tab.camera.page_point(canvas_rect, slot, pos))
                         }) {
-                            self.erase_to(pt);
+                            self.erase_to(pt, Instant::now());
                         }
                         continue;
                     }
@@ -2558,6 +2785,15 @@ impl SchreibApp {
         if self.tab.needs_fit && canvas_rect.width() > 0.0 {
             self.tab.camera.fit_width(canvas_rect, doc_size);
             self.tab.needs_fit = false;
+        }
+        if let Some(to) = self.tab.zoom_to.take() {
+            let page = slots
+                .get(self.tab.current_page)
+                .map_or(Vec2::ZERO, |s| s.rect.size());
+            self.tab.camera.zoom_to(canvas_rect, doc_size, page, to);
+            if to == canvas::ZoomTo::Page {
+                self.tab.scroll_target = Some(self.tab.current_page);
+            }
         }
         self.present_fit(canvas_rect, &slots);
 
@@ -2781,6 +3017,11 @@ impl SchreibApp {
                 |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
             );
         }
+        self.bottom.add(&ctx, canvas_rect.max.y);
+        if self.zoom_box.is_some() {
+            let panel = zoom_box::panel_rect(canvas_rect);
+            self.bottom.add(&ctx, panel.min.y);
+        }
         self.cover_overlay(&ctx, &painter, canvas_rect, &slots);
         self.ruler_overlay(&painter, canvas_rect);
         self.measure_ui(&ctx, &painter, canvas_rect, &slots);
@@ -2919,7 +3160,13 @@ impl SchreibApp {
             }
             pos = Some(p + d).filter(|q| canvas_rect.contains(*q)).or(pos);
         }
-        let diameter_pt = (self.settings.eraser_size * self.tab.camera.zoom).max(4.0);
+        // Ruht der Stift, kommen keine neuen Punkte: hier weiterlaufen lassen, damit
+        // ein gewachsener Radierer wieder schrumpft.
+        if let Some(e) = self.erasing.as_ref().filter(|e| e.rub.grown()) {
+            self.track_rub(e.at, Instant::now());
+            ctx.request_repaint();
+        }
+        let diameter_pt = (self.eraser_diameter() / self.units_per_screen_pt()).max(4.0);
         let mut overlay = pos.is_some();
         if let Some(pen) = &self.pen {
             let cursor = match pos {
@@ -3119,7 +3366,7 @@ impl SchreibApp {
                     self.close_tab(a);
                 }
             }
-            Action::FitWidth => self.tab.needs_fit = true,
+            Action::FitWidth => self.tab.zoom_to = Some(canvas::ZoomTo::Width),
             Action::Present => {
                 if in_note || self.presenting() {
                     self.toggle_presentation(ctx);
@@ -3170,6 +3417,11 @@ impl SchreibApp {
     }
 }
 
+/// Anzahl mit passender Ein- oder Mehrzahl: „1 Seite“, „2 Seiten“.
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn file_name_of(path: &Path, fallback: &str) -> String {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -3199,6 +3451,7 @@ impl eframe::App for SchreibApp {
             self.debug.record_frame(now, cpu);
         }
 
+        crate::press::begin_frame(&ctx);
         self.handle_storage_events();
         self.watch_clipboard(&ctx);
         self.file_dialogs_ui(&ctx);
@@ -3274,6 +3527,7 @@ impl eframe::App for SchreibApp {
 
         crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
         self.poll_folder_backup(&ctx);
+        self.poll_loading(&ctx);
         if self.picking_color {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -3336,7 +3590,9 @@ impl eframe::App for SchreibApp {
         if self.settings.show_diagnostics {
             egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         }
+        // Die Meldung steht über den Leisten des letzten Bilds; danach neu stapeln.
         crate::toolbar::toast(self, &ctx);
+        self.bottom.clear();
         self.template_dialog_ui(&ctx);
         self.sticker_draft_ui(&ctx);
         self.settings_dialog_ui(&ctx);
@@ -3436,5 +3692,19 @@ mod autosave_tests {
         let note = autosave_timing(Some(std::path::Path::new("Notiz.snote")));
         assert!(pdf.0 > note.0 && pdf.1 > note.1);
         assert_eq!(autosave_timing(None), note);
+    }
+
+    #[test]
+    fn autosave_happens_even_when_writing_without_pause() {
+        let timing = (Duration::from_secs(2), Duration::from_secs(30));
+        let s = Duration::from_secs;
+        let short = Duration::from_millis(200);
+        // Pause nach dem Schreiben.
+        assert!(autosave_due(timing, s(2), s(5), false, false));
+        assert!(!autosave_due(timing, short, s(5), false, false));
+        // Dauerschreiben: die letzte Änderung ist immer frisch, trotzdem fällig.
+        assert!(autosave_due(timing, short, s(30), true, false));
+        // Mitten in Strich, Radieren oder Ziehen nie speichern.
+        assert!(!autosave_due(timing, s(60), s(60), false, true));
     }
 }

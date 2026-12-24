@@ -126,7 +126,7 @@ impl SchreibApp {
         let modal = egui::Modal::new(egui::Id::unique("befehlspalette")).show(ctx, |ui| {
             ui.set_width(440.0);
             let r = ui.add(
-                egui::TextEdit::singleline(&mut p.query)
+                crate::theme::text_field(&mut p.query)
                     .hint_text("Befehl suchen …")
                     .desired_width(f32::INFINITY),
             );

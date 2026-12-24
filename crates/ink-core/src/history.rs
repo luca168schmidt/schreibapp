@@ -166,7 +166,7 @@ impl Change {
             | Self::SetPageMarks { .. }
             | Self::SetPageTitle { .. }
             | Self::SetPageBookmarkColor { .. } => None,
-            | Self::SetPageScale { .. } => None,
+            Self::SetPageScale { .. } => None,
         }
     }
 
@@ -335,9 +335,17 @@ pub struct History {
     undo: Vec<Transaction>,
     redo: Vec<Transaction>,
     applied: Vec<Transaction>,
+    revision: u64,
 }
 
 impl History {
+    /// Zählt jeden Schritt, auch Rückgängig und Wiederholen: Gleicher Wert heißt,
+    /// am Dokument ist seitdem nichts geschehen.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Führt eine Aktion aus und legt sie auf den Undo-Stapel. Leert den Redo-Stapel.
     /// Gibt die betroffenen Seiten zurück.
     pub fn execute(
@@ -353,6 +361,7 @@ impl History {
         self.applied.push(tx.clone());
         self.undo.push(tx);
         self.redo.clear();
+        self.revision += 1;
         Ok(pages)
     }
 
@@ -363,12 +372,14 @@ impl History {
             self.applied.push(tx.clone());
             self.undo.push(tx);
             self.redo.clear();
+            self.revision += 1;
         }
     }
 
     /// Macht die letzte Aktion rückgängig. `None`, wenn nichts rückgängig zu machen ist.
     pub fn undo(&mut self, doc: &mut Document) -> Option<Result<BTreeSet<PageId>, HistoryError>> {
         let tx = self.undo.pop()?;
+        self.revision += 1;
         let inverse = tx.inverse();
         Some(match inverse.apply(doc) {
             Ok(()) => {
@@ -384,6 +395,7 @@ impl History {
     /// Wiederholt die zuletzt rückgängig gemachte Aktion.
     pub fn redo(&mut self, doc: &mut Document) -> Option<Result<BTreeSet<PageId>, HistoryError>> {
         let tx = self.redo.pop()?;
+        self.revision += 1;
         Some(match tx.apply(doc) {
             Ok(()) => {
                 let pages = tx.pages();

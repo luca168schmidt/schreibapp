@@ -31,8 +31,7 @@ impl SchreibApp {
             ui.heading("Einstellungen");
             ui.add_space(8.0);
             let max_h = ui.ctx().content_rect().height() * 0.72;
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
+            crate::menu_ui::scroll_up_to(max_h)
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Erscheinungsbild").strong());
                     ui.horizontal(|ui| {
@@ -63,16 +62,9 @@ impl SchreibApp {
                                 self.settings_changed();
                             }
                         }
-                        let mut c = egui::Color32::from_rgb(cur.r, cur.g, cur.b);
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut c,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .on_hover_text("Eigene Akzentfarbe")
-                        .changed()
-                        {
-                            self.settings.accent = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                        let mut c = cur;
+                        if crate::color_ui::color_button(ui, &mut c, "Eigene Akzentfarbe") {
+                            self.settings.accent = c;
                             crate::theme::apply(ui.ctx(), &self.settings);
                             self.settings_changed();
                         }
@@ -394,7 +386,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if app.settings.preview == PreviewMode::Prognose {
             ui.label("Vorlauf");
             ui.add(
-                egui::DragValue::new(&mut app.settings.predict_ms)
+                crate::theme::number(&mut app.settings.predict_ms)
                     .range(0.0..=60.0)
                     .speed(0.5)
                     .suffix(" ms"),

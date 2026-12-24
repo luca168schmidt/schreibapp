@@ -155,17 +155,14 @@ impl SchreibApp {
             return;
         };
         let pt_per_px = super::insert::PT_PER_PX / ctx.pixels_per_point().max(0.1);
-        match crate::images::prepare_rgba(width, height, rgba) {
-            Ok(p) => {
-                if self.insert_prepared("Bildschirmausschnitt.png", p, None, pt_per_px) {
-                    self.set_status(snip_status(self), false);
-                }
-            }
-            Err(e) => self.set_status(
-                format!("Ausschnitt konnte nicht eingefügt werden: {e}"),
-                true,
-            ),
-        }
+        let done = snip_status(self);
+        self.begin_insert(
+            "Bildschirmausschnitt.png".to_owned(),
+            None,
+            pt_per_px,
+            Some(done),
+            move || crate::images::prepare_rgba(width, height, rgba),
+        );
     }
 }
 
