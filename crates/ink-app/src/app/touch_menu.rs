@@ -762,13 +762,11 @@ impl SchreibApp {
                     .inner_margin(egui::Margin::same(MENU_PAD))
                     .show(ui, |ui| {
                         ui.set_width(MENU_W);
-                        egui::ScrollArea::vertical()
-                            .max_height(max_h)
-                            .show(ui, |ui| {
-                                ui.set_width(MENU_W);
-                                ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
-                                picked = self.menu_contents(ui, &mut menu);
-                            });
+                        crate::menu_ui::scroll_up_to(max_h).show(ui, |ui| {
+                            ui.set_width(MENU_W);
+                            ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+                            picked = self.menu_contents(ui, &mut menu);
+                        });
                     });
             });
         let new_rect = area.response.rect;

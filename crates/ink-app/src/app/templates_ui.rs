@@ -324,181 +324,181 @@ impl SchreibApp {
                 }
             });
             ui.separator();
-            egui::ScrollArea::vertical().max_height(options_h).show(ui, |ui| {
-            if matches!(
-                tpl,
-                Template::Coord(_) | Template::Polar(_) | Template::Log(_)
-            ) {
-                ui.horizontal(|ui| {
-                    ui.label("Art");
-                    if ui
-                        .selectable_label(matches!(tpl, Template::Coord(_)), "Kartesisch")
-                        .clicked()
-                    {
-                        tpl = Template::Coord(CoordSystem::default());
-                    }
-                    if ui
-                        .selectable_label(matches!(tpl, Template::Polar(_)), "Polar")
-                        .clicked()
-                    {
-                        tpl = Template::Polar(PolarGrid::default());
-                    }
-                    if ui
-                        .selectable_label(matches!(tpl, Template::Log(_)), "Logarithmisch")
-                        .clicked()
-                    {
-                        tpl = Template::Log(LogGrid::default());
-                    }
-                });
-            }
-            egui::Grid::new("vorlage-werte")
-                .num_columns(4)
-                .spacing(vec2(10.0, 6.0))
-                .show(ui, |ui| match &mut tpl {
-                    Template::Coord(c) => coord_fields(ui, c),
-                    Template::Plot(p) => coord_fields(ui, &mut p.coord),
-                    Template::Polar(p) => {
-                        num(ui, "Radius bis", &mut p.max_r, 0.5, 0.5..=100.0);
-                        num(ui, "Schritt", &mut p.step, 0.1, 0.05..=100.0);
-                        ui.end_row();
-                        num(ui, "Winkel alle", &mut p.angle_step, 1.0, 5.0..=180.0);
-                        cm(ui, "Einheit", &mut p.unit, 0.1..=10.0);
-                        ui.end_row();
-                        ui.checkbox(&mut p.labels, "Beschriftung");
-                        ui.end_row();
-                    }
-                    Template::Log(l) => {
-                        decades(ui, "x-Achse", &mut l.x_decades, &mut l.x_start);
-                        decades(ui, "y-Achse", &mut l.y_decades, &mut l.y_start);
-                        cm(ui, "Dekade", &mut l.decade, 1.0..=15.0);
-                        ui.checkbox(&mut l.labels, "Beschriftung");
-                        ui.end_row();
-                    }
-                    Template::Table(t) => {
-                        ui.label("Zeilen");
-                        ui.add(crate::theme::number(&mut t.rows).range(1..=60));
-                        ui.label("Spalten");
-                        ui.add(crate::theme::number(&mut t.cols).range(1..=30));
-                        ui.end_row();
-                        cm(ui, "Zellbreite", &mut t.cell_w, 0.3..=15.0);
-                        cm(ui, "Zellhöhe", &mut t.cell_h, 0.3..=10.0);
-                        ui.end_row();
-                        ui.checkbox(&mut t.header, "Kopfzeile absetzen");
-                        ui.end_row();
-                    }
-                    Template::NumberLine(n) => {
-                        num(ui, "von", &mut n.min, 0.5, -1000.0..=1000.0);
-                        num(ui, "bis", &mut n.max, 0.5, -1000.0..=1000.0);
-                        ui.end_row();
-                        num(ui, "Schritt", &mut n.step, 0.1, 0.01..=1000.0);
-                        cm(ui, "Einheit", &mut n.unit, 0.1..=10.0);
-                        ui.end_row();
-                        ui.checkbox(&mut n.labels, "Beschriftung");
-                        ui.end_row();
-                    }
-                    Template::Logic(l) => {
-                        ui.label("Darstellung");
-                        ui.horizontal(|ui| {
-                            for k in LogicKind::ALL {
-                                ui.selectable_value(&mut l.kind, k, k.label());
-                            }
-                        });
-                        ui.end_row();
-                        ui.label("Ausdruck");
-                        ui.add(
-                            crate::theme::text_field(&mut l.expr)
-                                .hint_text("z. B. Y = A·B + !C")
-                                .min_size(vec2(300.0, 0.0)),
-                        );
-                        ui.end_row();
-                        if let Err(e) = ink_core::logic::parse(&l.expr) {
-                            ui.label("");
-                            ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e.to_string());
-                            ui.end_row();
-                        } else if l.kind == LogicKind::KMap
-                            && ink_core::logic::parse(&l.expr)
-                                .is_ok_and(|f| !(1..=4).contains(&f.vars.len()))
+            crate::menu_ui::scroll_up_to(options_h).show(ui, |ui| {
+                if matches!(
+                    tpl,
+                    Template::Coord(_) | Template::Polar(_) | Template::Log(_)
+                ) {
+                    ui.horizontal(|ui| {
+                        ui.label("Art");
+                        if ui
+                            .selectable_label(matches!(tpl, Template::Coord(_)), "Kartesisch")
+                            .clicked()
                         {
-                            ui.label("");
-                            ui.colored_label(
-                                Color32::from_rgb(0xC6, 0x28, 0x28),
-                                "KV-Diagramm: 1 bis 4 Variablen",
-                            );
+                            tpl = Template::Coord(CoordSystem::default());
+                        }
+                        if ui
+                            .selectable_label(matches!(tpl, Template::Polar(_)), "Polar")
+                            .clicked()
+                        {
+                            tpl = Template::Polar(PolarGrid::default());
+                        }
+                        if ui
+                            .selectable_label(matches!(tpl, Template::Log(_)), "Logarithmisch")
+                            .clicked()
+                        {
+                            tpl = Template::Log(LogGrid::default());
+                        }
+                    });
+                }
+                egui::Grid::new("vorlage-werte")
+                    .num_columns(4)
+                    .spacing(vec2(10.0, 6.0))
+                    .show(ui, |ui| match &mut tpl {
+                        Template::Coord(c) => coord_fields(ui, c),
+                        Template::Plot(p) => coord_fields(ui, &mut p.coord),
+                        Template::Polar(p) => {
+                            num(ui, "Radius bis", &mut p.max_r, 0.5, 0.5..=100.0);
+                            num(ui, "Schritt", &mut p.step, 0.1, 0.05..=100.0);
+                            ui.end_row();
+                            num(ui, "Winkel alle", &mut p.angle_step, 1.0, 5.0..=180.0);
+                            cm(ui, "Einheit", &mut p.unit, 0.1..=10.0);
+                            ui.end_row();
+                            ui.checkbox(&mut p.labels, "Beschriftung");
                             ui.end_row();
                         }
-                    }
-                    Template::Symbol(s) => {
-                        ui.label("Bauteil");
-                        let before = s.kind;
-                        egui::ComboBox::from_id_salt("schaltzeichen")
-                            .selected_text(s.kind.label())
-                            .height(420.0)
-                            .show_ui(ui, |ui| {
-                                for k in ink_core::circuit::SymbolKind::ALL {
-                                    ui.selectable_value(&mut s.kind, k, k.label());
+                        Template::Log(l) => {
+                            decades(ui, "x-Achse", &mut l.x_decades, &mut l.x_start);
+                            decades(ui, "y-Achse", &mut l.y_decades, &mut l.y_start);
+                            cm(ui, "Dekade", &mut l.decade, 1.0..=15.0);
+                            ui.checkbox(&mut l.labels, "Beschriftung");
+                            ui.end_row();
+                        }
+                        Template::Table(t) => {
+                            ui.label("Zeilen");
+                            ui.add(crate::theme::number(&mut t.rows).range(1..=60));
+                            ui.label("Spalten");
+                            ui.add(crate::theme::number(&mut t.cols).range(1..=30));
+                            ui.end_row();
+                            cm(ui, "Zellbreite", &mut t.cell_w, 0.3..=15.0);
+                            cm(ui, "Zellhöhe", &mut t.cell_h, 0.3..=10.0);
+                            ui.end_row();
+                            ui.checkbox(&mut t.header, "Kopfzeile absetzen");
+                            ui.end_row();
+                        }
+                        Template::NumberLine(n) => {
+                            num(ui, "von", &mut n.min, 0.5, -1000.0..=1000.0);
+                            num(ui, "bis", &mut n.max, 0.5, -1000.0..=1000.0);
+                            ui.end_row();
+                            num(ui, "Schritt", &mut n.step, 0.1, 0.01..=1000.0);
+                            cm(ui, "Einheit", &mut n.unit, 0.1..=10.0);
+                            ui.end_row();
+                            ui.checkbox(&mut n.labels, "Beschriftung");
+                            ui.end_row();
+                        }
+                        Template::Logic(l) => {
+                            ui.label("Darstellung");
+                            ui.horizontal(|ui| {
+                                for k in LogicKind::ALL {
+                                    ui.selectable_value(&mut l.kind, k, k.label());
                                 }
                             });
-                        if s.kind != before {
-                            s.kind.default_name().clone_into(&mut s.name);
-                        }
-                        ui.end_row();
-                        ui.label("Bezeichnung");
-                        ui.add(
-                            crate::theme::text_field(&mut s.name)
-                                .hint_text("z. B. R1 = 1 kΩ")
-                                .desired_width(160.0),
-                        );
-                        ui.end_row();
-                        ui.checkbox(&mut s.vertical, "Senkrecht");
-                        ui.end_row();
-                        cm(ui, "Raster", &mut s.grid, 0.2..=1.5);
-                        ui.end_row();
-                    }
-                    Template::Calc(c) => {
-                        ui.label("Ausdruck");
-                        let r = ui.add(
-                            crate::theme::text_field(&mut c.expr)
-                                .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
-                                .min_size(vec2(300.0, 0.0)),
-                        );
-                        if c.expr.is_empty() && !r.has_focus() {
-                            r.request_focus();
-                        }
-                        ui.end_row();
-                        ui.label("Ergebnis");
-                        if c.expr.trim().is_empty() {
-                            ui.weak("–");
-                        } else {
-                            match c.result() {
-                                Ok(v) => {
-                                    ui.strong(v);
-                                }
-                                Err(e) => {
-                                    ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
-                                }
+                            ui.end_row();
+                            ui.label("Ausdruck");
+                            ui.add(
+                                crate::theme::text_field(&mut l.expr)
+                                    .hint_text("z. B. Y = A·B + !C")
+                                    .min_size(vec2(300.0, 0.0)),
+                            );
+                            ui.end_row();
+                            if let Err(e) = ink_core::logic::parse(&l.expr) {
+                                ui.label("");
+                                ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e.to_string());
+                                ui.end_row();
+                            } else if l.kind == LogicKind::KMap
+                                && ink_core::logic::parse(&l.expr)
+                                    .is_ok_and(|f| !(1..=4).contains(&f.vars.len()))
+                            {
+                                ui.label("");
+                                ui.colored_label(
+                                    Color32::from_rgb(0xC6, 0x28, 0x28),
+                                    "KV-Diagramm: 1 bis 4 Variablen",
+                                );
+                                ui.end_row();
                             }
                         }
-                        ui.end_row();
-                        num(ui, "Schriftgröße", &mut c.size, 0.5, 6.0..=72.0);
-                        ui.end_row();
-                    }
-                });
-            if let Template::Plot(p) = &mut tpl {
-                ui.add_space(4.0);
-                function_list(ui, p);
-            }
-            if matches!(tpl, Template::Logic(_)) {
-                ui.weak(
-                    "NICHT: ! ~ ¬ A' · UND: & * · oder nebeneinander · ODER: | + · XOR: ^ oder xor · \
-                     Konstanten 0 und 1 · bis 6 Variablen",
-                );
-            }
-            if matches!(tpl, Template::Calc(_)) {
-                ui.weak(
-                    "Funktionen: sin cos tan asin acos atan sinh cosh tanh exp ln log log2 \
-                     sqrt abs floor ceil round sign · Konstanten: pi e · Komma oder Punkt",
-                );
-            }
+                        Template::Symbol(s) => {
+                            ui.label("Bauteil");
+                            let before = s.kind;
+                            egui::ComboBox::from_id_salt("schaltzeichen")
+                                .selected_text(s.kind.label())
+                                .height(420.0)
+                                .show_ui(ui, |ui| {
+                                    for k in ink_core::circuit::SymbolKind::ALL {
+                                        ui.selectable_value(&mut s.kind, k, k.label());
+                                    }
+                                });
+                            if s.kind != before {
+                                s.kind.default_name().clone_into(&mut s.name);
+                            }
+                            ui.end_row();
+                            ui.label("Bezeichnung");
+                            ui.add(
+                                crate::theme::text_field(&mut s.name)
+                                    .hint_text("z. B. R1 = 1 kΩ")
+                                    .desired_width(160.0),
+                            );
+                            ui.end_row();
+                            ui.checkbox(&mut s.vertical, "Senkrecht");
+                            ui.end_row();
+                            cm(ui, "Raster", &mut s.grid, 0.2..=1.5);
+                            ui.end_row();
+                        }
+                        Template::Calc(c) => {
+                            ui.label("Ausdruck");
+                            let r = ui.add(
+                                crate::theme::text_field(&mut c.expr)
+                                    .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
+                                    .min_size(vec2(300.0, 0.0)),
+                            );
+                            if c.expr.is_empty() && !r.has_focus() {
+                                r.request_focus();
+                            }
+                            ui.end_row();
+                            ui.label("Ergebnis");
+                            if c.expr.trim().is_empty() {
+                                ui.weak("–");
+                            } else {
+                                match c.result() {
+                                    Ok(v) => {
+                                        ui.strong(v);
+                                    }
+                                    Err(e) => {
+                                        ui.colored_label(Color32::from_rgb(0xC6, 0x28, 0x28), e);
+                                    }
+                                }
+                            }
+                            ui.end_row();
+                            num(ui, "Schriftgröße", &mut c.size, 0.5, 6.0..=72.0);
+                            ui.end_row();
+                        }
+                    });
+                if let Template::Plot(p) = &mut tpl {
+                    ui.add_space(4.0);
+                    function_list(ui, p);
+                }
+                if matches!(tpl, Template::Logic(_)) {
+                    ui.weak(
+                        "NICHT: ! ~ ¬ A' · UND: & * · oder nebeneinander · ODER: | + · XOR: ^ oder xor · \
+                         Konstanten 0 und 1 · bis 6 Variablen",
+                    );
+                }
+                if matches!(tpl, Template::Calc(_)) {
+                    ui.weak(
+                        "Funktionen: sin cos tan asin acos atan sinh cosh tanh exp ln log log2 \
+                         sqrt abs floor ceil round sign · Konstanten: pi e · Komma oder Punkt",
+                    );
+                }
             });
             ui.add_space(6.0);
             let items = tpl.build();

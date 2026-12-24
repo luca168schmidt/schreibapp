@@ -957,8 +957,7 @@ fn dialogs(app: &mut SchreibApp, ctx: &egui::Context, _dir: &Path, action: &mut 
                     crate::storage::BACKUP_INTERVAL.as_secs() / 60
                 ));
             }
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
+            crate::menu_ui::scroll_up_to(320.0)
                 .show(ui, |ui| {
                     for b in list {
                         ui.horizontal(|ui| {

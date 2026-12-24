@@ -31,8 +31,7 @@ impl SchreibApp {
             ui.heading("Einstellungen");
             ui.add_space(8.0);
             let max_h = ui.ctx().content_rect().height() * 0.72;
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
+            crate::menu_ui::scroll_up_to(max_h)
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Erscheinungsbild").strong());
                     ui.horizontal(|ui| {

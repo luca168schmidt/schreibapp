@@ -33,19 +33,27 @@ fn max_height(screen: Rect, anchor: Option<Rect>, frame: f32) -> f32 {
     (space - frame - EDGE_GAP).max(MIN_HEIGHT)
 }
 
+/// Senkrecht scrollender Inhalt, höchstens `height` hoch.
+///
+/// Dialoge und Menüs merken sich ihre letzte Größe; ein Scrollbereich darin nähme
+/// nur diese ein. Er öffnete zu klein und wuchs erst beim nächsten Neuzeichnen
+/// (Maus bewegen) auf seine richtige Höhe.
+pub(crate) fn scroll_up_to(height: f32) -> egui::ScrollArea {
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .min_scrolled_height(height)
+}
+
 /// Inhalt eines Menüs; scrollt, wenn er nicht ins Fenster passt.
 fn fit<R>(ui: &mut Ui, anchor: Option<Rect>, content: impl FnOnce(&mut Ui) -> R) -> R {
     let frame = egui::Frame::menu(ui.style()).total_margin().sum().y + ui.spacing().menu_spacing;
     let height = max_height(ui.ctx().content_rect(), anchor, frame);
-    ui.set_max_height(height);
     // Der dünne Balken ist immer zu sehen, solange es weitergeht, und liegt
     // neben dem Inhalt statt darauf.
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.dormant_handle_opacity = 0.5;
     scroll.floating_allocated_width = SCROLL_BAR_SPACE;
-    let mut area = egui::ScrollArea::vertical()
-        .max_height(height)
-        .scroll_source(egui::scroll_area::ScrollSource::ALL);
+    let mut area = scroll_up_to(height).scroll_source(egui::scroll_area::ScrollSource::ALL);
     if ui.is_sizing_pass() {
         // Frisch geöffnet: oben anfangen.
         area = area.vertical_scroll_offset(0.0);
@@ -124,6 +132,42 @@ mod tests {
         assert_eq!(max_height(SCREEN, None, 30.0), 854.0);
         let tiny = Rect::from_min_size(Pos2::ZERO, vec2(300.0, 100.0));
         assert_eq!(max_height(tiny, None, 30.0), MIN_HEIGHT);
+    }
+
+    /// Ein Dialog hat sofort seine endgültige Höhe.
+    #[test]
+    fn a_scrolling_dialog_opens_at_its_final_height() {
+        let ctx = egui::Context::default();
+        let mut heights = Vec::new();
+        let mut title = Rect::NOTHING;
+        let mut content = Rect::NOTHING;
+        for _ in 0..8 {
+            let input = egui::RawInput {
+                screen_rect: Some(SCREEN),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let shown = egui::Modal::new(egui::Id::unique("probe")).show(ui.ctx(), |ui| {
+                    title = ui.heading("Titel").rect;
+                    content = scroll_up_to(600.0)
+                        .show(ui, |ui| {
+                            for i in 0..60 {
+                                ui.label(format!("Zeile {i}"));
+                            }
+                        })
+                        .inner_rect;
+                });
+                heights.push(shown.response.rect.height());
+            });
+            out.textures_delta.clear();
+        }
+        // Bild 1 misst nur und ist unsichtbar.
+        assert!(heights[1] > 600.0, "{heights:?}");
+        assert_eq!(heights[1], heights[7], "{heights:?}");
+        assert!(
+            content.top() >= title.bottom(),
+            "Inhalt liegt auf dem Titel"
+        );
     }
 
     /// Ein Menü mit 60 Einträgen bleibt im Fenster und beginnt unter dem Knopf.
