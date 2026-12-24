@@ -232,6 +232,10 @@ fn select(app: &mut SchreibApp, index: usize, toggle: bool, range: bool) {
 /// sortiert um, Rechtsklick öffnet das Kontextmenü.
 pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut action: Option<PageAction> = None;
+    // Die Leiste ist schmal: Mit den üblichen Abständen ragten „Anmerkungen“,
+    // „Exportieren“ und der Seitenfilter über den Rand hinaus.
+    ui.spacing_mut().button_padding.x = 6.0;
+    ui.spacing_mut().item_spacing.x = 4.0;
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         ui.strong("Seiten");
@@ -300,7 +304,8 @@ pub fn sidebar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let current = app.page_filter.map_or("Alle Seiten", PageMark::label);
         egui::ComboBox::from_id_salt("seitenfilter")
             .selected_text(egui::RichText::new(current).small())
-            .width(ui.available_width() - 8.0)
+            .width(ui.available_width())
+            .truncate()
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut app.page_filter, None, "Alle Seiten");
                 for m in PageMark::ALL {
