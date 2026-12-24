@@ -167,6 +167,20 @@ fn paint_tape(painter: &egui::Painter, pts: &[Pos2], fill: Color32, open: bool, 
     ));
 }
 
+/// Holt den Tastaturfokus, solange `wanted` gesetzt ist.
+///
+/// Der Tipp, der das Feld öffnet, landet auf der Schreibfläche. Beim Loslassen
+/// zählt er für egui als Klick neben das Feld und nähme ihm den Fokus wieder;
+/// das Feld verschwände sofort. Deshalb gilt der Wunsch, bis der Klick vorbei ist.
+fn hold_focus(field: &egui::Response, wanted: &mut bool) {
+    if *wanted {
+        field.request_focus();
+        *wanted = field
+            .ctx
+            .input(|i| i.pointer.any_down() || i.pointer.any_released());
+    }
+}
+
 /// Zeilen, wie egui den Text bei `width` umbricht.
 fn wrap_lines(ctx: &egui::Context, text: &str, font_size: f32, width: f32) -> Vec<String> {
     let galley = ctx.fonts_mut(|f| {
@@ -418,6 +432,10 @@ impl SchreibApp {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 // Zeilenabstand wie in der Anzeige (Ubuntu-Zeilen sind niedriger).
                 ui.style_mut().spacing.interact_size.y = 0.0;
+                // Das Feld liegt auf dem Papier: Schreibmarke und Hinweis in der
+                // Textfarbe statt in den Farben der (dunklen) Oberfläche.
+                ui.visuals_mut().text_cursor.stroke.color = color;
+                ui.visuals_mut().weak_text_color = Some(color.gamma_multiply(0.5));
                 let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, wrap: f32| {
                     let mut job = egui::text::LayoutJob::simple(
                         buf.as_str().to_owned(),
@@ -439,7 +457,7 @@ impl SchreibApp {
                         .frame(egui::Frame::NONE)
                         .margin(egui::Margin::ZERO)
                         .layouter(&mut layouter)
-                        .hint_text("Text eingeben …"),
+                        .hint_text(egui::RichText::new("Text eingeben …").font(font.clone())),
                 );
                 let r = resp.rect.expand(4.0);
                 ui.painter().rect_stroke(
@@ -448,17 +466,69 @@ impl SchreibApp {
                     egui::Stroke::new(1.4, accent),
                     egui::StrokeKind::Outside,
                 );
-                if e.focus {
-                    resp.request_focus();
-                    e.focus = false;
-                }
+                hold_focus(&resp, &mut e.focus);
                 resp
             });
         let resp = area.inner;
         e.lines = wrap_lines(ctx, &e.buffer, e.font_size, e.width);
         // Esc oder Klick daneben (Maus) beendet die Bearbeitung.
-        if resp.lost_focus() {
+        if resp.lost_focus() && !e.focus {
             self.commit_text();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Tippen auf die Fläche öffnet ein Feld, und es bleibt nach dem Loslassen
+    /// bereit zum Schreiben.
+    #[test]
+    fn a_field_opened_by_a_click_keeps_the_focus() {
+        let ctx = egui::Context::default();
+        let at = Pos2::new(200.0, 200.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let frames = [
+            vec![egui::Event::PointerMoved(at)],
+            vec![button(true)],
+            vec![],
+            vec![button(false)],
+            vec![],
+            vec![],
+        ];
+        let (mut open, mut wanted, mut text) = (false, false, String::new());
+        let mut focused = Vec::new();
+        for events in frames {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let canvas = ui.max_rect();
+                ui.allocate_rect(canvas, egui::Sense::click_and_drag());
+                if ui.input(|i| i.pointer.any_pressed()) {
+                    (open, wanted) = (true, true);
+                }
+                if open {
+                    egui::Area::new(egui::Id::unique("probe"))
+                        .fixed_pos(at - vec2(5.0, 5.0))
+                        .show(ui.ctx(), |ui| {
+                            let field = ui.text_edit_singleline(&mut text);
+                            hold_focus(&field, &mut wanted);
+                            focused.push(field.has_focus());
+                        });
+                }
+            });
+            out.textures_delta.clear();
+        }
+        assert!(!wanted, "der Wunsch gilt nur bis zum Ende des Klicks");
+        assert!(focused.iter().all(|f| *f), "{focused:?}");
     }
 }
