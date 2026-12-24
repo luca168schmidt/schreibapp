@@ -30,6 +30,22 @@ fn bounds(items: &[Item]) -> ink_core::Rect {
     r
 }
 
+/// Höhe der Vorschau im Dialog.
+const PREVIEW_H: f32 = 260.0;
+/// Reiter, Überschrift, Knöpfe und Ränder des Dialogs.
+const DIALOG_REST_H: f32 = 222.0;
+/// So viel Platz brauchen die Einstellungen einer Funktion.
+const OPTIONS_H: f32 = 364.0;
+
+/// Oberkante des Dialogs und größte Höhe der Einstellungen. Passen sie nicht
+/// (kleines Fenster, viele Funktionen), scrollen sie; „Einfügen“ bleibt sichtbar.
+fn dialog_layout(window: f32) -> (f32, f32) {
+    let fixed = PREVIEW_H + DIALOG_REST_H;
+    let top = ((window - fixed - OPTIONS_H) * 0.5).max(8.0);
+    let options = (window - 2.0 * top - fixed).clamp(80.0, OPTIONS_H);
+    (top, options)
+}
+
 /// Text der leeren Vorschau: Ohne Eingabe ist noch nichts falsch.
 fn empty_text(tpl: &Template) -> &'static str {
     let expr = match tpl {
@@ -213,6 +229,8 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
                 expr: String::new(),
                 color,
             });
+            // Die Liste ist gewachsen: neue Zeile und Knopf im Blick behalten.
+            ui.scroll_with_delta(vec2(0.0, -2.0 * crate::theme::CONTROL_H));
         }
         ui.label("Strichstärke");
         ui.add(
@@ -247,7 +265,12 @@ impl SchreibApp {
         };
         let mut insert = false;
         let mut close = false;
-        egui::Modal::new(egui::Id::unique("vorlage-dialog")).show(ctx, |ui| {
+        let (top, options_h) = dialog_layout(ctx.content_rect().height());
+        let id = egui::Id::unique("vorlage-dialog");
+        // Fest am oberen Rand statt mittig: Die Arten sind verschieden hoch, und
+        // die Reiter rutschten sonst beim Wechseln unter dem Stift weg.
+        let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, vec2(0.0, top));
+        egui::Modal::new(id).area(area).show(ctx, |ui| {
             ui.set_width(600.0);
             ui.heading("Element einfügen");
             ui.add_space(6.0);
@@ -301,6 +324,7 @@ impl SchreibApp {
                 }
             });
             ui.separator();
+            egui::ScrollArea::vertical().max_height(options_h).show(ui, |ui| {
             if matches!(
                 tpl,
                 Template::Coord(_) | Template::Polar(_) | Template::Log(_)
@@ -475,9 +499,11 @@ impl SchreibApp {
                      sqrt abs floor ceil round sign · Konstanten: pi e · Komma oder Punkt",
                 );
             }
+            });
             ui.add_space(6.0);
             let items = tpl.build();
-            let (rect, _) = ui.allocate_exact_size(vec2(600.0, 260.0), egui::Sense::hover());
+            let (rect, _) =
+                ui.allocate_exact_size(vec2(600.0, PREVIEW_H), egui::Sense::hover());
             preview(ui.painter(), rect, &items, empty_text(&tpl));
             ui.add_space(8.0);
             ui.horizontal(|ui| {
@@ -578,5 +604,24 @@ impl SchreibApp {
             }
             Err(e) => self.set_status(format!("Einfügen fehlgeschlagen: {e}"), true),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_insert_button_stays_inside_the_window() {
+        for window in [600.0, 760.0, 912.0, 1400.0] {
+            let (top, options) = dialog_layout(window);
+            let bottom = top + options + PREVIEW_H + DIALOG_REST_H;
+            assert!(
+                bottom <= window,
+                "Fenster {window}: Dialog endet bei {bottom}"
+            );
+        }
+        // Genug Platz: nichts muss scrollen.
+        assert_eq!(dialog_layout(912.0).1, OPTIONS_H);
     }
 }
