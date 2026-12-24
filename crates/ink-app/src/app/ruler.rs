@@ -14,6 +14,8 @@ const SNAP_SCREEN: f32 = 18.0;
 const KNOB_R: f32 = 14.0;
 /// Fangradius der Zirkel-Mitte (Bildschirmpunkte).
 const PIN_R: f32 = 22.0;
+/// Platz um die Winkelangabe in der Mitte des Lineals (Bildschirm-Punkte).
+const ANGLE_LABEL_R: f32 = 24.0;
 
 /// Lage der Zeichenhilfe in Dokumentkoordinaten.
 #[derive(Debug, Clone, Copy)]
@@ -484,9 +486,14 @@ impl SchreibApp {
                 let inner = f.at(u, (w * 0.5 - len) * side);
                 painter.line_segment([to(edge), to(inner)], Stroke::new(1.0, look.ink));
             }
-            if k % 10 == 0 && zoom * PT_PER_CM > 25.0 {
+            let at = to(f.at(u, -w * 0.08));
+            // Zahlen, die den Winkel in der Mitte oder den Drehknopf berühren
+            // würden, entfallen; ihre Striche bleiben.
+            let free = at.distance(to(r.center)) > ANGLE_LABEL_R
+                && r.knob().is_none_or(|k| at.distance(to(k)) > KNOB_R + 9.0);
+            if k % 10 == 0 && zoom * PT_PER_CM > 25.0 && free {
                 painter.text(
-                    to(f.at(u, -w * 0.08)),
+                    at,
                     egui::Align2::CENTER_CENTER,
                     format!("{}", k / 10),
                     egui::FontId::proportional((8.0 * zoom).clamp(8.0, 13.0)),
