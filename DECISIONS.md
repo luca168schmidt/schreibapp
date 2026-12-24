@@ -253,3 +253,8 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - **Tabs:** Titel 150 bis 320 Punkte breit, je nach Zahl der Tabs. Der aktive Tab wird beim Wechsel ins Bild gerollt, danach darf man frei rollen.
 - **Bibliothek:** Namen höchstens zwei Zeilen. Nur Ordner mit langen Namen bekommen 14 Punkte höhere Kacheln, sonst bleibt das Raster gleich.
 - **Esc in Rückfragen** wählt immer die harmlose Antwort („Abbrechen“, „Später“), nie „Verwerfen“ oder „Überschreiben“.
+
+## Radierer und Stiftfarben (24.12., Lucas Rückmeldung)
+- **Mitwachsender Radierer (`ink_core::rub`):** Gemessen wird auf dem Bildschirm (Punkte und Sekunden), damit sich das Reiben in jeder Zoomstufe gleich anfühlt. Zählt nur bei zwei Richtungswechseln in 0,6 s, damit schnelle gerade Züge und sorgfältiges Radieren die eingestellte Größe behalten. Wachstum ab 250, volle Größe ab 1200 Punkten je Sekunde; Obergrenze das Sechsfache, auf dem Bildschirm 48 bis 160 Punkte. Standard an, abschaltbar im Radierer-Menü (`eraser_grows`). Gilt auch für die Stift-Rückseite und beide Radiermodi.
+- **Eigene Farben bleiben von selbst:** Was im „+“-Menü oder mit der Pipette gewählt wird, kommt beim Schließen des Menüs zu den Favoriten, nicht schon beim Ziehen im Farbfeld. Keine Obergrenze.
+- **Überzählige Farbpunkte fallen zuerst weg** (mindestens fünf bleiben), bevor ein Werkzeug ins „⋯“-Menü klappt. Die aktuelle Farbe ist immer zu sehen.

@@ -45,7 +45,7 @@ fn main() {
         common::EVENTS_PER_FRAME
     );
     for mode in [EraserMode::Partial, EraserMode::WholeStroke] {
-        for r in [3.0_f32, 30.0] {
+        for r in [3.0_f32, 30.0, 80.0] {
             legacy(&layer, &path, r, mode);
             new(&layer, &path, r, mode);
             println!();
