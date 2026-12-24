@@ -25,6 +25,7 @@ mod shortcuts;
 mod storage;
 mod theme;
 mod toolbar;
+mod toolbar_fold;
 mod toolbar_profiles;
 mod touch_actions;
 

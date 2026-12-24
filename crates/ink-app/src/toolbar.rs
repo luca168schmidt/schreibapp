@@ -2,7 +2,8 @@
 
 use crate::app::{PendingAction, SchreibApp};
 use crate::settings::{Preset, Tool};
-use crate::theme::{Icon, color_dot, divider, icon_button, icon_button_sized};
+use crate::theme::{ICON_BUTTON, Icon, color_dot, divider, icon_button, icon_button_sized};
+use crate::toolbar_fold::{Fold, Folded};
 use egui::{Color32, Sense, Vec2};
 use ink_core::eraser::{EraserFilter, EraserMode};
 use ink_core::{PenKind, Rgba};
@@ -44,10 +45,15 @@ fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
 
 /// Eine schlanke Werkzeugleiste: links Ansicht/Rückgängig, Mitte Werkzeuge und
 /// Farben, rechts Seite, Suche und Menü. Einstellungen liegen in Popovers.
+///
+/// Reicht die Breite nicht, klappen seltene Teile ein (siehe `toolbar_fold`).
 pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
+    let search_below = ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
         use crate::toolbar_profiles::ToolbarItem;
+        let fold_id = egui::Id::unique("werkzeugleiste-eingeklappt");
+        let folded: Folded = ui.data(|d| d.get_temp(fold_id)).unwrap_or_default();
+        let (start, free) = (ui.cursor().min.x, ui.available_width());
         if app.toolbar_shows(ToolbarItem::Sidebar)
             && icon_button(ui, Icon::Sidebar, app.settings.show_sidebar)
                 .on_hover_text("Seitenleiste ein-/ausblenden")
@@ -81,6 +87,9 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         // Werkzeuge: erneutes Tippen auf das aktive Werkzeug öffnet seine Einstellungen.
         for pen in PenKind::ALL {
             if !app.toolbar_shows(ToolbarItem::Pen(pen)) {
+                continue;
+            }
+            if folded.has(Fold::Pens) && app.settings.active_pen != pen {
                 continue;
             }
             let selected = app.settings.tool == Tool::Pen && app.settings.active_pen == pen;
@@ -128,7 +137,9 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 scribble_controls(app, ui);
             });
         }
-        if app.toolbar_shows(ToolbarItem::Text) || app.settings.tool == Tool::Text {
+        if (app.toolbar_shows(ToolbarItem::Text) && !folded.has(Fold::Text))
+            || app.settings.tool == Tool::Text
+        {
             text_button(app, ui);
         }
         let lasso = app.settings.tool == Tool::Lasso;
@@ -142,7 +153,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
         let ruler_on = app.ruler_visible();
-        if app.toolbar_shows(ToolbarItem::Ruler) || ruler_on {
+        if (app.toolbar_shows(ToolbarItem::Ruler) && !folded.has(Fold::Ruler)) || ruler_on {
         let resp = icon_button(ui, Icon::Ruler, ruler_on).on_hover_text(
             "Lineal, Geodreieck, Winkelmesser, Zirkel – in der Mitte ziehen zum Verschieben, \
              Knopf zum Drehen; an der Kante zeichnen ergibt gerade Linien",
@@ -155,11 +166,13 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             popover(&resp, |ui| app.aid_menu(ui));
         }
         }
-        if app.toolbar_shows(ToolbarItem::Laser) || app.settings.tool == Tool::Laser {
+        if (app.toolbar_shows(ToolbarItem::Laser) && !folded.has(Fold::Laser))
+            || app.settings.tool == Tool::Laser
+        {
             laser_button(app, ui);
         }
         pdf_text_button(app, ui);
-        if app.toolbar_shows(ToolbarItem::Sticker) {
+        if app.toolbar_shows(ToolbarItem::Sticker) && !folded.has(Fold::Sticker) {
             let shelf = icon_button(ui, Icon::Sticker, false).on_hover_text("Sticker einfügen");
             if shelf.clicked() {
                 app.ensure_stickers();
@@ -167,6 +180,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             popover(&shelf, |ui| sticker_shelf(app, ui));
         }
         if app.toolbar_shows(ToolbarItem::Snip)
+            && !folded.has(Fold::Snip)
             && icon_button(ui, Icon::Snip, false)
             .on_hover_text(with_key(
                 app,
@@ -181,28 +195,28 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
 
         // Eine Auswahl per Seitentaste ist mit jedem Werkzeug bedienbar.
         let selecting = app.settings.tool == Tool::Lasso || app.has_selection();
-        if selecting || !matches!(
-            app.settings.tool,
-            Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
-        ) {
+        let colors = selecting
+            || !matches!(
+                app.settings.tool,
+                Tool::Eraser | Tool::Laser | Tool::PdfText | Tool::Cover
+            );
+        if colors && folded.has(Fold::Colors) {
+            color_menu(app, ui);
+        } else if colors {
             color_row(app, ui);
         }
-        let right_id = egui::Id::unique("werkzeugleiste-rechts");
-        let right_width: f32 = ui.data(|d| d.get_temp(right_id)).unwrap_or(0.0);
-        if selecting {
-            // Reicht der Platz bis zur rechten Gruppe nicht, wandern die Aktionen in ein Menü.
-            let needed = width_of(ui, |ui| selection_actions(app, ui));
-            if fits(ui.available_width(), needed, right_width) {
-                selection_actions(app, ui);
-            } else {
-                selection_menu(app, ui);
-            }
+        if selecting && folded.has(Fold::Selection) {
+            selection_menu(app, ui);
+        } else if selecting {
+            selection_actions(app, ui);
         }
+        let left = ui.cursor().min.x - start;
 
+        let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
+        let searching = has_pdf && app.search_open;
         let right = ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
             let more = icon_button(ui, Icon::More, false).on_hover_text("Mehr");
-            popover(&more, |ui| more_menu(app, ui));
+            popover(&more, |ui| more_menu(app, ui, folded));
             if app.focus_mode
                 && icon_button(ui, Icon::Focus, true)
                     .on_hover_text("Fokusmodus beenden (Esc)")
@@ -211,6 +225,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.focus_mode = false;
             }
             if app.toolbar_shows(ToolbarItem::Present)
+                && !folded.has(Fold::Present)
                 && icon_button(ui, Icon::Present, false)
                 .on_hover_text(format!(
                     "{} – Vollbild, Laserpointer, Esc beendet",
@@ -221,7 +236,6 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 let ctx = ui.ctx().clone();
                 app.toggle_presentation(&ctx);
             }
-            let has_pdf = app.pdf.available() && !app.tab.doc.used_assets().is_empty();
             if has_pdf {
                 let search =
                     icon_button(ui, Icon::Search, app.search_open).on_hover_text("Im PDF suchen");
@@ -235,31 +249,193 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 app.timer_widget(ui);
                 ui.add_space(6.0);
             }
-            if app.toolbar_shows(ToolbarItem::Zoom) {
-                let zoom = ui
-                    .add(
-                        egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0))
-                            .frame(false),
-                    )
-                    .on_hover_text(with_key(
-                        app,
-                        "Auf Seitenbreite einpassen",
-                        crate::shortcuts::Action::FitWidth,
-                    ));
-                if zoom.clicked() {
-                    app.tab.needs_fit = true;
-                }
+            if app.toolbar_shows(ToolbarItem::Zoom) && !folded.has(Fold::Zoom) {
+                zoom_button(app, ui);
             }
-            if has_pdf && app.search_open {
+            if searching && !folded.has(Fold::Search) {
                 search_controls(app, ui);
             }
             ui.min_rect().width()
         });
-        if (right.inner - right_width).abs() > 0.5 {
-            ui.data_mut(|d| d.insert_temp(right_id, right.inner));
+
+        // Für das nächste Bild: Wie breit wäre die Leiste ganz ausgeklappt?
+        let widths = FoldWidths::measure(app, ui, colors, selecting, searching);
+        let saving = |f| widths.saving(app, f);
+        let full = left + right.inner + folded.saved(saving);
+        let next = crate::toolbar_fold::plan(full, free, folded, saving);
+        if next != folded {
+            ui.data_mut(|d| d.insert_temp(fold_id, next));
+            // Dieses Bild noch einmal aufbauen, damit nichts übereinander aufblitzt.
+            ui.ctx().request_discard("Werkzeugleiste klappt um");
             ui.ctx().request_repaint();
         }
+        searching && folded.has(Fold::Search)
     });
+    if search_below.inner {
+        let row = Vec2::new(ui.available_width(), crate::theme::CONTROL_H);
+        let layout = egui::Layout::right_to_left(egui::Align::Center);
+        ui.allocate_ui_with_layout(row, layout, |ui| search_controls(app, ui));
+    }
+}
+
+/// Abstand der Knöpfe in der Leiste.
+const GAP: f32 = 2.0;
+/// Größe eines Farbpunkts samt Rand.
+const DOT: f32 = 28.0;
+
+/// Wie viel Breite das Einklappen je Teil spart, soweit sie vom Inhalt abhängt.
+struct FoldWidths {
+    search: f32,
+    selection: f32,
+    zoom: f32,
+    colors: f32,
+}
+
+impl FoldWidths {
+    fn measure(
+        app: &mut SchreibApp,
+        ui: &mut egui::Ui,
+        colors: bool,
+        selecting: bool,
+        searching: bool,
+    ) -> Self {
+        let mut w = Self {
+            search: 0.0,
+            selection: 0.0,
+            zoom: width_of(ui, "zoom", |ui| zoom_button(app, ui)) + GAP,
+            colors: 0.0,
+        };
+        if searching {
+            w.search = width_of(ui, "suche", |ui| search_controls(app, ui)) + GAP;
+        }
+        if selecting {
+            let menu = width_of(ui, "auswahl-menü", |ui| selection_menu(app, ui));
+            // Ohne Auswahl fällt auch der Abstand davor weg.
+            let gap = if menu > 0.0 { 0.0 } else { GAP };
+            w.selection = width_of(ui, "auswahl", |ui| selection_actions(app, ui)) + gap - menu;
+        }
+        if colors {
+            // Alle Punkte und das Plus gegen einen einzigen Punkt.
+            let (_, in_favorites) = current_color(app);
+            let dots = app.settings.favorites.len() + usize::from(!in_favorites);
+            w.colors = dots as f32 * (DOT + GAP);
+        }
+        w
+    }
+
+    /// Einsparung von `f`; 0, wenn der Teil ausgeblendet oder gerade in
+    /// Gebrauch ist und deshalb stehen bleibt.
+    fn saving(&self, app: &SchreibApp, f: Fold) -> f32 {
+        use crate::toolbar_profiles::ToolbarItem as Item;
+        let tool = app.settings.tool;
+        let button = |item: Item, in_use: bool| {
+            if app.toolbar_shows(item) && !in_use {
+                ICON_BUTTON + GAP
+            } else {
+                0.0
+            }
+        };
+        match f {
+            Fold::Search => self.search,
+            Fold::Selection => self.selection,
+            Fold::Present => button(Item::Present, false),
+            Fold::Snip => button(Item::Snip, false),
+            Fold::Zoom if app.toolbar_shows(Item::Zoom) => self.zoom,
+            Fold::Zoom => 0.0,
+            Fold::Sticker => button(Item::Sticker, false),
+            Fold::Colors => self.colors,
+            Fold::Laser => button(Item::Laser, tool == Tool::Laser),
+            Fold::Ruler => button(Item::Ruler, app.ruler_visible()),
+            Fold::Text => button(Item::Text, tool == Tool::Text),
+            Fold::Pens => PenKind::ALL
+                .iter()
+                .map(|&p| button(Item::Pen(p), app.settings.active_pen == p))
+                .sum(),
+        }
+    }
+}
+
+/// Zoomanzeige; Antippen passt die Seite auf die Breite ein.
+fn zoom_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let zoom = ui
+        .add(egui::Button::new(format!("{:.0} %", app.tab.camera.zoom * 100.0)).frame(false))
+        .on_hover_text(with_key(
+            app,
+            "Auf Seitenbreite einpassen",
+            crate::shortcuts::Action::FitWidth,
+        ));
+    if zoom.clicked() {
+        app.tab.needs_fit = true;
+    }
+}
+
+/// Eingeklappte Knöpfe der Leiste, oben im „⋯“-Menü.
+fn folded_entries(app: &mut SchreibApp, ui: &mut egui::Ui, folded: Folded, close: &mut bool) {
+    use crate::shortcuts::Action;
+    use crate::toolbar_profiles::ToolbarItem as Item;
+    let shows = |app: &SchreibApp, f: Fold, item: Item| folded.has(f) && app.toolbar_shows(item);
+    let mut any = false;
+    for pen in PenKind::ALL {
+        if shows(app, Fold::Pens, Item::Pen(pen)) && app.settings.active_pen != pen {
+            any = true;
+            if ui.button(pen.label()).clicked() {
+                app.settings.active_pen = pen;
+                app.set_tool(Tool::Pen);
+                app.settings_changed();
+                *close = true;
+            }
+        }
+    }
+    for (fold, item, tool) in [
+        (Fold::Text, Item::Text, Tool::Text),
+        (Fold::Laser, Item::Laser, Tool::Laser),
+    ] {
+        if shows(app, fold, item) && app.settings.tool != tool {
+            any = true;
+            if ui.button(item.label()).clicked() {
+                app.set_tool(tool);
+                *close = true;
+            }
+        }
+    }
+    if shows(app, Fold::Ruler, Item::Ruler) && !app.ruler_visible() {
+        any = true;
+        if ui.button(Item::Ruler.label()).clicked() {
+            app.toggle_ruler();
+            *close = true;
+        }
+    }
+    if shows(app, Fold::Sticker, Item::Sticker) {
+        any = true;
+        crate::menu_ui::menu_button(ui, Item::Sticker.label(), |ui| {
+            app.ensure_stickers();
+            sticker_shelf(app, ui);
+        });
+    }
+    if shows(app, Fold::Snip, Item::Snip) {
+        any = true;
+        let snip =
+            egui::Button::new(Item::Snip.label()).shortcut_text(key_hint(app, Action::ScreenSnip));
+        if ui.add(snip).clicked() {
+            app.open_snipping_tool();
+            *close = true;
+        }
+    }
+    if shows(app, Fold::Zoom, Item::Zoom) {
+        any = true;
+        let zoom = format!(
+            "{:.0} % – auf Breite einpassen",
+            app.tab.camera.zoom * 100.0
+        );
+        let fit = egui::Button::new(zoom).shortcut_text(key_hint(app, Action::FitWidth));
+        if ui.add(fit).clicked() {
+            app.tab.needs_fit = true;
+            *close = true;
+        }
+    }
+    if any {
+        ui.separator();
+    }
 }
 
 /// Text-Werkzeug; erneutes Tippen öffnet die Größe.
@@ -289,15 +465,47 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Farbe des Stifts und ob sie unter den Favoriten ist.
+fn current_color(app: &SchreibApp) -> (Rgba, bool) {
+    let current = app.settings.active_style().color;
+    let known = app.settings.favorites.iter().any(|f| same_rgb(*f, current));
+    (current, known)
+}
+
+/// Gleiche Farbe, unabhängig von der Deckkraft.
+fn same_rgb(a: Rgba, b: Rgba) -> bool {
+    (a.r, a.g, a.b) == (b.r, b.g, b.b)
+}
+
 /// Aktuelle Farbe (öffnet den Farbwähler) und Favoriten.
 fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
-    let current = app.settings.active_style().color;
+    color_dots(app, ui);
+    let picker = icon_button_sized(ui, Icon::Plus, false, DOT).on_hover_text("Eigene Farbe wählen");
+    popover(&picker, |ui| color_picker(app, ui));
+}
+
+/// Farben bei wenig Platz: nur die aktuelle, Antippen zeigt alle.
+fn color_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let (current, _) = current_color(app);
+    let dot =
+        color_dot(ui, to_color32(current).to_opaque(), true, DOT).on_hover_text("Farbe wählen");
+    popover(&dot, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            color_dots(app, ui);
+        });
+        ui.separator();
+        color_picker(app, ui);
+    });
+}
+
+/// Favoriten als Farbpunkte, dahinter die aktuelle Farbe, falls sie fehlt.
+fn color_dots(app: &mut SchreibApp, ui: &mut egui::Ui) {
+    let (current, in_favorites) = current_color(app);
     let favorites = app.settings.favorites.clone();
-    let mut in_favorites = false;
     for (i, fav) in favorites.iter().enumerate() {
-        let same = fav.r == current.r && fav.g == current.g && fav.b == current.b;
-        in_favorites |= same;
-        let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, 28.0)
+        let same = same_rgb(*fav, current);
+        let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, DOT)
             .on_hover_text(format!("{fav} – Rechtsklick entfernt"));
         if resp.clicked() {
             set_color(app, *fav);
@@ -308,11 +516,8 @@ fn color_row(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     }
     if !in_favorites {
-        color_dot(ui, to_color32(current).to_opaque(), true, 28.0);
+        color_dot(ui, to_color32(current).to_opaque(), true, DOT);
     }
-    let picker =
-        icon_button_sized(ui, Icon::Plus, false, 28.0).on_hover_text("Eigene Farbe wählen");
-    popover(&picker, |ui| color_picker(app, ui));
 }
 
 /// Einstellungen des aktiven Stifts.
@@ -624,9 +829,10 @@ pub(crate) fn presentation_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     });
 }
 
-fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
+fn more_menu(app: &mut SchreibApp, ui: &mut egui::Ui, folded: Folded) {
     let ctx = ui.ctx().clone();
     let mut close = false;
+    folded_entries(app, ui, folded, &mut close);
     if ui
         .add(
             egui::Button::new("Neue Notiz")
@@ -1066,17 +1272,11 @@ fn scribble_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Passen die Auswahl-Aktionen (`needed` breit) in `free`, ohne die rechte
-/// Gruppe der Leiste (`right` breit) zu berühren?
-fn fits(free: f32, needed: f32, right: f32) -> bool {
-    needed + right <= free
-}
-
 /// Breite von `content`, ohne es zu zeigen oder bedienbar zu machen.
-fn width_of(ui: &mut egui::Ui, content: impl FnOnce(&mut egui::Ui)) -> f32 {
+fn width_of(ui: &mut egui::Ui, salt: &str, content: impl FnOnce(&mut egui::Ui)) -> f32 {
     let mut probe = ui.new_child(
         egui::UiBuilder::new()
-            .id_salt("breite")
+            .id_salt(("breite", salt))
             .invisible()
             .sizing_pass(),
     );
@@ -1631,12 +1831,6 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
 #[cfg(test)]
 mod tests {
     use super::parse_page_range;
-
-    #[test]
-    fn selection_actions_move_to_a_menu_before_they_overlap() {
-        assert!(super::fits(500.0, 300.0, 200.0));
-        assert!(!super::fits(499.0, 300.0, 200.0));
-    }
 
     #[test]
     fn page_ranges() {
