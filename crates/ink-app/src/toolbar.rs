@@ -1666,6 +1666,14 @@ pub fn status_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     });
 }
 
+/// Breite, die der Titel eines Tabs höchstens bekommt: Bei wenigen Tabs steht der
+/// ganze Name da, bei vielen wird er gekürzt, damit möglichst alle Platz haben.
+fn tab_title_width(free: f32, tabs: usize) -> f32 {
+    /// Ränder, Schließen-Knopf und Abstand zum nächsten Tab.
+    const AROUND: f32 = 56.0;
+    (free / tabs.max(1) as f32 - AROUND).clamp(150.0, 320.0)
+}
+
 /// Tab-Leiste: Bibliothek, offene Notizen (umsortierbar per Ziehen, schließbar), „+“.
 pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let mut activate = None;
@@ -1684,9 +1692,20 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             library = true;
         }
         ui.add_space(4.0);
+        let free = ui.available_width() - 40.0;
+        let title_width = tab_title_width(free, app.tab_count());
+        // Passen nicht alle Tabs in die Leiste, soll der aktive zu sehen sein, sobald
+        // er wechselt. Danach darf man frei scrollen.
+        let seen_id = egui::Id::unique("tab-leiste-gezeigt");
+        let active = (0..app.tab_count()).find(|&i| app.tab_info(i).is_some_and(|(_, _, on)| on));
+        let state = (active, app.tab_count(), free.round() as i32);
+        let reveal = ui.data(|d| d.get_temp(seen_id)) != Some(state);
+        ui.data_mut(|d| d.insert_temp(seen_id, state));
+        // Das Mausrad scrollt auch ohne Umschalttaste.
+        ui.style_mut().always_scroll_the_only_direction = true;
         egui::ScrollArea::horizontal()
             .auto_shrink([true, true])
-            .max_width(ui.available_width() - 40.0)
+            .max_width(free)
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for i in 0..app.tab_count() {
@@ -1718,16 +1737,19 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             });
                         let inner = frame.show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                let r = ui.add(
-                                    egui::Label::new(if active {
-                                        egui::RichText::new(label).strong()
-                                    } else {
-                                        egui::RichText::new(label)
+                                let text = egui::RichText::new(label);
+                                let text = if active { text.strong() } else { text };
+                                let r = ui
+                                    .scope(|ui| {
+                                        ui.set_max_width(title_width);
+                                        ui.add(
+                                            egui::Label::new(text)
+                                                .truncate()
+                                                .selectable(false)
+                                                .sense(Sense::click_and_drag()),
+                                        )
                                     })
-                                    .truncate()
-                                    .selectable(false)
-                                    .sense(Sense::click_and_drag()),
-                                );
+                                    .inner;
                                 let x = icon_button_sized(ui, Icon::Close, false, 24.0)
                                     .on_hover_text(with_key(
                                         app,
@@ -1752,6 +1774,9 @@ pub fn tab_bar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                             );
                         }
                         rects.push((i, rect));
+                        if active && reveal {
+                            ui.scroll_to_rect(rect.expand2(egui::vec2(24.0, 0.0)), None);
+                        }
                         if close_resp.clicked() || label_resp.middle_clicked() {
                             close = Some(i);
                         } else if label_resp.clicked() {
@@ -1853,7 +1878,20 @@ pub fn toast(app: &mut SchreibApp, ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_page_range;
+    use super::{parse_page_range, tab_title_width};
+
+    #[test]
+    fn tab_titles_shrink_with_the_number_of_tabs() {
+        // Wenige Tabs: lange Namen bleiben lesbar, sprengen die Leiste aber nicht.
+        assert_eq!(tab_title_width(1300.0, 1), 320.0);
+        assert_eq!(tab_title_width(1300.0, 3), 320.0);
+        // Viele Tabs: alle passen, bis die Titel zu kurz würden.
+        for tabs in 4..=6 {
+            assert!((tab_title_width(1300.0, tabs) + 56.0) * tabs as f32 <= 1300.5);
+        }
+        assert_eq!(tab_title_width(1300.0, 30), 150.0);
+        assert_eq!(tab_title_width(0.0, 0), 150.0);
+    }
 
     #[test]
     fn page_ranges() {
