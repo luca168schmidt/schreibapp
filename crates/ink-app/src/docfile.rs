@@ -7,6 +7,7 @@
 
 use ink_core::Document;
 use ink_format::SaveMarker;
+use ink_pdf::Outside;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -31,6 +32,14 @@ pub(crate) struct Stamp {
     pub len: u64,
     /// Millisekunden seit 1970 (0, wenn unbekannt).
     pub modified_ms: u64,
+}
+
+impl Stamp {
+    /// Passt zu keiner Datei: Vor dem Überschreiben wird immer gefragt.
+    pub(crate) const NEVER: Self = Self {
+        len: u64::MAX,
+        modified_ms: 0,
+    };
 }
 
 pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
@@ -118,7 +127,15 @@ fn tmp_path(path: &Path) -> PathBuf {
 }
 
 /// Schreibt `bytes` atomar nach `path` (Temp-Datei im selben Ordner, dann umbenennen).
+///
+/// Ist `path` eine Verknüpfung (Symlink), wird die Datei dahinter ersetzt. Sonst
+/// träte eine zweite Datei an die Stelle der Verknüpfung und das Ziel bliebe alt.
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
+    let target = std::fs::symlink_metadata(path)
+        .is_ok_and(|m| m.file_type().is_symlink())
+        .then(|| std::fs::canonicalize(path).ok())
+        .flatten();
+    let path = target.as_deref().unwrap_or(path);
     let tmp = tmp_path(path);
     let written = (|| -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
@@ -136,12 +153,26 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), SaveError> {
     Ok(())
 }
 
-/// Pfad der Sicherheitskopie einer fremden PDF: `Name.original.pdf`.
-pub(crate) fn original_copy_path(pdf: &Path) -> PathBuf {
+/// Hebt die unbeschriebene Fassung einer fremden PDF in `dir` auf. Gleicher
+/// Inhalt liegt dort nur einmal; gleichnamige PDFs aus verschiedenen Ordnern
+/// überschreiben sich nicht.
+fn keep_original(pdf: &Path, dir: &Path) -> Result<(), SaveError> {
+    let bytes = std::fs::read(pdf).map_err(|e| folder_error(&e))?;
+    std::fs::create_dir_all(dir).map_err(|e| folder_error(&e))?;
     let stem = pdf
         .file_stem()
         .map_or_else(|| "Dokument".into(), |s| s.to_string_lossy().into_owned());
-    pdf.with_file_name(format!("{stem}.original.pdf"))
+    let mut target = dir.join(format!("{stem}.pdf"));
+    let mut n = 2;
+    while let Some(known) = stamp(&target) {
+        if known.len == bytes.len() as u64 && std::fs::read(&target).is_ok_and(|b| b == bytes) {
+            return Ok(());
+        }
+        target = dir.join(format!("{stem} ({n}).pdf"));
+        n += 1;
+    }
+    // Atomar: Eine halbe Kopie (voller Datenträger) gälte sonst für immer als Original.
+    write_atomic(&target, &bytes)
 }
 
 /// Ein Speicherauftrag.
@@ -154,9 +185,9 @@ pub(crate) struct SaveJob {
     /// Stand der Datei beim Öffnen bzw. letzten Speichern; weicht die Datei
     /// davon ab, wird nicht geschrieben ([`SaveError::Conflict`]).
     pub expect: Option<Stamp>,
-    /// Vor dem Überschreiben eine Kopie `Name.original.pdf` anlegen (nur PDF,
-    /// nur wenn es sie noch nicht gibt).
-    pub keep_original: bool,
+    /// Vor dem Überschreiben die unbeschriebene PDF in diesen Ordner legen
+    /// (nur PDF). Neben der Datei selbst entsteht nie eine zweite Fassung.
+    pub originals_dir: Option<PathBuf>,
 }
 
 /// Ergebnis von [`load`].
@@ -168,10 +199,34 @@ pub(crate) struct Loaded {
     /// Bei PDFs: Die Notizen wurden von einem anderen Programm „eingebrannt“
     /// (PDF komplett neu geschrieben) und sind nicht mehr als Striche bearbeitbar.
     pub notes_lost: bool,
+    /// Bei PDFs mit Notizen: Was andere Programme seitdem geändert haben.
+    pub outside: Outside,
 }
 
 /// Lädt eine Notiz oder PDF.
 pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Loaded, String> {
+    load_as(path, engine, false)
+}
+
+/// Lädt eine geänderte Datei neu (`before`: ihr voriger Stand). Anders als
+/// [`load`] nie den Stand vor einer fremden Änderung: Lässt sie sich nicht mit
+/// den Strichen zusammenführen, zählt die Datei, wie andere Programme sie zeigen.
+pub(crate) fn load_changed(path: &Path, before: Option<Stamp>) -> Result<Loaded, String> {
+    let loaded = load(path, None)?;
+    let stale = match loaded.outside {
+        Outside::Hidden => true,
+        Outside::Unknown => before.map(|s| s.len) != stamp(path).map(|s| s.len),
+        Outside::Unchanged | Outside::Merged => false,
+    };
+    if stale {
+        load_as(path, None, true)
+    } else {
+        Ok(loaded)
+    }
+}
+
+/// `plain`: eine in die PDF eingebettete Notiz nicht beachten.
+fn load_as(path: &Path, engine: Option<&ink_pdf::Engine>, plain: bool) -> Result<Loaded, String> {
     match kind_of(path) {
         FileKind::Note => ink_format::load_marked(path)
             .map(|(doc, marker)| Loaded {
@@ -179,6 +234,7 @@ pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Load
                 marker,
                 embedded: true,
                 notes_lost: false,
+                outside: Outside::Unchanged,
             })
             .map_err(|e| e.to_string()),
         FileKind::Pdf => {
@@ -198,14 +254,18 @@ pub(crate) fn load(path: &Path, engine: Option<&ink_pdf::Engine>) -> Result<Load
                     &owned
                 }
             };
-            let l = engine
-                .load_pdf_document(bytes, &title, &name)
-                .map_err(|e| e.to_string())?;
+            let l = if plain {
+                engine.load_pdf_plain(bytes, &title, &name)
+            } else {
+                engine.load_pdf_document(bytes, &title, &name)
+            }
+            .map_err(|e| e.to_string())?;
             Ok(Loaded {
                 doc: l.doc,
                 marker: l.marker,
                 embedded: l.embedded,
                 notes_lost: l.notes_lost,
+                outside: l.outside,
             })
         }
     }
@@ -250,13 +310,13 @@ pub(crate) fn write(
                 .map_err(|e| SaveError::Other(e.to_string()))?
         }
     };
-    if job.keep_original && kind_of(file) == FileKind::Pdf && file.is_file() {
-        let copy = original_copy_path(file);
-        if !copy.exists() {
-            // Atomar: Eine halbe Kopie (voller Datenträger) gälte sonst für immer als Original.
-            let original = std::fs::read(file).map_err(|e| folder_error(&e))?;
-            write_atomic(&copy, &original)?;
-        }
+    if let Some(dir) = &job.originals_dir
+        && kind_of(file) == FileKind::Pdf
+        && file.is_file()
+        && let Err(e) = keep_original(file, dir)
+    {
+        // Kein Grund, nicht zu speichern: Das Original steckt auch in der PDF selbst.
+        tracing::warn!(?file, "Original nicht aufgehoben: {e}");
     }
     write_atomic(file, &bytes)?;
     stamp(file).ok_or(SaveError::Missing)
@@ -276,14 +336,19 @@ mod tests {
         doc
     }
 
-    fn job(doc: &Document, file: &Path, expect: Option<Stamp>, keep_original: bool) -> SaveJob {
+    fn job(
+        doc: &Document,
+        file: &Path,
+        expect: Option<Stamp>,
+        originals: Option<&Path>,
+    ) -> SaveJob {
         SaveJob {
             doc: doc.clone(),
             file: file.to_path_buf(),
             seq: 1,
             backup_dir: None,
             expect,
-            keep_original,
+            originals_dir: originals.map(Path::to_path_buf),
         }
     }
 
@@ -316,10 +381,10 @@ mod tests {
         let file = dir.join("Blatt 3 – Größen.snote");
         let doc = with_stroke(Document::new("Blatt 3"));
         let mut engine = None;
-        let first = write(&job(&doc, &file, None, false), None, None, &mut engine).unwrap();
+        let first = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
         // Zweites Speichern mit dem gemerkten Stand: kein Konflikt, gleiche Datei.
         let second = write(
-            &job(&doc, &file, Some(first), false),
+            &job(&doc, &file, Some(first), None),
             None,
             None,
             &mut engine,
@@ -357,10 +422,12 @@ mod tests {
         let doc = with_stroke(doc);
         let mut engine = Some(engine);
         let opened = stamp(&file);
-        let s1 = write(&job(&doc, &file, opened, true), None, None, &mut engine).unwrap();
+        let originals = tmp.path().join("Notizen/.schreibapp/originale");
+        let keep = Some(originals.as_path());
+        let s1 = write(&job(&doc, &file, opened, keep), None, None, &mut engine).unwrap();
 
-        // Sicherheitskopie des Originals, Datei selbst enthält jetzt die Notizen.
-        let copy = original_copy_path(&file);
+        // Das Original liegt im App-Ordner, die Datei selbst enthält jetzt die Notizen.
+        let copy = originals.join("Übung 5 Fourier.pdf");
         assert_eq!(std::fs::read(&copy).unwrap(), original);
         assert_ne!(std::fs::read(&file).unwrap(), original);
         let Loaded {
@@ -373,15 +440,57 @@ mod tests {
         assert_eq!(back.pages[0].item_count(), 1, "Striche bleiben bearbeitbar");
 
         // Weiteres Speichern: Kopie bleibt das echte Original.
-        write(&job(&back, &file, Some(s1), true), None, None, &mut engine).unwrap();
+        write(&job(&back, &file, Some(s1), None), None, None, &mut engine).unwrap();
         assert_eq!(std::fs::read(&copy).unwrap(), original);
         assert_eq!(
             files_in(&dir),
-            vec![
-                "Übung 5 Fourier.original.pdf".to_owned(),
-                "Übung 5 Fourier.pdf".to_owned()
-            ]
+            vec!["Übung 5 Fourier.pdf".to_owned()],
+            "im Ordner gibt es nur die eine Datei"
         );
+    }
+
+    #[test]
+    fn reloading_a_changed_pdf_never_shows_an_older_state_than_the_file() {
+        let Ok(engine) = ink_pdf::Engine::new() else {
+            eprintln!("übersprungen: pdfium fehlt");
+            return;
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("Skript.pdf");
+        let original = ink_pdf::sample_pdf(&["Eins", "Zwei"], false).unwrap();
+        std::fs::write(&file, &original).unwrap();
+        let mut doc = with_stroke(load(&file, Some(&engine)).unwrap().doc);
+        // Seiten umsortiert: Die Datei wird neu zusammengesetzt, fremde
+        // Änderungen lassen sich dann nicht mit den Strichen zusammenführen.
+        doc.pages.swap(0, 1);
+        let mut engine = Some(engine);
+        let saved = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
+        let own = load_changed(&file, Some(saved)).unwrap();
+        assert!(own.embedded, "unverändert: Striche bleiben bearbeitbar");
+
+        let mut bytes = std::fs::read(&file).unwrap();
+        bytes.extend_from_slice(b"\nstartxref\n0\n%%EOF\n");
+        std::fs::write(&file, &bytes).unwrap();
+        let first = load(&file, None).unwrap();
+        assert!(first.embedded, "beim Öffnen zuerst die bearbeitbare Notiz");
+        let changed = load_changed(&file, Some(saved)).unwrap();
+        assert!(!changed.embedded, "neu laden zeigt die Datei selbst");
+        assert_eq!(changed.doc.pages.len(), 2);
+    }
+
+    #[test]
+    fn originals_of_equally_named_pdfs_are_kept_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let keep = tmp.path().join("originale");
+        for (dir, content) in [("a", "eins"), ("b", "zwei"), ("a", "eins")] {
+            let d = tmp.path().join(dir);
+            std::fs::create_dir_all(&d).unwrap();
+            let pdf = d.join("Blatt 1.pdf");
+            std::fs::write(&pdf, content).unwrap();
+            keep_original(&pdf, &keep).unwrap();
+        }
+        assert_eq!(files_in(&keep), vec!["Blatt 1 (2).pdf", "Blatt 1.pdf"]);
+        assert_eq!(std::fs::read(keep.join("Blatt 1.pdf")).unwrap(), b"eins");
     }
 
     #[test]
@@ -393,11 +502,15 @@ mod tests {
         let doc = with_stroke(Document::new("Notiz"));
         let pdf = tmp.path().join("Export für Prof.pdf");
         let mut engine = None;
-        write(&job(&doc, &pdf, None, true), None, None, &mut engine).unwrap();
-        assert!(
-            !original_copy_path(&pdf).exists(),
-            "neue Datei braucht keine Kopie"
-        );
+        let originals = tmp.path().join("originale");
+        write(
+            &job(&doc, &pdf, None, Some(&originals)),
+            None,
+            None,
+            &mut engine,
+        )
+        .unwrap();
+        assert!(!originals.exists(), "neue Datei braucht keine Kopie");
         let Loaded {
             doc: back,
             embedded,
@@ -413,14 +526,27 @@ mod tests {
         let file = tmp.path().join("Notiz.snote");
         let doc = Document::new("Notiz");
         let mut engine = None;
-        let s = write(&job(&doc, &file, None, false), None, None, &mut engine).unwrap();
+        let s = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
         std::fs::write(&file, b"von OneDrive geaendert").unwrap();
-        let r = write(&job(&doc, &file, Some(s), false), None, None, &mut engine);
+        let r = write(&job(&doc, &file, Some(s), None), None, None, &mut engine);
         assert_eq!(r, Err(SaveError::Conflict));
         assert_eq!(std::fs::read(&file).unwrap(), b"von OneDrive geaendert");
         // Der eigene, gerade geschriebene Stand ist kein Konflikt.
         let now = stamp(&file);
-        assert!(write(&job(&doc, &file, Some(s), false), None, now, &mut engine).is_ok());
+        assert!(write(&job(&doc, &file, Some(s), None), None, now, &mut engine).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_symlink_changes_the_file_behind_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().join("echt.snote");
+        let link = tmp.path().join("verknüpft.snote");
+        std::fs::write(&real, b"alt").unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_atomic(&link, b"neu").unwrap();
+        assert_eq!(std::fs::read(&real).unwrap(), b"neu");
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
     }
 
     #[test]
@@ -429,12 +555,12 @@ mod tests {
         let file = tmp.path().join("weg.snote");
         let doc = Document::new("weg");
         let mut engine = None;
-        let s = write(&job(&doc, &file, None, false), None, None, &mut engine).unwrap();
+        let s = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
         std::fs::remove_file(&file).unwrap();
-        let r = write(&job(&doc, &file, Some(s), false), None, None, &mut engine);
+        let r = write(&job(&doc, &file, Some(s), None), None, None, &mut engine);
         assert_eq!(r, Err(SaveError::Missing));
         let gone = tmp.path().join("Ordner weg").join("x.snote");
-        let r = write(&job(&doc, &gone, None, false), None, None, &mut engine);
+        let r = write(&job(&doc, &gone, None, None), None, None, &mut engine);
         assert_eq!(r, Err(SaveError::Missing));
     }
 
@@ -444,13 +570,13 @@ mod tests {
         let file = tmp.path().join("schreibgeschützt.snote");
         let doc = Document::new("x");
         let mut engine = None;
-        let s = write(&job(&doc, &file, None, false), None, None, &mut engine).unwrap();
+        let s = write(&job(&doc, &file, None, None), None, None, &mut engine).unwrap();
         let before = std::fs::read(&file).unwrap();
         let mut perm = std::fs::metadata(&file).unwrap().permissions();
         perm.set_readonly(true);
         std::fs::set_permissions(&file, perm).unwrap();
         let r = write(
-            &job(&with_stroke(doc), &file, Some(s), false),
+            &job(&with_stroke(doc), &file, Some(s), None),
             None,
             None,
             &mut engine,
@@ -479,7 +605,7 @@ mod tests {
         let file = dir.join("neu.snote");
         let mut engine = None;
         let r = write(
-            &job(&Document::new("x"), &file, None, false),
+            &job(&Document::new("x"), &file, None, None),
             None,
             None,
             &mut engine,

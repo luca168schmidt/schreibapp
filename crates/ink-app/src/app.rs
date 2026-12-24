@@ -22,6 +22,7 @@ mod loading;
 mod markup_pages;
 mod measure;
 mod menus;
+mod outside;
 mod palette;
 mod palette_file;
 mod paper_presets;
@@ -190,6 +191,13 @@ pub(crate) struct DocTab {
     selection: Option<lasso::Selection>,
     /// Dateistand beim Öffnen bzw. letzten Speichern (erkennt fremde Änderungen).
     disk: Option<crate::docfile::Stamp>,
+    /// Dateistand, den die App zuletzt gesehen hat; weicht die Datei davon ab,
+    /// wird nachgesehen, was sich geändert hat (`app/outside.rs`).
+    seen: Option<crate::docfile::Stamp>,
+    /// Kennzeichnung der zuletzt geladenen bzw. gespeicherten Fassung.
+    marker: Option<ink_format::SaveMarker>,
+    /// Strg+S: nach dem Speichern den Ort nennen.
+    announce_save: bool,
     /// PDF ohne Schreibapp-Notizen: vor dem ersten Überschreiben Original sichern.
     foreign_pdf: bool,
     /// Neues Dokument ohne gewählten Ort (liegt im Entwurfsordner).
@@ -225,6 +233,9 @@ impl DocTab {
             dirty_since: None,
             saving: false,
             disk: None,
+            seen: None,
+            marker: None,
+            announce_save: false,
             foreign_pdf: false,
             draft: false,
             old_draft: None,
@@ -378,6 +389,10 @@ pub struct SchreibApp {
     scroller: scroller::ScrollerState,
     /// Schwebendes zweites Dokument (Pop-up-Fenster).
     float_doc: Option<float_doc::FloatDoc>,
+    /// Beobachtet die offenen Dateien auf Änderungen von außen.
+    watch: outside::FileWatch,
+    /// Hatte das Fenster im letzten Frame den Fokus?
+    had_focus: bool,
     /// Texturen eingefügter Bilder.
     pub(crate) images: crate::images::ImageCache,
     /// Zuschneiden des ausgewählten Bildes aktiv.
@@ -543,10 +558,9 @@ impl SchreibApp {
         let recovery_dir = crate::library::recovery_dir()
             .unwrap_or_else(|| std::env::temp_dir().join("schreibapp-recovery"));
         let repaint = cc.egui_ctx.clone();
-        let storage = crate::storage::Storage::start(
-            recovery_dir,
-            Box::new(move || repaint.request_repaint()),
-        );
+        let saved = repaint.clone();
+        let storage =
+            crate::storage::Storage::start(recovery_dir, Box::new(move || saved.request_repaint()));
 
         let mut app = Self {
             tab: DocTab::placeholder(),
@@ -573,6 +587,8 @@ impl SchreibApp {
             bottom: bottom::BottomStack::default(),
             scroller: scroller::ScrollerState::default(),
             float_doc: None,
+            watch: outside::FileWatch::start(move || repaint.request_repaint()),
+            had_focus: false,
             images: crate::images::ImageCache::default(),
             crop_mode: false,
             text_edit: None,
@@ -1049,6 +1065,7 @@ impl SchreibApp {
             tracing::warn!(?path, "Datei nicht gesperrt: {e}");
         }
         let mut tab = DocTab::new(doc, Some(path.clone()));
+        tab.marker.clone_from(&marker);
         let key = self.storage.open(&tab.doc, &path, marker);
         tab.journal = Some(JournalLink {
             key,
@@ -1456,6 +1473,7 @@ impl SchreibApp {
                         None => {
                             self.add_tab(r.doc, file.clone(), r.marker);
                             self.tab.disk = crate::docfile::stamp(&file);
+                            self.tab.seen = self.tab.disk;
                             self.tab.draft = self.is_draft_path(&file);
                             self.tab.foreign_pdf = crate::docfile::kind_of(&file)
                                 == crate::docfile::FileKind::Pdf
@@ -3528,6 +3546,8 @@ impl eframe::App for SchreibApp {
         crate::theme::sync_title_bar(&ctx, &mut self.title_theme);
         self.poll_folder_backup(&ctx);
         self.poll_loading(&ctx);
+        self.poll_outside(&ctx);
+        self.save_on_leave(&ctx);
         if self.picking_color {
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {

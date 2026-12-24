@@ -19,7 +19,7 @@ pub mod text;
 
 pub use engine::{Engine, PdfInfo, PixelRegion, SearchHit};
 pub use export::ExportOptions;
-pub use notes_pdf::{EMBED_NAME, LoadedPdf, document_for_pdf};
+pub use notes_pdf::{EMBED_NAME, LoadedPdf, Outside, document_for_pdf};
 pub use service::{
     ExportKind, MAX_LEVEL, MIN_LEVEL, PdfService, ServiceEvent, TILE_PX, Thumbnail, TileImage,
     TileKey, level_for, tiles_for,

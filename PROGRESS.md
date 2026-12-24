@@ -1,5 +1,20 @@
 # Fortschritt
 
+## Eine Datei, ein Stand (24.12.)
+
+Was in der App steht, steht auch im Ordner, und umgekehrt. Unter Linux in der laufenden App geprüft (Maus), **auf dem
+Surface noch nicht**. Gründe in `DECISIONS.md`, letzter Abschnitt.
+
+| Änderung | Testen |
+|---|---|
+| Keine `Name.original.pdf` mehr neben der PDF | Neue PDF öffnen, schreiben, Strg+S: im Ordner liegt nur die eine Datei |
+| Beim Wechsel in ein anderes Programm wird sofort gespeichert | In eine PDF schreiben, gleich in den Explorer wechseln, PDF in Edge öffnen: Der Strich ist da |
+| Strg+S nennt den Speicherort | Strg+S drücken, Meldung unten lesen |
+| Notizen standen in Edge auf der falschen Seite (PDFs mit gemeinsamen Seiten-Ressourcen) | PDF mit mehreren Seiten auf jeder Seite anders beschriften, speichern, in Edge ansehen |
+| In Edge oder Acrobat geänderte PDFs: Änderung sichtbar, Striche bleiben bearbeitbar | Tab schließen, PDF in Edge markieren und speichern, wieder in der App öffnen, einen alten Strich radieren |
+| Offene Datei wird von außen geändert: neuer Stand erscheint nach wenigen Sekunden | Unter Windows sperrt die App offene Dateien, deshalb nur bei „Schreibgeschützt öffnen“ sichtbar |
+| Speichern über eine Verknüpfung (Symlink) ändert die Datei dahinter | – |
+
 ## Bedienung 24.12. (abends): langes Drücken, Wischen, Zurückholen
 
 **Kurz:** Lucas Wunsch, eigene Farben durch langes Drücken zu löschen, und dieselbe Frage für die ganze App: Wo erwartet

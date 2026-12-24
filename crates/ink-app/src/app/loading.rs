@@ -30,6 +30,10 @@ pub(crate) enum OpenAs {
     ReadOnly,
     /// Schwebendes Dokument.
     Float,
+    /// Schon offen, außerhalb der App geändert: neuen Stand übernehmen.
+    Refresh,
+    /// Wie `Refresh`, ungespeicherte Änderungen im Tab verfallen.
+    Discard,
 }
 
 type LoadResult = Result<(Loaded, Option<Stamp>), String>;
@@ -101,10 +105,19 @@ impl SchreibApp {
             return;
         }
         let file = path.to_path_buf();
+        let quiet = how == OpenAs::Refresh;
+        let before = self
+            .tab_index_of(path)
+            .and_then(|i| self.tab_ref(i))
+            .and_then(|t| t.seen);
         let rx = in_background("oeffnen", move || {
             // Stand vor dem Lesen: Ändert sich die Datei währenddessen, fällt es beim Speichern auf.
             let stamp = docfile::stamp(&file);
-            docfile::load(&file, None).map(|l| (l, stamp))
+            let loaded = match how {
+                OpenAs::Refresh | OpenAs::Discard => docfile::load_changed(&file, before),
+                OpenAs::Edit | OpenAs::ReadOnly | OpenAs::Float => docfile::load(&file, None),
+            };
+            loaded.map(|l| (l, stamp))
         });
         // Reihenfolge einhalten: Nur warten, wenn nichts anderes vorher dran ist.
         if self.opening.is_empty()
@@ -113,10 +126,12 @@ impl SchreibApp {
             self.finish_open(path, how, result);
             return;
         }
-        self.set_status(
-            format!("Öffne „{}“ …", super::file_name_of(path, "Datei")),
-            false,
-        );
+        if !quiet {
+            self.set_status(
+                format!("Öffne „{}“ …", super::file_name_of(path, "Datei")),
+                false,
+            );
+        }
         self.opening.push(Opening {
             path: path.to_path_buf(),
             how,
@@ -142,7 +157,12 @@ impl SchreibApp {
             self.status = None;
         }
         match result {
-            Ok((loaded, stamp)) => self.show_loaded(path, how, loaded, stamp),
+            Ok((loaded, stamp)) => match how {
+                OpenAs::Refresh => self.refresh_tab(path, loaded, stamp, false),
+                OpenAs::Discard => self.refresh_tab(path, loaded, stamp, true),
+                _ => self.show_loaded(path, how, loaded, stamp),
+            },
+            Err(e) if how == OpenAs::Refresh => self.refresh_failed(path, &e),
             Err(e) => {
                 if how == OpenAs::Edit && self.tab_index_of(path).is_none() {
                     crate::filelock::release(path);
