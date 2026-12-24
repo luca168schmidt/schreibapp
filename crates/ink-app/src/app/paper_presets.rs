@@ -178,7 +178,7 @@ impl SchreibApp {
             let mut remove = None;
             for (i, p) in list.iter().enumerate() {
                 let label = if self.paper_presets.editing {
-                    format!("✕ {}", p.name)
+                    format!("× {}", p.name)
                 } else {
                     p.name.clone()
                 };

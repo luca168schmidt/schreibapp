@@ -616,6 +616,7 @@ impl SchreibApp {
             search_open: false,
             clip_watch: snip::ClipWatch::default(),
         };
+        crate::theme::install_fonts(&cc.egui_ctx);
         crate::theme::apply(&cc.egui_ctx, &app.settings);
         if let Some(log) = &mut app.latency {
             log.header(&format!(

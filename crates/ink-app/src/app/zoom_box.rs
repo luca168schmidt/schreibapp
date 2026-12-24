@@ -537,7 +537,7 @@ impl SchreibApp {
                         egui::Grid::new("zoom_box_raster")
                             .spacing(vec2(4.0, 4.0))
                             .show(ui, |ui| {
-                                if btn(ui, "✕", "Zoom-Box schließen") {
+                                if btn(ui, "×", "Zoom-Box schließen") {
                                     close = true;
                                 }
                                 ui.centered_and_justified(|ui| {

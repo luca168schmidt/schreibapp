@@ -204,6 +204,23 @@ pub(crate) fn apply(ctx: &egui::Context, settings: &crate::settings::Settings) {
     set_appearance(ctx, settings.appearance);
 }
 
+/// Schriften einrichten (einmal beim Start).
+///
+/// Die Standardschrift kennt weder Pfeile noch „⋯“; sie erschienen als leere
+/// Kästchen. Hack (sonst nur für feste Zeichenbreite) springt dafür ein. Haken
+/// und Abspielsymbole kommen aus den Symbolschriften von egui.
+pub(crate) fn install_fonts(ctx: &egui::Context) {
+    ctx.set_fonts(fonts());
+}
+
+fn fonts() -> egui::FontDefinitions {
+    let mut f = egui::FontDefinitions::default();
+    if let Some(list) = f.families.get_mut(&egui::FontFamily::Proportional) {
+        list.push("Hack".to_owned());
+    }
+    f
+}
+
 fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32) {
     let acc = accent();
     ctx.style_mut_of(theme, |style| {
@@ -944,4 +961,87 @@ pub(crate) fn divider(ui: &mut egui::Ui) {
         [rect.center_top(), rect.center_bottom()],
         Stroke::new(1.0, pal(ui).line),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::{Path, PathBuf};
+
+    fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|x| x == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    /// Nicht-ASCII-Zeichen aus Textkonstanten einer Quelldatei (mit Zeilennummer).
+    /// Kommentare und einzelne Zeichen (`'→'`) zählen nicht.
+    fn text_chars(source: &str) -> Vec<(usize, char)> {
+        let mut found = Vec::new();
+        let mut in_text = false;
+        for (nr, line) in source.lines().enumerate() {
+            let mut chars = line.chars().peekable();
+            let mut last = ' ';
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' if in_text => {
+                        chars.next();
+                    }
+                    '"' if last != '\'' || in_text => in_text = !in_text,
+                    '/' if !in_text && chars.peek() == Some(&'/') => break,
+                    c if in_text && !c.is_ascii() => found.push((nr + 1, c)),
+                    _ => {}
+                }
+                last = c;
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn text_scanner_skips_comments_and_single_characters() {
+        let src = "let a = \"x → y\"; // Pfeil ↑\nmatch c { '\"' => \"✔\", '√' => 1 }\n/// ß";
+        assert_eq!(text_chars(src), [(1, '→'), (2, '✔')]);
+    }
+
+    /// Jedes Zeichen der Oberfläche muss in den Schriften vorkommen, sonst
+    /// steht dort ein leeres Kästchen.
+    #[test]
+    fn fonts_cover_every_character_of_the_ui() {
+        let ctx = egui::Context::default();
+        super::install_fonts(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let mut files = Vec::new();
+        for dir in [
+            "src",
+            "../ink-core/src",
+            "../ink-pdf/src",
+            "../ink-format/src",
+        ] {
+            rust_files(&Path::new(env!("CARGO_MANIFEST_DIR")).join(dir), &mut files);
+        }
+        assert!(files.len() > 50, "Quelldateien nicht gefunden");
+        let font = egui::FontId::proportional(14.0);
+        let mut missing = Vec::new();
+        for file in &files {
+            let source = std::fs::read_to_string(file).unwrap_or_default();
+            for (line, c) in text_chars(&source) {
+                if !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+                    missing.push(format!("{c} {}:{line}", file.display()));
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "Zeichen fehlen:\n{}",
+            missing.join("\n")
+        );
+    }
 }

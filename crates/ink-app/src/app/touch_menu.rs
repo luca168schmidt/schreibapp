@@ -1068,7 +1068,7 @@ impl SchreibApp {
                 for m in PageMark::ALL {
                     let on = marks.contains(&m);
                     let label = if on {
-                        format!("✓ {}", m.label())
+                        format!("✔ {}", m.label())
                     } else {
                         m.label().to_owned()
                     };
@@ -1087,7 +1087,7 @@ impl SchreibApp {
                 let cur = page.map(|p| p.background.template().kind);
                 for k in PaperKind::ALL {
                     let label = if cur == Some(k) {
-                        format!("✓ {}", k.label())
+                        format!("✔ {}", k.label())
                     } else {
                         k.label().to_owned()
                     };

@@ -178,7 +178,7 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
                     .hint_text("z. B. sin(x) oder 0,5x^2 − 1")
                     .desired_width(300.0),
             );
-            if n > 1 && ui.small_button("✕").on_hover_text("Entfernen").clicked() {
+            if n > 1 && ui.small_button("×").on_hover_text("Entfernen").clicked() {
                 remove = Some(i);
             }
         });

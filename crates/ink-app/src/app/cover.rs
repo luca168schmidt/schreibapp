@@ -251,7 +251,7 @@ impl SchreibApp {
                             if ui
                                 .add(
                                     egui::Button::new(
-                                        egui::RichText::new("✘ Nicht gewusst").color(red),
+                                        egui::RichText::new("× Nicht gewusst").color(red),
                                     )
                                     .min_size(vec2(84.0, 32.0)),
                                 )
