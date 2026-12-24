@@ -23,7 +23,11 @@ use ink_core::{Item, Point, Rgba, StrokePoint};
 /// Einblenden des Menüs (s).
 const MENU_FADE_SECS: f64 = 0.2;
 /// Breite des Menüs.
-const MENU_W: f32 = 248.0;
+const MENU_W: f32 = 304.0;
+/// Beginn des Textes in einer Zeile (hinter dem Symbol).
+const ROW_TEXT_X: f32 = 46.0;
+/// Schriftgröße der Zeilen.
+const ROW_FONT: f32 = 15.0;
 /// Höhe einer Menüzeile (gut mit dem Finger zu treffen).
 const ROW_H: f32 = 44.0;
 /// Abstand des Menüs zur Druckstelle (nicht unter dem Finger).
@@ -236,10 +240,10 @@ fn menu_row(ui: &mut egui::Ui, icon: Option<MenuIcon>, label: &str, enabled: boo
         paint_icon(painter, r, icon, color);
     }
     painter.text(
-        pos2(rect.left() + 46.0, rect.center().y),
+        pos2(rect.left() + ROW_TEXT_X, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(15.0),
+        egui::FontId::proportional(ROW_FONT),
         color,
     );
     enabled && resp.clicked()
@@ -1126,7 +1130,10 @@ impl SchreibApp {
                         }
                         let can_move = self.tab.doc.pages.len() > 1;
                         if ui
-                            .add_enabled(can_move, egui::Button::new("Verschieben"))
+                            .add_enabled(
+                                can_move,
+                                egui::Button::new("Verschieben").min_size(vec2(w, ROW_H)),
+                            )
                             .on_disabled_hover_text("Die letzte Seite kann nur kopiert werden")
                             .clicked()
                         {
@@ -1527,6 +1534,31 @@ fn separator(ui: &mut egui::Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kein Eintrag läuft über den rechten Rand des Menüs.
+    #[test]
+    fn every_label_fits_into_the_menu() {
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx);
+        let labels: Vec<String> = MenuItem::ALL
+            .iter()
+            .map(|i| i.label().to_owned())
+            .chain(ShapeKind::ALL.iter().map(|k| k.label().to_owned()))
+            .chain(PaperKind::ALL.iter().map(|k| format!("✔ {}", k.label())))
+            .chain(PageMark::ALL.iter().map(|m| format!("✔ {}", m.label())))
+            .chain(["Gruppierung aufheben", "In anderes Dokument"].map(str::to_owned))
+            .collect();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for label in &labels {
+                let font = egui::FontId::proportional(ROW_FONT);
+                let galley =
+                    ui.fonts_mut(|f| f.layout_no_wrap(label.clone(), font, Color32::BLACK));
+                let end = ROW_TEXT_X + galley.size().x + 8.0;
+                assert!(end <= MENU_W, "„{label}“ braucht {end} Punkte");
+            }
+        });
+        out.textures_delta.clear();
+    }
 
     #[test]
     fn long_press_menu_depends_on_what_is_under_the_finger() {
