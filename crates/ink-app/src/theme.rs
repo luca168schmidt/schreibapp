@@ -203,6 +203,14 @@ pub(crate) fn apply(ctx: &egui::Context, settings: &crate::settings::Settings) {
     set_appearance(ctx, settings.appearance);
 }
 
+/// Einzeiliges Textfeld. egui setzt den Text sonst oben an den Rand, weil unsere
+/// Felder höher sind als eine Zeile, und zu dicht an die runde Kante.
+pub(crate) fn text_field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text)
+        .align(egui::Align2::LEFT_CENTER)
+        .margin(egui::Margin::symmetric(10, 4))
+}
+
 /// Schriften einrichten (einmal beim Start).
 ///
 /// Die Standardschrift kennt weder Pfeile noch „⋯“; sie erschienen als leere

@@ -215,7 +215,7 @@ impl SchreibApp {
         });
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut self.paper_presets.name_buf)
+                crate::theme::text_field(&mut self.paper_presets.name_buf)
                     .id_salt("vorlagenname")
                     .hint_text("Name der Vorlage")
                     .desired_width(170.0),

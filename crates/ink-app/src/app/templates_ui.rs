@@ -120,10 +120,10 @@ fn coord_fields(ui: &mut egui::Ui, c: &mut CoordSystem) {
     cm(ui, "Einheit", &mut c.unit, 0.1..=10.0);
     ui.end_row();
     ui.label("Achsen");
-    ui.add(egui::TextEdit::singleline(&mut c.x_name).desired_width(60.0));
+    ui.add(crate::theme::text_field(&mut c.x_name).desired_width(60.0));
     ui.label("/");
     ui.horizontal(|ui| {
-        ui.add(egui::TextEdit::singleline(&mut c.y_name).desired_width(60.0));
+        ui.add(crate::theme::text_field(&mut c.y_name).desired_width(60.0));
         if ui
             .small_button("Re/Im")
             .on_hover_text("Komplexe Zahlenebene")
@@ -174,7 +174,7 @@ fn function_list(ui: &mut egui::Ui, p: &mut Plot) {
             }
             ui.label("f(x) =");
             ui.add(
-                egui::TextEdit::singleline(&mut f.expr)
+                crate::theme::text_field(&mut f.expr)
                     .hint_text("z. B. sin(x) oder 0,5x^2 − 1")
                     .desired_width(300.0),
             );
@@ -371,7 +371,7 @@ impl SchreibApp {
                         ui.end_row();
                         ui.label("Ausdruck");
                         ui.add(
-                            egui::TextEdit::singleline(&mut l.expr)
+                            crate::theme::text_field(&mut l.expr)
                                 .hint_text("z. B. Y = A·B + !C")
                                 .desired_width(300.0),
                         );
@@ -409,7 +409,7 @@ impl SchreibApp {
                         ui.end_row();
                         ui.label("Bezeichnung");
                         ui.add(
-                            egui::TextEdit::singleline(&mut s.name)
+                            crate::theme::text_field(&mut s.name)
                                 .hint_text("z. B. R1 = 1 kΩ")
                                 .desired_width(160.0),
                         );
@@ -422,7 +422,7 @@ impl SchreibApp {
                     Template::Calc(c) => {
                         ui.label("Ausdruck");
                         let r = ui.add(
-                            egui::TextEdit::singleline(&mut c.expr)
+                            crate::theme::text_field(&mut c.expr)
                                 .hint_text("z. B. 2·sin(pi/6) + sqrt(16)")
                                 .desired_width(300.0),
                         );

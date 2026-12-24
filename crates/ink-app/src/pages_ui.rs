@@ -698,7 +698,7 @@ pub fn page_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.horizontal(|ui| {
                 ui.label(format!("Seite {} von {n}", cur + 1));
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut app.title_buf)
+                    crate::theme::text_field(&mut app.title_buf)
                         .id_salt("seitentitel")
                         .hint_text("Titel (Inhaltsverzeichnis)")
                         .desired_width(180.0),

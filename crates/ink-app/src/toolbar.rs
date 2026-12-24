@@ -830,7 +830,7 @@ fn pdf_menu(app: &mut SchreibApp, ui: &mut egui::Ui, close: &mut bool) {
             ui.horizontal(|ui| {
                 ui.label("Seiten");
                 ui.add(
-                    egui::TextEdit::singleline(&mut app.export_range)
+                    crate::theme::text_field(&mut app.export_range)
                         .hint_text("z. B. 1-3, 5")
                         .desired_width(90.0),
                 );
@@ -960,7 +960,7 @@ fn search_controls(app: &mut SchreibApp, ui: &mut egui::Ui) {
         }
     }
     let resp = ui.add(
-        egui::TextEdit::singleline(&mut app.search_input)
+        crate::theme::text_field(&mut app.search_input)
             .hint_text("Im PDF suchen")
             .desired_width(150.0),
     );
@@ -1274,7 +1274,7 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.label("Hex");
             let current = app.settings.active_style().color.to_string();
             let resp = ui.add(
-                egui::TextEdit::singleline(&mut app.hex_input)
+                crate::theme::text_field(&mut app.hex_input)
                     .hint_text(current)
                     .desired_width(90.0),
             );
@@ -1379,7 +1379,7 @@ fn presets_menu(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.separator();
         ui.horizontal(|ui| {
             ui.add(
-                egui::TextEdit::singleline(&mut app.preset_name)
+                crate::theme::text_field(&mut app.preset_name)
                     .hint_text("Name")
                     .desired_width(120.0),
             );

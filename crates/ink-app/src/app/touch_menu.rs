@@ -1144,7 +1144,7 @@ impl SchreibApp {
                     "https://… oder Seite 3"
                 };
                 let r = ui.add(
-                    egui::TextEdit::singleline(&mut menu.input)
+                    crate::theme::text_field(&mut menu.input)
                         .hint_text(hint)
                         .desired_width(MENU_W),
                 );

@@ -97,7 +97,7 @@ impl SchreibApp {
                     .to_owned(),
             };
             ui.add(
-                egui::TextEdit::singleline(&mut self.markup_pages.range)
+                crate::theme::text_field(&mut self.markup_pages.range)
                     .id_salt("markup-seiten")
                     .hint_text("z. B. 1-3, 5 oder alle")
                     .desired_width(130.0),

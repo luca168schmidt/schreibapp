@@ -386,7 +386,7 @@ impl SchreibApp {
                                 .range(0.000_001..=1e9)
                                 .speed(0.1),
                         );
-                        ui.add(egui::TextEdit::singleline(&mut f.ref_unit).desired_width(60.0))
+                        ui.add(crate::theme::text_field(&mut f.ref_unit).desired_width(60.0))
                             .on_hover_text("Einheit, z. B. m, cm oder px");
                         ui.label("lang");
                     });
