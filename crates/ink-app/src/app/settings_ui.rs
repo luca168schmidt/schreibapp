@@ -31,210 +31,204 @@ impl SchreibApp {
             ui.heading("Einstellungen");
             ui.add_space(8.0);
             let max_h = ui.ctx().content_rect().height() * 0.72;
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
-                .show(ui, |ui| {
-                    ui.label(egui::RichText::new("Erscheinungsbild").strong());
-                    ui.horizontal(|ui| {
-                        for a in Appearance::ALL {
-                            if ui
-                                .selectable_label(self.settings.appearance == a, a.label())
-                                .clicked()
-                                && self.settings.appearance != a
-                            {
-                                self.settings.appearance = a;
-                                crate::theme::set_appearance(ui.ctx(), a);
-                                self.settings_changed();
-                            }
-                        }
-                    });
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Akzentfarbe").strong());
-                    ui.horizontal_wrapped(|ui| {
-                        let cur = self.settings.accent;
-                        for (name, c) in crate::theme::ACCENTS {
-                            let rgba = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
-                            if crate::theme::color_dot(ui, c, cur == rgba, 34.0)
-                                .on_hover_text(name)
-                                .clicked()
-                            {
-                                self.settings.accent = rgba;
-                                crate::theme::apply(ui.ctx(), &self.settings);
-                                self.settings_changed();
-                            }
-                        }
-                        let mut c = egui::Color32::from_rgb(cur.r, cur.g, cur.b);
-                        if egui::color_picker::color_edit_button_srgba(
-                            ui,
-                            &mut c,
-                            egui::color_picker::Alpha::Opaque,
-                        )
-                        .on_hover_text("Eigene Akzentfarbe")
-                        .changed()
+            crate::menu_ui::scroll_up_to(max_h).show(ui, |ui| {
+                ui.label(egui::RichText::new("Erscheinungsbild").strong());
+                ui.horizontal(|ui| {
+                    for a in Appearance::ALL {
+                        if ui
+                            .selectable_label(self.settings.appearance == a, a.label())
+                            .clicked()
+                            && self.settings.appearance != a
                         {
-                            self.settings.accent = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                            self.settings.appearance = a;
+                            crate::theme::set_appearance(ui.ctx(), a);
+                            self.settings_changed();
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Akzentfarbe").strong());
+                ui.horizontal_wrapped(|ui| {
+                    let cur = self.settings.accent;
+                    for (name, c) in crate::theme::ACCENTS {
+                        let rgba = ink_core::Rgba::rgb(c.r(), c.g(), c.b());
+                        if crate::theme::color_dot(ui, c, cur == rgba, 34.0)
+                            .on_hover_text(name)
+                            .clicked()
+                        {
+                            self.settings.accent = rgba;
                             crate::theme::apply(ui.ctx(), &self.settings);
                             self.settings_changed();
                         }
-                    });
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Oberfläche").strong());
-                    if ui
-                        .checkbox(
-                            &mut self.settings.floating_toolbar,
-                            "Werkzeugleiste schwebend (abgerundet, mit Schatten)",
-                        )
-                        .changed()
-                    {
-                        self.settings_changed();
                     }
-                    super::toolbar_profile_ui::profiles_ui(self, ui);
-                    if ui
-                        .checkbox(
-                            &mut self.settings.animations,
-                            "Animationen (kurze Übergänge bei Menüs, Tabs und Werkzeugen)",
-                        )
-                        .changed()
-                    {
+                    let mut c = cur;
+                    if crate::color_ui::color_button(ui, &mut c, "Eigene Akzentfarbe") {
+                        self.settings.accent = c;
                         crate::theme::apply(ui.ctx(), &self.settings);
                         self.settings_changed();
                     }
-                    ui.add_space(10.0);
+                });
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Oberfläche").strong());
+                if ui
+                    .checkbox(
+                        &mut self.settings.floating_toolbar,
+                        "Werkzeugleiste schwebend (abgerundet, mit Schatten)",
+                    )
+                    .changed()
+                {
+                    self.settings_changed();
+                }
+                super::toolbar_profile_ui::profiles_ui(self, ui);
+                if ui
+                    .checkbox(
+                        &mut self.settings.animations,
+                        "Animationen (kurze Übergänge bei Menüs, Tabs und Werkzeugen)",
+                    )
+                    .changed()
+                {
+                    crate::theme::apply(ui.ctx(), &self.settings);
+                    self.settings_changed();
+                }
+                ui.add_space(10.0);
 
-                    ui.label(egui::RichText::new("Speichern").strong());
-                    let root = self
-                        .library_root()
-                        .map_or_else(|| "–".to_owned(), |r| r.display().to_string());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(format!("Standardordner für neue Notizen: {root}"));
-                        if ui.link("ändern …").clicked()
-                            && let Some(dir) = self.file_dialog().pick_folder()
-                        {
-                            self.settings.library_dir = Some(dir.clone());
-                            self.settings.library_folder = None;
-                            self.remember_dir(&dir);
-                            self.library.refresh();
-                            self.settings_changed();
-                        }
-                    });
-                    ui.weak(
-                        "Geöffnete Notizen und PDFs werden immer dort gespeichert, wo sie herkommen.",
-                    );
-                    if ui
-                        .checkbox(
-                            &mut self.settings.keep_pdf_original,
-                            "Vor dem ersten Speichern in eine fremde PDF das Original aufheben",
-                        )
-                        .on_hover_text(format!(
-                            "Im Ordner der PDF gibt es nur die eine Datei. Das Original liegt in {}",
-                            self.library_root().map_or_else(
-                                || "–".to_owned(),
-                                |r| crate::library::originals_dir(&r).display().to_string()
-                            )
-                        ))
-                        .changed()
+                ui.label(egui::RichText::new("Speichern").strong());
+                let root = self
+                    .library_root()
+                    .map_or_else(|| "–".to_owned(), |r| r.display().to_string());
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Standardordner für neue Notizen: {root}"));
+                    if ui.link("ändern …").clicked()
+                        && let Some(dir) = self.file_dialog().pick_folder()
                     {
+                        self.settings.library_dir = Some(dir.clone());
+                        self.settings.library_folder = None;
+                        self.remember_dir(&dir);
+                        self.library.refresh();
                         self.settings_changed();
                     }
-                    if ui
-                        .checkbox(
-                            &mut self.settings.export_shrink_images,
-                            "Bilder beim PDF-Export verkleinern (~150 dpi, Fotos als JPEG) – \
+                });
+                ui.weak(
+                    "Geöffnete Notizen und PDFs werden immer dort gespeichert, wo sie herkommen.",
+                );
+                if ui
+                    .checkbox(
+                        &mut self.settings.keep_pdf_original,
+                        "Vor dem ersten Speichern in eine fremde PDF das Original aufheben",
+                    )
+                    .on_hover_text(format!(
+                        "Im Ordner der PDF gibt es nur die eine Datei. Das Original liegt in {}",
+                        self.library_root().map_or_else(
+                            || "–".to_owned(),
+                            |r| crate::library::originals_dir(&r).display().to_string()
+                        )
+                    ))
+                    .changed()
+                {
+                    self.settings_changed();
+                }
+                if ui
+                    .checkbox(
+                        &mut self.settings.export_shrink_images,
+                        "Bilder beim PDF-Export verkleinern (~150 dpi, Fotos als JPEG) – \
                              nur für den Export, die Notiz selbst behält die Originalbilder",
-                        )
-                        .changed()
-                    {
-                        self.settings_changed();
-                    }
-                    if cfg!(windows) {
-                        file_association_ui(self, ui);
-                    }
-                    ui.add_space(10.0);
+                    )
+                    .changed()
+                {
+                    self.settings_changed();
+                }
+                if cfg!(windows) {
+                    file_association_ui(self, ui);
+                }
+                ui.add_space(10.0);
 
-                    ui.label(egui::RichText::new("Stift").strong());
-                    pen_options(self, ui);
-                    ui.add_space(10.0);
+                ui.label(egui::RichText::new("Stift").strong());
+                pen_options(self, ui);
+                ui.add_space(10.0);
 
-                    ui.label(egui::RichText::new("Farbpalette").strong());
-                    super::palette_file::palette_row(self, ui);
-                    ui.add_space(10.0);
+                ui.label(egui::RichText::new("Farbpalette").strong());
+                super::palette_file::palette_row(self, ui);
+                ui.add_space(10.0);
 
-                    ui.label(egui::RichText::new("Finger").strong());
+                ui.label(egui::RichText::new("Finger").strong());
+                if ui
+                    .checkbox(
+                        &mut self.settings.touch_tap_gestures,
+                        "Mit zwei Fingern tippen = Rückgängig, mit drei Fingern = Wiederholen",
+                    )
+                    .changed()
+                {
+                    self.settings_changed();
+                }
+                ui.weak(
+                    "Ein Finger scrollt (mit Schwung), zwei Finger zoomen. Geschrieben \
+                         wird nur mit dem Stift.",
+                );
+                ui.add_space(10.0);
+
+                ui.label(egui::RichText::new("Langdruck-Menü").strong());
+                touch_menu_options(self, ui);
+                ui.add_space(10.0);
+
+                ui.label(egui::RichText::new("PDF").strong());
+                if ui
+                    .checkbox(
+                        &mut self.settings.pdf_gestures,
+                        super::pdf_gesture::TOGGLE_LABEL,
+                    )
+                    .changed()
+                {
+                    self.settings_changed();
+                }
+                ui.weak(super::pdf_gesture::TOGGLE_HELP);
+                ui.add_space(10.0);
+
+                if cfg!(windows) {
+                    ui.label(egui::RichText::new("Bildschirmausschnitt").strong());
                     if ui
                         .checkbox(
-                            &mut self.settings.touch_tap_gestures,
-                            "Mit zwei Fingern tippen = Rückgängig, mit drei Fingern = Wiederholen",
+                            &mut self.settings.snip_from_clipboard,
+                            "Bildschirmausschnitt aus der Zwischenablage automatisch einfügen",
                         )
                         .changed()
                     {
                         self.settings_changed();
                     }
                     ui.weak(
-                        "Ein Finger scrollt (mit Schwung), zwei Finger zoomen. Geschrieben \
-                         wird nur mit dem Stift.",
-                    );
-                    ui.add_space(10.0);
-
-                    ui.label(egui::RichText::new("Langdruck-Menü").strong());
-                    touch_menu_options(self, ui);
-                    ui.add_space(10.0);
-
-                    ui.label(egui::RichText::new("PDF").strong());
-                    if ui
-                        .checkbox(&mut self.settings.pdf_gestures, super::pdf_gesture::TOGGLE_LABEL)
-                        .changed()
-                    {
-                        self.settings_changed();
-                    }
-                    ui.weak(super::pdf_gesture::TOGGLE_HELP);
-                    ui.add_space(10.0);
-
-                    if cfg!(windows) {
-                        ui.label(egui::RichText::new("Bildschirmausschnitt").strong());
-                        if ui
-                            .checkbox(
-                                &mut self.settings.snip_from_clipboard,
-                                "Bildschirmausschnitt aus der Zwischenablage automatisch einfügen",
-                            )
-                            .changed()
-                        {
-                            self.settings_changed();
-                        }
-                        ui.weak(
-                            "Mit Win+Umschalt+S (oder dem oberen Stiftknopf) einen Ausschnitt \
+                        "Mit Win+Umschalt+S (oder dem oberen Stiftknopf) einen Ausschnitt \
                              machen und zur Schreibapp zurückkehren: Er landet in der Mitte \
                              der sichtbaren Seite.",
-                        );
-                        ui.add_space(10.0);
-                    }
-
-                    ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Tastenkürzel").strong());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_enabled(
-                                    !self.settings.shortcuts.is_empty(),
-                                    egui::Button::new("Alle zurücksetzen"),
-                                )
-                                .clicked()
-                            {
-                                self.settings.shortcuts.clear();
-                                dlg.capturing = None;
-                                dlg.note = None;
-                                self.settings_changed();
-                            }
-                        });
-                    });
-                    ui.label(
-                        egui::RichText::new(
-                            "Auf ein Kürzel tippen und die neue Tastenkombination drücken. \
-                     Kopieren, Ausschneiden, Einfügen und Entf bleiben fest.",
-                        )
-                        .small()
-                        .weak(),
                     );
-                    shortcut_grid(self, ui, &mut dlg);
+                    ui.add_space(10.0);
+                }
+
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("Tastenkürzel").strong());
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .add_enabled(
+                                !self.settings.shortcuts.is_empty(),
+                                egui::Button::new("Alle zurücksetzen"),
+                            )
+                            .clicked()
+                        {
+                            self.settings.shortcuts.clear();
+                            dlg.capturing = None;
+                            dlg.note = None;
+                            self.settings_changed();
+                        }
+                    });
                 });
+                ui.label(
+                    egui::RichText::new(
+                        "Auf ein Kürzel tippen und die neue Tastenkombination drücken. \
+                     Kopieren, Ausschneiden, Einfügen und Entf bleiben fest.",
+                    )
+                    .small()
+                    .weak(),
+                );
+                shortcut_grid(self, ui, &mut dlg);
+            });
             if let Some(n) = &dlg.note {
                 ui.label(egui::RichText::new(n).color(crate::theme::accent()));
             }
@@ -400,7 +394,7 @@ fn pen_options(app: &mut SchreibApp, ui: &mut egui::Ui) {
         if app.settings.preview == PreviewMode::Prognose {
             ui.label("Vorlauf");
             ui.add(
-                egui::DragValue::new(&mut app.settings.predict_ms)
+                crate::theme::number(&mut app.settings.predict_ms)
                     .range(0.0..=60.0)
                     .speed(0.5)
                     .suffix(" ms"),

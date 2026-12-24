@@ -85,7 +85,7 @@ impl SchreibApp {
     /// Untermenü „Lernen“ im ⋯-Menü. `true` = Menü schließen.
     pub(crate) fn learn_menu(&mut self, ui: &mut egui::Ui) -> bool {
         let mut close = false;
-        ui.menu_button("Lernen", |ui| {
+        crate::menu_ui::menu_button(ui, "Lernen", |ui| {
             ui.label(egui::RichText::new("Haftnotiz einfügen").small().weak());
             ui.horizontal(|ui| {
                 for (name, c) in NOTE_COLORS {
@@ -105,10 +105,10 @@ impl SchreibApp {
                 }
             });
             ui.separator();
-            ui.label(
+            crate::menu_ui::note(
+                ui,
                 egui::RichText::new("Klebeband: mit dem Lasso auswählen, dann Klebeband-Symbol")
-                    .small()
-                    .weak(),
+                    .small(),
             );
             if ui.button("Alle Klebebänder zudecken").clicked() {
                 self.cover_all_tapes();

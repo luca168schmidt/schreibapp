@@ -3,6 +3,7 @@
 mod aids;
 mod annot_list;
 mod barrel;
+mod bottom;
 mod buttons_ui;
 mod callout;
 mod cover;
@@ -371,6 +372,8 @@ pub struct SchreibApp {
     pub(crate) page_clipboard: ink_core::pages::PageClipboard,
     /// Zeichenfläche des letzten Frames (Einfügen in der Mitte der Ansicht).
     last_canvas: Rect,
+    /// Was am unteren Rand schon belegt ist (Leisten, Zoom-Box).
+    pub(crate) bottom: bottom::BottomStack,
     /// Seitenschieber am Rand.
     scroller: scroller::ScrollerState,
     /// Schwebendes zweites Dokument (Pop-up-Fenster).
@@ -493,6 +496,8 @@ pub struct SchreibApp {
     pub(crate) search_input: String,
     /// Suchfeld in der Werkzeugleiste sichtbar.
     pub(crate) search_open: bool,
+    /// Das Suchfeld soll den Tastaturfokus bekommen.
+    pub(crate) search_focus: bool,
     /// Fokus/Zwischenablage für das automatische Einfügen von Ausschnitten.
     pub(crate) clip_watch: snip::ClipWatch,
 }
@@ -563,6 +568,7 @@ impl SchreibApp {
             clipboard_assets: Vec::new(),
             page_clipboard: ink_core::pages::PageClipboard::default(),
             last_canvas: Rect::NOTHING,
+            bottom: bottom::BottomStack::default(),
             scroller: scroller::ScrollerState::default(),
             float_doc: None,
             watch: outside::FileWatch::start(move || repaint.request_repaint()),
@@ -630,8 +636,10 @@ impl SchreibApp {
             pdf: crate::pdf_view::PdfView::new(&cc.egui_ctx),
             search_input: String::new(),
             search_open: false,
+            search_focus: false,
             clip_watch: snip::ClipWatch::default(),
         };
+        crate::theme::install_fonts(&cc.egui_ctx);
         crate::theme::apply(&cc.egui_ctx, &app.settings);
         if let Some(log) = &mut app.latency {
             log.header(&format!(
@@ -767,7 +775,10 @@ impl SchreibApp {
         }
         self.apply(Transaction::new(changes), "PDF importieren");
         self.scroll_to_page(at);
-        self.set_status(format!("PDF importiert: {name} ({n} Seiten)"), false);
+        self.set_status(
+            format!("PDF importiert: {name} ({})", count(n, "Seite", "Seiten")),
+            false,
+        );
     }
 
     /// Export als PDF oder PNG im Hintergrund.
@@ -805,6 +816,20 @@ impl SchreibApp {
         match self.pdf.export(self.tab.doc.clone(), kind, path) {
             Ok(()) => self.set_status("Exportiere …", false),
             Err(e) => self.set_status(format!("Export nicht möglich: {e}"), true),
+        }
+    }
+
+    /// Suchfeld ein- oder ausblenden; geschlossen verschwinden auch die Treffer.
+    pub(crate) fn toggle_search(&mut self) {
+        self.search_open = !self.search_open;
+        self.search_focus = self.search_open;
+        if !self.search_open {
+            self.pdf.clear_search();
+        } else if !self.search_input.trim().is_empty() {
+            let q = self.search_input.clone();
+            if let Err(e) = self.pdf.search(&self.tab.doc, &q) {
+                self.set_status(e, true);
+            }
         }
     }
 
@@ -943,7 +968,10 @@ impl SchreibApp {
             return;
         };
         match handle.join() {
-            Ok(Ok((n, path))) => self.set_status(format!("{n} Dateien gesichert in {path}"), false),
+            Ok(Ok((n, path))) => self.set_status(
+                format!("{} gesichert in {path}", count(n, "Datei", "Dateien")),
+                false,
+            ),
             Ok(Err(e)) => self.set_status(format!("Sicherung fehlgeschlagen: {e}"), true),
             Err(_) => self.set_status("Sicherung abgebrochen", true),
         }
@@ -2916,6 +2944,11 @@ impl SchreibApp {
                 |p: Point| Pos2::new(origin.x + p.x * z, origin.y + p.y * z),
             );
         }
+        self.bottom.add(&ctx, canvas_rect.max.y);
+        if self.zoom_box.is_some() {
+            let panel = zoom_box::panel_rect(canvas_rect);
+            self.bottom.add(&ctx, panel.min.y);
+        }
         self.cover_overlay(&ctx, &painter, canvas_rect, &slots);
         self.ruler_overlay(&painter, canvas_rect);
         self.measure_ui(&ctx, &painter, canvas_rect, &slots);
@@ -3305,6 +3338,11 @@ impl SchreibApp {
     }
 }
 
+/// Anzahl mit passender Ein- oder Mehrzahl: „1 Seite“, „2 Seiten“.
+fn count(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 fn file_name_of(path: &Path, fallback: &str) -> String {
     path.file_name()
         .and_then(|n| n.to_str())
@@ -3474,7 +3512,9 @@ impl eframe::App for SchreibApp {
         if self.settings.show_diagnostics {
             egui::Panel::bottom("status").show(ui, |ui| crate::toolbar::status_bar(self, ui));
         }
+        // Die Meldung steht über den Leisten des letzten Bilds; danach neu stapeln.
         crate::toolbar::toast(self, &ctx);
+        self.bottom.clear();
         self.template_dialog_ui(&ctx);
         self.sticker_draft_ui(&ctx);
         self.settings_dialog_ui(&ctx);

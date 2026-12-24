@@ -15,12 +15,17 @@ use ink_core::{StrokePoint, StrokeStyle};
 /// Breite und Höhe eines Probe-Knopfs.
 const SAMPLE: Vec2 = Vec2::new(40.0, 26.0);
 
+/// Breite der Beschriftungen im Stift-Popover. Das Popover besteht aus mehreren
+/// Rastern; mit gleicher Breite stehen ihre Knöpfe und Regler untereinander.
+pub(crate) const LABEL_COL: f32 = 60.0;
+
 /// Zeilen „Linie“ und „Enden“ (eigenes Raster im Stil der Stift-Einstellungen).
 /// Gibt zurück, ob sich etwas geändert hat.
 pub(crate) fn line_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
     let mut changed = false;
     egui::Grid::new("stift-linie")
         .num_columns(2)
+        .min_col_width(LABEL_COL)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             let style = app.settings.active_style_mut();
@@ -164,6 +169,7 @@ fn fill_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
     let extra = app.settings.active_extra_mut();
     egui::Grid::new("stift-fuellung")
         .num_columns(2)
+        .min_col_width(LABEL_COL)
         .spacing([12.0, 8.0])
         .show(ui, |ui| {
             ui.label("Füllung");
@@ -185,7 +191,7 @@ fn fill_settings(app: &mut SchreibApp, ui: &mut egui::Ui) -> bool {
                 let mut pct = extra.fill_opacity * 100.0;
                 if ui
                     .add(
-                        egui::Slider::new(&mut pct, 5.0..=100.0)
+                        crate::theme::slider(&mut pct, 5.0..=100.0)
                             .suffix(" %")
                             .max_decimals(0),
                     )

@@ -249,3 +249,16 @@ Kurz begründete Entscheidungen, die ich ohne Rückfrage getroffen habe.
 - **PDF, die ein anderes Programm geändert hat:** Die App nimmt ihre Notizen aus der Datei heraus, der Rest wird neuer Hintergrund, die Striche kommen aus der eingebetteten Notiz. Geht das nicht (Seiten umsortiert, Notizen eingebrannt), bleibt es beim bisherigen Verhalten: eingebrannte Notizen mit Meldung bzw. Rückfrage vor dem Überschreiben.
 - **Nur die Änderungszeit ist anders** (OneDrive): kein Konflikt mehr, erkannt an der Kennzeichnung in der Datei.
 - **Notizen je Seite mit eigenem Namen** (`/SchreibappNotizen<Seite>`): Bei PDFs, deren Seiten ein Ressourcen-Objekt teilen, zeigten andere Programme sonst auf allen Seiten die Notizen der letzten. Alte Dateien sind nach dem nächsten Speichern richtig.
+
+## Anzeige-Durchsicht 24.12.
+- **Alle Menüs laufen über `menu_ui.rs`** (`popover`, `menu`, `menu_button`, `context_menu`, `fit`, `scroll_up_to`, `note`): eine Stelle für Ränder, Höchsthöhe, Rollen und Hinweistexte. Neue Menüs bitte darüber bauen, nicht direkt über `egui::Popup`.
+- **Menüs, Dialoge und schwebende Leisten sind deckend.** Durchscheinender Inhalt machte Text unlesbar. Farben und Formen sind sonst gleich geblieben.
+- **Zeichen aus der Schrift statt eigener Bilder:** egui-Feature `monochrome_emoji_fonts` und Hack als Ausweichschrift. ✓ und ✕ gibt es dort nicht, sie werden durch vorhandene Zeichen oder gezeichnete Symbole ersetzt.
+- **Werkzeugleiste faltet in fester Reihenfolge** (`toolbar_fold.rs`): Suche, Auswahl-Aktionen, Präsentieren, Snipping, Zoom, Sticker, Farben, Laser, Lineal, Text, zuletzt die Stifte. Was fehlt, steht oben im „⋯“-Menü. Erweitert Lucas Entscheidung vom 22.12. auf die ganze Leiste; im breiten Fenster ist alles wie bisher.
+- **Leisten am unteren Rand** melden ihre Höhe an `app/bottom.rs` und stapeln sich, auch die Meldungen.
+- **Eigener Farbwähler (`color_ui.rs`):** Der von egui rechnet die Farbe bei jedem Öffnen um und verändert sie dabei leicht.
+- **„Element einfügen“ hängt oben** statt mittig, damit die Reiter beim Wechsel an ihrer Stelle bleiben.
+- **Textfeld auf der Seite hält den Fokus selbst** (`hold_focus`), bis man daneben tippt oder Esc drückt.
+- **Tabs:** Titel 150 bis 320 Punkte breit, je nach Zahl der Tabs. Der aktive Tab wird beim Wechsel ins Bild gerollt, danach darf man frei rollen.
+- **Bibliothek:** Namen höchstens zwei Zeilen. Nur Ordner mit langen Namen bekommen 14 Punkte höhere Kacheln, sonst bleibt das Raster gleich.
+- **Esc in Rückfragen** wählt immer die harmlose Antwort („Abbrechen“, „Später“), nie „Verwerfen“ oder „Überschreiben“.
