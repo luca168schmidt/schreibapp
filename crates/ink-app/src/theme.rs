@@ -30,8 +30,6 @@ pub(crate) const ICON_STROKE: f32 = 1.75;
 pub(crate) const CONTROL_H: f32 = 38.0;
 /// Dauer der kurzen Übergänge (Menüs, Tabs, Werkzeugwahl).
 pub(crate) const ANIM_SECS: f32 = 0.18;
-/// Deckkraft schwebender Flächen (leichte Transparenz).
-const FLOAT_ALPHA: f32 = 0.96;
 
 // ------------------------------------------------------------------ Akzent
 
@@ -165,10 +163,11 @@ pub(crate) fn float_shadow(p: &Palette) -> egui::Shadow {
     }
 }
 
-/// Rahmen einer schwebenden Fläche (Werkzeugleiste, Popover).
+/// Rahmen einer schwebenden Fläche (Werkzeugleiste, Popover). Deckend: Darunter
+/// liegen Seiten und Symbole, die sonst als Schatten durch den Text schimmern.
 pub(crate) fn float_frame(p: &Palette) -> egui::Frame {
     egui::Frame::new()
-        .fill(p.bar.gamma_multiply(FLOAT_ALPHA))
+        .fill(p.bar)
         .corner_radius(RADIUS_L)
         .shadow(float_shadow(p))
         .stroke(Stroke::new(
@@ -227,7 +226,7 @@ fn style(ctx: &egui::Context, theme: egui::Theme, p: &'static Palette, anim: f32
         style.animation_time = anim;
         let v = &mut style.visuals;
         v.panel_fill = p.bar;
-        v.window_fill = p.window.gamma_multiply(FLOAT_ALPHA);
+        v.window_fill = p.window;
         v.extreme_bg_color = p.field;
         v.faint_bg_color = p.faint;
         v.window_corner_radius = CornerRadius::same(RADIUS_XL);
