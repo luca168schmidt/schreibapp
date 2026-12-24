@@ -202,6 +202,121 @@ pub(crate) fn append_notes(
     Ok(out)
 }
 
+/// Hat ein anderes Programm die Datei nach dem letzten Speichern der App ergänzt?
+/// `embed` ist die eingebettete Notiz. `None`: nicht erkennbar (Notiz nicht im
+/// Klartext in der Datei).
+pub(crate) fn appended_after(file: &[u8], embed: &[u8]) -> Option<bool> {
+    let at = file.len().checked_sub(embed.len())?;
+    let start = (0..=at).rev().find(|&i| file[i..].starts_with(embed))?;
+    let tail = &file[start + embed.len()..];
+    // Hinter der Notiz steht genau ein Verzeichnis: das der App.
+    let key = b"startxref";
+    Some(tail.windows(key.len()).filter(|w| w == key).count() > 1)
+}
+
+/// Entfernt den Aufruf `/SchreibappNotizen… Do` aus einem Inhaltsstrom.
+/// `None`: nicht enthalten.
+fn without_notes_call(content: &[u8]) -> Option<Vec<u8>> {
+    let needle = format!("/{XOBJECT_NAME}");
+    let needle = needle.as_bytes();
+    let mut out = Vec::with_capacity(content.len());
+    let mut rest = content;
+    let mut found = false;
+    while let Some(at) = rest.windows(needle.len()).position(|w| w == needle) {
+        let after = &rest[at + needle.len()..];
+        let skip = after.iter().take_while(|b| b.is_ascii_digit()).count();
+        let ws = after[skip..]
+            .iter()
+            .take_while(|b| b.is_ascii_whitespace())
+            .count();
+        out.extend_from_slice(&rest[..at]);
+        if ws > 0 && after[skip + ws..].starts_with(b"Do") {
+            found = true;
+            rest = &after[skip + ws + 2..];
+        } else {
+            out.extend_from_slice(needle);
+            rest = after;
+        }
+    }
+    out.extend_from_slice(rest);
+    found.then_some(out)
+}
+
+/// Entfernt die Verweise auf Notiz-XObjects und die eingebettete Datei `embed`
+/// aus allen Wörterbüchern unter `obj`.
+fn drop_references(obj: &mut Object, embed: &[u8]) {
+    let dict = match obj {
+        Object::Dictionary(d) => d,
+        Object::Stream(s) => &mut s.dict,
+        Object::Array(items) => {
+            for o in items {
+                drop_references(o, embed);
+            }
+            return;
+        }
+        _ => return,
+    };
+    let ours: Vec<Vec<u8>> = dict
+        .iter()
+        .map(|(k, _)| k.clone())
+        .filter(|k| k.starts_with(XOBJECT_NAME.as_bytes()))
+        .collect();
+    for k in ours {
+        dict.remove(&k);
+    }
+    if let Ok(Object::Array(names)) = dict.get_mut(b"Names")
+        && let Some(at) = names
+            .iter()
+            .step_by(2)
+            .position(|n| n.as_str().is_ok_and(|n| n == embed))
+    {
+        names.drain(2 * at..(2 * at + 2).min(names.len()));
+    }
+    for (_, v) in dict.iter_mut() {
+        drop_references(v, embed);
+    }
+}
+
+/// Gegenstück zu [`append_notes`]: die Datei ohne die Notizen der App, aber mit
+/// allem, was ein anderes Programm inzwischen geändert hat. `with_notes` nennt
+/// die Seiten (0-basiert), auf denen Notizen stehen müssen; fehlt dort der
+/// Aufruf (Seite eingebrannt oder neu erzeugt), lässt sich nichts trennen.
+pub(crate) fn strip_notes(file: &[u8], with_notes: &[usize], embed_name: &str) -> Result<Vec<u8>> {
+    let mut doc = Document::load_mem(file).map_err(err)?;
+    if doc.is_encrypted() || doc.was_encrypted() {
+        return Err(err("verschlüsselte PDF"));
+    }
+    for (number, page) in doc.get_pages() {
+        let mut found = false;
+        for id in doc.get_page_contents(page) {
+            let Ok(Object::Stream(s)) = doc.get_object_mut(id) else {
+                continue;
+            };
+            let content = if s.is_compressed() {
+                s.decompressed_content().map_err(err)?
+            } else {
+                s.content.clone()
+            };
+            if let Some(clean) = without_notes_call(&content) {
+                s.dict.remove(b"DecodeParms");
+                s.set_plain_content(clean);
+                found = true;
+            }
+        }
+        let index = usize::try_from(number).map_err(err)?.saturating_sub(1);
+        if !found && with_notes.contains(&index) {
+            return Err(err("Notizen sind Teil der Seite geworden"));
+        }
+    }
+    for obj in doc.objects.values_mut() {
+        drop_references(obj, embed_name.as_bytes());
+    }
+    doc.prune_objects();
+    let mut out = Vec::with_capacity(file.len());
+    doc.save_to(&mut out).map_err(err)?;
+    Ok(out)
+}
+
 /// Erster Grenzwert eines Namensbaum-Knotens (zum Sortieren).
 fn lower_limit(prev: &Document, kid: &Object) -> Vec<u8> {
     let d = match kid {

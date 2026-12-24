@@ -38,6 +38,30 @@ pub struct LoadedPdf {
     /// komplett neu geschrieben: Die Notizen sind nur noch als Teil der Seiten
     /// sichtbar, nicht mehr als Striche bearbeitbar.
     pub notes_lost: bool,
+    pub outside: Outside,
+}
+
+/// Was ein anderes Programm seit dem letzten Speichern der App an einer PDF mit
+/// Notizen geändert hat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Outside {
+    /// Nichts.
+    #[default]
+    Unchanged,
+    /// Geändert und übernommen: Das Dokument zeigt den Stand der Datei, die
+    /// Notizen sind weiter als Striche bearbeitbar.
+    Merged,
+    /// Geändert, aber nicht übernehmbar: Das Dokument zeigt den Stand vor der
+    /// fremden Änderung.
+    Hidden,
+    /// Nicht erkennbar.
+    Unknown,
+}
+
+/// Seite, auf die beim Speichern etwas gezeichnet wird (Notizen oder Muster).
+fn has_notes(page: &Page) -> bool {
+    page.background.template().kind != ink_core::PaperKind::Blank
+        || page.visible_items().next().is_some()
 }
 
 /// Feste ID je Asset und Rolle (gleiche PDF → gleiche IDs beim erneuten Öffnen).
@@ -129,24 +153,64 @@ impl Engine {
             if a.name() != EMBED_NAME {
                 continue;
             }
-            match a.save_to_bytes().map_err(PdfError::from).and_then(|data| {
-                ink_format::read_marked_from_host(std::io::Cursor::new(data), &bytes)
-                    .map_err(|e| PdfError::Format(e.to_string()))
-            }) {
+            let data = match a.save_to_bytes() {
+                Ok(d) => d,
+                Err(e) => {
+                    tracing::warn!("Eingebettete Notiz unlesbar: {e}");
+                    notes_lost = true;
+                    continue;
+                }
+            };
+            let own = |doc, marker, outside| LoadedPdf {
+                doc,
+                marker,
+                embedded: true,
+                notes_lost: false,
+                outside,
+            };
+            match ink_format::read_marked_from_host(std::io::Cursor::new(&data), &bytes) {
                 Ok((doc, marker)) => {
-                    return Ok(LoadedPdf {
-                        doc,
-                        marker,
-                        embedded: true,
-                        notes_lost: false,
-                    });
+                    let outside = match crate::overlay::appended_after(&bytes, &data) {
+                        Some(false) => Outside::Unchanged,
+                        Some(true) => match self.merge_outside(&bytes, &data, file_name) {
+                            Ok((doc, marker)) => return Ok(own(doc, marker, Outside::Merged)),
+                            Err(e) => {
+                                tracing::warn!("Fremde Änderung nicht übernehmbar: {e}");
+                                Outside::Hidden
+                            }
+                        },
+                        None => Outside::Unknown,
+                    };
+                    return Ok(own(doc, marker, outside));
                 }
                 Err(e) => {
+                    match self.merge_outside(&bytes, &data, file_name) {
+                        Ok((doc, marker)) => return Ok(own(doc, marker, Outside::Merged)),
+                        Err(e) => tracing::warn!("Fremde Änderung nicht übernehmbar: {e}"),
+                    }
                     tracing::warn!("Eingebettete Notiz unlesbar, öffne PDF neu: {e}");
                     notes_lost = true;
                 }
             }
         }
+        drop(pdf);
+        let mut plain = self.load_pdf_plain(bytes, title, file_name)?;
+        plain.notes_lost = notes_lost;
+        Ok(plain)
+    }
+
+    /// Lädt eine PDF so, wie andere Programme sie zeigen: Eine eingebettete Notiz
+    /// wird nicht beachtet, frühere Notizen sind Teil der Seiten.
+    pub fn load_pdf_plain(
+        &self,
+        bytes: Vec<u8>,
+        title: &str,
+        file_name: &str,
+    ) -> Result<LoadedPdf> {
+        let pdf = self
+            .pdfium()
+            .load_pdf_from_byte_vec(bytes.clone(), None)
+            .map_err(open_error)?;
         let info = info_of(&pdf);
         drop(pdf);
         if info.page_count() == 0 {
@@ -156,8 +220,62 @@ impl Engine {
             doc: document_for_pdf(title, file_name, bytes, &info.page_sizes),
             marker: None,
             embedded: false,
-            notes_lost,
+            notes_lost: false,
+            outside: Outside::Unchanged,
         })
+    }
+
+    /// Ein anderes Programm hat die PDF mit Notizen geändert (Markierung in Edge,
+    /// ausgefülltes Formular …): Die Datei ohne die Notizen der App wird zum neuen
+    /// Hintergrund, die Striche kommen aus der eingebetteten Notiz `embed`.
+    fn merge_outside(
+        &self,
+        file: &[u8],
+        embed: &[u8],
+        file_name: &str,
+    ) -> Result<(Document, Option<SaveMarker>)> {
+        let format = |m: &str| PdfError::Format(m.to_owned());
+        let ink_format::Detached {
+            mut doc,
+            marker,
+            host,
+        } = ink_format::read_detached(std::io::Cursor::new(embed))
+            .map_err(|e| PdfError::Format(e.to_string()))?;
+        let host = host.ok_or_else(|| format("Seiten wurden neu zusammengesetzt"))?;
+        let with_notes: Vec<usize> = doc
+            .pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| has_notes(p))
+            .map(|(i, _)| i)
+            .collect();
+        let clean = crate::overlay::strip_notes(file, &with_notes, EMBED_NAME)?;
+        // Gegenprobe: gleiche Seiten, keine Notiz mehr eingebettet.
+        let check = self
+            .pdfium()
+            .load_pdf_from_byte_vec(clean.clone(), None)
+            .map_err(open_error)?;
+        let sizes = info_of(&check).page_sizes;
+        let embedded = check.attachments().iter().any(|a| a.name() == EMBED_NAME);
+        drop(check);
+        let same = sizes.len() == doc.pages.len()
+            && sizes.iter().zip(&doc.pages).all(|(&(w, h), p)| {
+                let (pw, ph) = p.size.dimensions();
+                (w - pw).abs() < 1.0 && (h - ph).abs() < 1.0
+            });
+        if embedded || !same {
+            return Err(format("Seiten passen nicht mehr zu den Notizen"));
+        }
+        let asset = Asset::new(AssetKind::Pdf, file_name, clean);
+        for page in &mut doc.pages {
+            if let Background::Pdf { asset: id, .. } = &mut page.background
+                && *id == host
+            {
+                *id = asset.id.clone();
+            }
+        }
+        doc.add_asset(asset);
+        Ok((doc, marker))
     }
 
     /// Das Dokument als PDF mit sichtbaren Notizen und eingebetteter Notizdatei.
@@ -228,11 +346,10 @@ impl Engine {
         let mut notes_doc = doc.clone();
         let mut pages = Vec::new();
         for (i, page) in doc.pages.iter().enumerate() {
-            let mut tpl = page.background.template().clone();
-            let pattern = tpl.kind != ink_core::PaperKind::Blank;
-            if !pattern && page.visible_items().next().is_none() {
+            if !has_notes(page) {
                 continue;
             }
+            let mut tpl = page.background.template().clone();
             // Papierfarbe nie über das Original legen.
             tpl.paper_color = ink_core::Rgba::WHITE;
             notes_doc.pages[i].background = Background::Paper(tpl);
@@ -287,8 +404,7 @@ impl Engine {
         for (i, page) in doc.pages.iter().enumerate() {
             // Seiten ohne Notizen und ohne Muster bleiben unangetastet (werden
             // beim inkrementellen Speichern nicht neu geschrieben).
-            let pattern = page.background.template().kind != ink_core::PaperKind::Blank;
-            if !pattern && page.visible_items().next().is_none() {
+            if !has_notes(page) {
                 continue;
             }
             let idx = PdfPageIndex::try_from(i).map_err(|_| PdfError::NoSuchPage(u32::MAX))?;

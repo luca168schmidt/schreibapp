@@ -402,7 +402,7 @@ fn read_manifest<R: Read + Seek>(zip: &mut ZipArchive<R>) -> Result<Manifest> {
 
 /// Liest ein Dokument aus einem beliebigen Leser.
 pub fn read_from<R: Read + Seek>(reader: R) -> Result<Document> {
-    read_full(reader, None).map(|(doc, _)| doc)
+    read_full(reader, Host::None).map(|d| d.doc)
 }
 
 /// Kurzinfo einer Datei für die Bibliothek (ohne Seiteninhalte zu laden).
@@ -459,10 +459,27 @@ fn read_page_items<R: Read + Seek>(
     }
 }
 
-fn read_full<R: Read + Seek>(
-    reader: R,
-    host: Option<&[u8]>,
-) -> Result<(Document, Option<SaveMarker>)> {
+/// Woher das Hintergrund-Asset einer eingebetteten Notiz kommt.
+#[derive(Clone, Copy)]
+enum Host<'a> {
+    /// Eigenständige Notiz.
+    None,
+    /// Anfang dieser Bytes (Prüfsumme muss stimmen).
+    Prefix(&'a [u8]),
+    /// Weglassen: Der Aufrufer ersetzt es (siehe [`read_detached`]).
+    Detached,
+}
+
+/// Eine eingebettete Notiz ohne ihr Hintergrund-Asset.
+#[derive(Debug)]
+pub struct Detached {
+    pub doc: Document,
+    pub marker: Option<SaveMarker>,
+    /// Kennung des fehlenden Assets; `None`, wenn die Notiz alles enthält.
+    pub host: Option<AssetId>,
+}
+
+fn read_full<R: Read + Seek>(reader: R, host: Host<'_>) -> Result<Detached> {
     let mut zip = ZipArchive::new(reader)?;
     let manifest = read_manifest(&mut zip)?;
     // Hier werden künftig Migrationen v1 → v2 → … eingehängt.
@@ -498,6 +515,7 @@ fn read_full<R: Read + Seek>(
     }
 
     let mut assets = AssetTable::new();
+    let mut detached = None;
     for am in meta.assets {
         // Nur gültige Hash-Namen akzeptieren (sie werden Teil des Archivpfads).
         let Some(id) = AssetId::parse(am.id.as_str()) else {
@@ -505,9 +523,15 @@ fn read_full<R: Read + Seek>(
         };
         let data = match am.host_len {
             Some(len) => {
-                let len =
-                    usize::try_from(len).map_err(|_| FormatError::CorruptAsset(id.to_string()))?;
-                host.and_then(|h| h.get(..len))
+                let bytes = match host {
+                    Host::Detached => {
+                        detached = Some(id);
+                        continue;
+                    }
+                    Host::Prefix(h) => usize::try_from(len).ok().and_then(|len| h.get(..len)),
+                    Host::None => None,
+                };
+                bytes
                     .ok_or_else(|| FormatError::CorruptAsset(id.to_string()))?
                     .to_vec()
             }
@@ -520,16 +544,17 @@ fn read_full<R: Read + Seek>(
         assets.insert(id, asset);
     }
 
-    Ok((
-        Document {
+    Ok(Detached {
+        doc: Document {
             id: meta.id,
             title: meta.title,
             pages: pages.into_iter().map(Into::into).collect(),
             assets,
             learn: meta.learn,
         },
-        manifest.saved_by,
-    ))
+        marker: manifest.saved_by,
+        host: detached,
+    })
 }
 
 fn tmp_path(path: &Path) -> PathBuf {
@@ -541,7 +566,7 @@ fn tmp_path(path: &Path) -> PathBuf {
 /// Liest ein Dokument samt Journal-Kennzeichnung aus beliebiger Quelle
 /// (z. B. aus einer in eine PDF eingebetteten Notiz).
 pub fn read_marked_from<R: Read + Seek>(reader: R) -> Result<(Document, Option<SaveMarker>)> {
-    read_full(reader, None)
+    read_full(reader, Host::None).map(|d| (d.doc, d.marker))
 }
 
 /// Wie [`read_marked_from`] für eine in `host` eingebettete Notiz, deren
@@ -551,7 +576,14 @@ pub fn read_marked_from_host<R: Read + Seek>(
     reader: R,
     host: &[u8],
 ) -> Result<(Document, Option<SaveMarker>)> {
-    read_full(reader, Some(host))
+    read_full(reader, Host::Prefix(host)).map(|d| (d.doc, d.marker))
+}
+
+/// Liest eine eingebettete Notiz, ohne ihr Hintergrund-Asset zu verlangen: Die
+/// umgebende Datei wurde von einem anderen Programm geändert, und der Aufrufer
+/// setzt den neuen Hintergrund selbst ein.
+pub fn read_detached<R: Read + Seek>(reader: R) -> Result<Detached> {
+    read_full(reader, Host::Detached)
 }
 
 /// Schreibt das Dokument (mit Kennzeichnung) in einen Puffer.
@@ -622,7 +654,7 @@ pub fn load(path: &Path) -> Result<Document> {
 /// Lädt ein Dokument samt Journal-Kennzeichnung.
 pub fn load_marked(path: &Path) -> Result<(Document, Option<SaveMarker>)> {
     let file = File::open(path)?;
-    read_full(io::BufReader::new(file), None)
+    read_marked_from(io::BufReader::new(file))
 }
 
 #[cfg(test)]

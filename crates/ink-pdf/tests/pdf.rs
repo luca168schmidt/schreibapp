@@ -8,7 +8,8 @@ use ink_core::asset::{Asset, AssetKind};
 use ink_core::document::{Document, Item, Page, PageSize};
 use ink_core::paper::{Background, PaperKind, PaperTemplate};
 use ink_core::{PenKind, Rgba, Stroke, StrokePoint, StrokeStyle};
-use ink_pdf::{Engine, ExportOptions, PixelRegion, TILE_PX, TileKey};
+use lopdf::dictionary;
+use ink_pdf::{Engine, ExportOptions, Outside, PixelRegion, TILE_PX, TileKey};
 
 fn engine() -> Option<Engine> {
     match Engine::new() {
@@ -548,15 +549,34 @@ fn pdf_with_notes_keeps_original_bytes_and_does_not_embed_it_twice() {
         "Hintergrund ist das saubere Original"
     );
 
-    // Ein anderes Programm schreibt die PDF komplett neu: Notizen bleiben
-    // sichtbar, sind aber nicht mehr als Striche ladbar – das wird gemeldet.
-    let mut other = lopdf::Document::load_mem(&saved).unwrap();
-    let mut rewritten = Vec::new();
-    other.save_to(&mut rewritten).unwrap();
-    let lost = e
-        .load_pdf_document(rewritten, "Skript", "Skript.pdf")
-        .unwrap();
-    assert!(!lost.embedded && lost.notes_lost);
+    assert_eq!(re.outside, Outside::Unchanged);
+}
+
+/// Setzt eine Markierung auf Seite 1, wie es Edge oder Acrobat tun.
+fn highlight(pdf: &mut lopdf::Document) {
+    let page = *pdf.get_pages().get(&1).unwrap();
+    let annot = pdf.add_object(dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Square",
+        "Rect" => vec![400.into(), 100.into(), 500.into(), 200.into()],
+        "IC" => vec![0.into(), 0.into(), 0.into()],
+        "C" => vec![0.into(), 0.into(), 0.into()],
+        "F" => 4,
+    });
+    let form = pdf.add_object(lopdf::Stream::new(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 100.into(), 100.into()],
+        },
+        b"0 g 0 0 100 100 re f".to_vec(),
+    ));
+    pdf.get_dictionary_mut(annot)
+        .unwrap()
+        .set("AP", dictionary! { "N" => form });
+    pdf.get_dictionary_mut(page)
+        .unwrap()
+        .set("Annots", vec![lopdf::Object::Reference(annot)]);
 }
 
 /// PDF mit einem Strich auf jeder Seite, gespeichert von der App.
@@ -576,6 +596,90 @@ fn saved_with_strokes(e: &mut Engine, original: Vec<u8>) -> (Document, Vec<u8>) 
     }
     let saved = e.pdf_with_notes(&doc, None).unwrap();
     (doc, saved)
+}
+
+fn assert_merged(e: &mut Engine, changed: Vec<u8>, before: &Document) {
+    let got = e
+        .load_pdf_document(changed, "Skript", "Skript.pdf")
+        .unwrap();
+    assert_eq!(got.outside, Outside::Merged);
+    assert!(got.embedded && !got.notes_lost);
+    for (a, b) in got.doc.pages.iter().zip(&before.pages) {
+        assert_eq!(a.id, b.id);
+        assert_eq!(a.layers, b.layers, "Striche bleiben bearbeitbar");
+    }
+    // Hintergrund: fremde Markierung ja, eigene Striche nein (sonst doppelt).
+    let bg = got.doc.used_assets()[0].clone();
+    assert_eq!(e.open(&bg).unwrap().page_count(), before.pages.len());
+    assert!(dark(pixel(e, &bg, 0, 450.0, 692.0)), "fremde Markierung");
+    assert!(!dark(pixel(e, &bg, 0, 200.0, 300.0)), "Strich doppelt");
+    assert!(e.page_text(&bg.id, 0).unwrap().contains("Eins"));
+
+    // Speichern in dieselbe Datei behält beides, auch beim nächsten Öffnen.
+    let again = e.pdf_with_notes(&got.doc, None).unwrap();
+    let out = asset(again.clone());
+    e.open(&out).unwrap();
+    assert!(dark(pixel(e, &out, 0, 450.0, 692.0)));
+    assert!(dark(pixel(e, &out, 0, 200.0, 300.0)));
+    let re = e.load_pdf_document(again, "Skript", "Skript.pdf").unwrap();
+    assert_eq!(re.outside, Outside::Unchanged);
+    assert_eq!(re.doc.pages, got.doc.pages);
+}
+
+#[test]
+fn changes_by_other_programs_are_merged_and_strokes_stay_editable() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Eins", "Zwei"], false).unwrap();
+    let (doc, saved) = saved_with_strokes(&mut e, original);
+
+    // Angehängt (inkrementell gespeichert, wie Acrobat).
+    let prev = lopdf::Document::load_mem(&saved).unwrap();
+    let page = *prev.get_pages().get(&1).unwrap();
+    let mut inc = lopdf::IncrementalDocument::create_from(saved.clone(), prev);
+    inc.opt_clone_object_to_new_document(page).unwrap();
+    let mut whole = lopdf::Document::load_mem(&saved).unwrap();
+    highlight(&mut whole);
+    for (id, obj) in &whole.objects {
+        if *id == page || !inc.get_prev_documents().has_object(*id) {
+            inc.new_document.objects.insert(*id, obj.clone());
+        }
+    }
+    inc.new_document.max_id = whole.max_id;
+    let mut appended = Vec::new();
+    inc.save_to(&mut appended).unwrap();
+    assert!(appended.starts_with(&saved));
+    assert_merged(&mut e, appended, &doc);
+
+    // Komplett neu geschrieben (wie Edge).
+    let mut rewritten = Vec::new();
+    whole.save_to(&mut rewritten).unwrap();
+    assert!(!rewritten.starts_with(&saved[..saved.len() / 2]));
+    assert_merged(&mut e, rewritten, &doc);
+}
+
+#[test]
+fn burned_in_notes_are_reported_and_never_drawn_twice() {
+    let Some(mut e) = engine() else { return };
+    let original = ink_pdf::sample_pdf(&["Eins", "Zwei"], false).unwrap();
+    let (_, saved) = saved_with_strokes(&mut e, original);
+    // Ein Programm erzeugt den Seiteninhalt neu: Die Notizen sind nicht mehr trennbar.
+    let mut other = lopdf::Document::load_mem(&saved).unwrap();
+    let page = *other.get_pages().get(&1).unwrap();
+    let id = other.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        b"0 g 100 400 200 20 re f".to_vec(),
+    ));
+    other
+        .get_dictionary_mut(page)
+        .unwrap()
+        .set("Contents", lopdf::Object::Reference(id));
+    let mut rewritten = Vec::new();
+    other.save_to(&mut rewritten).unwrap();
+    let lost = e
+        .load_pdf_document(rewritten, "Skript", "Skript.pdf")
+        .unwrap();
+    assert!(!lost.embedded && lost.notes_lost);
+    assert!(lost.doc.pages.iter().all(|p| p.item_count() == 0));
 }
 
 #[test]
