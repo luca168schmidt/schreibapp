@@ -40,6 +40,34 @@ fn pen_icon(pen: PenKind, tip: Color32) -> Icon {
     }
 }
 
+/// Wählt dieser Druck das Werkzeug? Langes Drücken öffnet gleich seine
+/// Einstellungen, statt dass man es wählen und noch einmal antippen muss.
+#[derive(Clone, Copy, PartialEq)]
+enum Pressed {
+    No,
+    Tap,
+    Hold,
+}
+
+fn pressed(resp: &egui::Response, selected: bool) -> Pressed {
+    if crate::press::held(resp) {
+        Pressed::Hold
+    } else if resp.clicked() && !selected {
+        Pressed::Tap
+    } else {
+        Pressed::No
+    }
+}
+
+/// Nach der Wahl eines Werkzeugs: offene Menüs schließen, bei langem Drücken das
+/// eigene öffnen.
+fn after_choice(resp: &egui::Response, how: Pressed) {
+    egui::Popup::close_all(&resp.ctx);
+    if how == Pressed::Hold {
+        egui::Popup::open_id(&resp.ctx, egui::Popup::default_response_id(resp));
+    }
+}
+
 /// Popover unter einem Knopf der Leiste.
 fn popover(resp: &egui::Response, content: impl FnOnce(&mut egui::Ui)) {
     crate::menu_ui::popover(resp, 260.0, content);
@@ -71,7 +99,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 })
                 .inner
                 .on_hover_text(with_key(app, "Rückgängig", crate::shortcuts::Action::Undo));
-            if undo.clicked() {
+            if undo.clicked() || crate::press::repeats(&undo) {
                 app.undo();
             }
             let redo = ui
@@ -80,7 +108,7 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 })
                 .inner
                 .on_hover_text(with_key(app, "Wiederholen", crate::shortcuts::Action::Redo));
-            if redo.clicked() {
+            if redo.clicked() || crate::press::repeats(&redo) {
                 app.redo();
             }
         }
@@ -112,14 +140,15 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
                 if selected {
                     " – nochmal tippen für Einstellungen"
                 } else {
-                    ""
+                    " – lange drücken für Einstellungen"
                 }
             ));
-            if resp.clicked() && !selected {
+            let how = pressed(&resp, selected);
+            if how != Pressed::No {
                 app.settings.active_pen = pen;
                 app.set_tool(Tool::Pen);
                 app.settings_changed();
-                egui::Popup::close_all(ui.ctx());
+                after_choice(&resp, how);
             } else if selected {
                 popover(&resp, |ui| pen_settings(app, ui));
             }
@@ -128,9 +157,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let resp = icon_button(ui, Icon::Eraser, erasing).on_hover_text(
             "Radierer – die Rückseite des Stifts radiert immer mit dem hier gewählten Modus",
         );
-        if resp.clicked() && !erasing {
+        let how = pressed(&resp, erasing);
+        if how != Pressed::No {
             app.set_tool(Tool::Eraser);
-            egui::Popup::close_all(ui.ctx());
+            after_choice(&resp, how);
         } else if erasing {
             popover(&resp, |ui| {
                 ui.strong("Radierer");
@@ -148,9 +178,10 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
         let resp = icon_button(ui, Icon::Lasso, lasso).on_hover_text(
             "Lasso – einkreisen, dann verschieben, skalieren, drehen, umfärben, kopieren",
         );
-        if resp.clicked() && !lasso {
+        let how = pressed(&resp, lasso);
+        if how != Pressed::No {
             app.set_tool(Tool::Lasso);
-            egui::Popup::close_all(ui.ctx());
+            after_choice(&resp, how);
         } else if lasso {
             popover(&resp, |ui| lasso_controls(app, ui));
         }
@@ -160,11 +191,13 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
             "Lineal, Geodreieck, Winkelmesser, Zirkel – in der Mitte ziehen zum Verschieben, \
              Knopf zum Drehen; an der Kante zeichnen ergibt gerade Linien",
         );
-        if !ruler_on {
-            if resp.clicked() {
+        let how = pressed(&resp, ruler_on);
+        if how != Pressed::No {
+            if !ruler_on {
                 app.toggle_ruler();
             }
-        } else {
+            after_choice(&resp, how);
+        } else if ruler_on {
             popover(&resp, |ui| app.aid_menu(ui));
         }
         }
@@ -475,9 +508,10 @@ fn text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let texting = app.settings.tool == Tool::Text;
     let resp = icon_button(ui, Icon::Text, texting)
         .on_hover_text("Text – auf die Seite tippen und schreiben; nochmal tippen für die Größe");
-    if resp.clicked() && !texting {
+    let how = pressed(&resp, texting);
+    if how != Pressed::No {
         app.set_tool(Tool::Text);
-        egui::Popup::close_all(ui.ctx());
+        after_choice(&resp, how);
     } else if texting {
         popover(&resp, |ui| {
             ui.strong("Text");
@@ -871,9 +905,10 @@ fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
     let resp = icon_button(ui, Icon::PdfText, on).on_hover_text(
         "PDF-Text – Text auswählen, kopieren, markieren, unter- oder durchstreichen",
     );
-    if resp.clicked() && !on {
+    let how = pressed(&resp, on);
+    if how != Pressed::No {
         app.set_tool(Tool::PdfText);
-        egui::Popup::close_all(ui.ctx());
+        after_choice(&resp, how);
     } else if on {
         popover(&resp, |ui| {
             if ui
@@ -1665,6 +1700,10 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     set_color(app, c);
                     app.own_colors.picked = Some(c);
                 }
+                if crate::press::held_in(&dot, REMOVE) {
+                    app.settings.recent_colors.retain(|r| *r != c);
+                    app.settings_changed();
+                }
             }
         });
         ui.add_space(4.0);
@@ -1692,10 +1731,6 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         app.hex_input.clear();
                     }
                     Err(e) => app.set_status(e.to_string(), true),
-                }
-                if crate::press::held_in(&dot, REMOVE) {
-                    app.settings.recent_colors.retain(|r| *r != c);
-                    app.settings_changed();
                 }
             }
         });
