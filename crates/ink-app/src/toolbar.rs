@@ -295,6 +295,9 @@ pub fn toolbar(app: &mut SchreibApp, ui: &mut egui::Ui) {
     }
 }
 
+/// Rot für alles, was löscht.
+pub(crate) const REMOVE: Color32 = Color32::from_rgb(0xC6, 0x28, 0x28);
+
 /// Abstand der Knöpfe in der Leiste.
 const GAP: f32 = 2.0;
 /// Größe eines Farbpunkts samt Rand.
@@ -585,19 +588,45 @@ fn color_dots(app: &mut SchreibApp, ui: &mut egui::Ui, hidden: usize) {
             continue;
         }
         let same = same_rgb(*fav, current);
-        let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, DOT)
-            .on_hover_text(format!("{fav} – Rechtsklick entfernt"));
+        let resp =
+            color_dot(ui, to_color32(*fav).to_opaque(), same, DOT).on_hover_text(color_tip(*fav));
         if resp.clicked() {
             set_color(app, *fav);
         }
-        if resp.secondary_clicked() {
-            app.settings.favorites.remove(i);
-            app.settings_changed();
-        }
+        color_hold(app, &resp, *fav);
     }
     if !in_favorites {
         color_dot(ui, to_color32(current).to_opaque(), true, DOT);
     }
+}
+
+fn color_tip(c: Rgba) -> String {
+    if crate::settings::is_standard_color(c) {
+        format!("{c} – Standardfarbe")
+    } else {
+        format!("{c} – lange drücken löscht")
+    }
+}
+
+/// Langes Drücken (oder Rechtsklick) löscht eine eigene Farbe. Standardfarben bleiben.
+fn color_hold(app: &mut SchreibApp, resp: &egui::Response, c: Rgba) {
+    if crate::settings::is_standard_color(c) {
+        if crate::press::held_in(resp, Color32::TRANSPARENT) {
+            app.set_status("Standardfarben lassen sich nicht löschen", false);
+        }
+    } else if crate::press::held_in(resp, REMOVE) {
+        remove_color(app, c);
+    }
+}
+
+fn remove_color(app: &mut SchreibApp, c: Rgba) {
+    let Some(at) = app.settings.remove_favorite(c) else {
+        return;
+    };
+    // Sonst käme sie beim Schließen des Menüs gleich wieder dazu.
+    app.own_colors.picked.take_if(|p| same_rgb(*p, c));
+    app.settings_changed();
+    app.set_status_with("Farbe gelöscht", TakeBack::Color { at, color: c });
 }
 
 /// Einstellungen des aktiven Stifts.
@@ -1560,6 +1589,11 @@ fn my_colors(app: &mut SchreibApp, ui: &mut egui::Ui) {
             }
         });
     });
+    let missing = app.settings.missing_standard_colors();
+    if editing && !missing.is_empty() && ui.button("Standardfarben zurückholen").clicked() {
+        app.settings.favorites.splice(0..0, missing);
+        app.settings_changed();
+    }
     let (current, _) = current_color(app);
     let favorites = app.settings.favorites.clone();
     let mut remove = None;
@@ -1573,13 +1607,13 @@ fn my_colors(app: &mut SchreibApp, ui: &mut egui::Ui) {
         .min_scrolled_height(height);
     let mut dots = |ui: &mut egui::Ui| {
         ui.spacing_mut().item_spacing = Vec2::splat(GAP);
-        for (i, fav) in favorites.iter().enumerate() {
+        for fav in &favorites {
             let same = !editing && same_rgb(*fav, current);
             let resp = color_dot(ui, to_color32(*fav).to_opaque(), same, SIZE);
-            if editing {
+            let removable = editing && !crate::settings::is_standard_color(*fav);
+            if removable {
                 let c = resp.rect.right_top() + egui::vec2(-8.0, 8.0);
-                ui.painter()
-                    .circle_filled(c, 7.0, Color32::from_rgb(0xC6, 0x28, 0x28));
+                ui.painter().circle_filled(c, 7.0, REMOVE);
                 ui.painter().text(
                     c,
                     egui::Align2::CENTER_CENTER,
@@ -1588,24 +1622,22 @@ fn my_colors(app: &mut SchreibApp, ui: &mut egui::Ui) {
                     Color32::WHITE,
                 );
             }
-            let resp = resp.on_hover_text(if editing {
-                format!("{fav} entfernen")
+            let resp = resp.on_hover_text(if removable {
+                format!("{fav} löschen")
             } else {
-                fav.to_string()
+                color_tip(*fav)
             });
-            if resp.clicked() && editing {
-                remove = Some(i);
-            } else if resp.clicked() {
+            if resp.clicked() && removable {
+                remove = Some(*fav);
+            } else if resp.clicked() && !editing {
                 set_color(app, *fav);
             }
+            color_hold(app, &resp, *fav);
         }
     };
     list.show(ui, |ui| ui.horizontal_wrapped(|ui| dots(ui)));
-    if let Some(i) = remove {
-        let gone = app.settings.favorites.remove(i);
-        // Sonst käme sie beim Schließen gleich wieder dazu.
-        app.own_colors.picked.take_if(|c| same_rgb(*c, gone));
-        app.settings_changed();
+    if let Some(c) = remove {
+        remove_color(app, c);
     }
     ui.add_space(4.0);
 }
@@ -1628,10 +1660,9 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             let (cur, _) = current_color(app);
             for c in recent {
-                if color_dot(ui, to_color32(c), same_rgb(c, cur), 30.0)
-                    .on_hover_text(c.to_string())
-                    .clicked()
-                {
+                let dot = color_dot(ui, to_color32(c), same_rgb(c, cur), 30.0)
+                    .on_hover_text(format!("{c} – lange drücken entfernt sie hier"));
+                if dot.clicked() {
                     set_color(app, c);
                     app.own_colors.picked = Some(c);
                 }
@@ -1662,6 +1693,10 @@ fn color_picker(app: &mut SchreibApp, ui: &mut egui::Ui) {
                         app.hex_input.clear();
                     }
                     Err(e) => app.set_status(e.to_string(), true),
+                }
+                if crate::press::held_in(&dot, REMOVE) {
+                    app.settings.recent_colors.retain(|r| *r != c);
+                    app.settings_changed();
                 }
             }
         });
