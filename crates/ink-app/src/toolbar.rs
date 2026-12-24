@@ -602,7 +602,10 @@ fn pen_settings(app: &mut SchreibApp, ui: &mut egui::Ui) {
             ui.end_row();
         });
     changed |= crate::pen_lines::line_settings(app, ui);
-    ui.weak("Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.");
+    crate::menu_ui::note(
+        ui,
+        "Gilt nur für diesen Stifttyp und bleibt nach einem Farbwechsel erhalten.",
+    );
     if app.settings.active_pen == PenKind::Highlighter {
         changed |= ui
             .checkbox(&mut app.settings.highlighter_straight, "Automatisch gerade")
@@ -650,7 +653,8 @@ fn sticker_shelf(app: &mut SchreibApp, ui: &mut egui::Ui) {
     app.markup_pages_ui(ui);
     let count = app.stickers.list.as_ref().map_or(0, Vec::len);
     if count == 0 {
-        ui.weak(
+        crate::menu_ui::note(
+            ui,
             "Noch keine Sticker. Mit dem Lasso etwas auswählen und \
              auf den Stern mit Plus tippen, um es hier abzulegen.",
         );
@@ -780,7 +784,7 @@ fn pdf_text_button(app: &mut SchreibApp, ui: &mut egui::Ui) {
             {
                 app.settings_changed();
             }
-            ui.weak(crate::app::PDF_GESTURE_HELP);
+            crate::menu_ui::note(ui, crate::app::PDF_GESTURE_HELP);
         });
     }
 }

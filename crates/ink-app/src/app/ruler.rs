@@ -211,7 +211,7 @@ impl SchreibApp {
                 }
             });
         }
-        ui.label(egui::RichText::new(self.aid_kind().hint()).weak());
+        crate::menu_ui::note(ui, self.aid_kind().hint());
         ui.separator();
         ui.horizontal(|ui| {
             if ui.button("Ausblenden").clicked() {

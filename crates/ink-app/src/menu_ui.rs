@@ -104,6 +104,14 @@ pub(crate) fn menu_button<'a, R>(
     }
 }
 
+/// Erklärender Text in einem Menü.
+///
+/// Menüs dehnen ihren Inhalt auf die volle Breite. Umbrochener Text stünde darin
+/// im Blocksatz mit großen Lücken zwischen den Wörtern.
+pub(crate) fn note(ui: &mut Ui, text: impl Into<egui::RichText>) {
+    ui.vertical(|ui| ui.label(text.into().weak()));
+}
+
 /// Kontextmenü (Rechtsklick, langes Drücken).
 pub(crate) fn context_menu(resp: &egui::Response, content: impl FnOnce(&mut Ui)) {
     Popup::context_menu(resp)

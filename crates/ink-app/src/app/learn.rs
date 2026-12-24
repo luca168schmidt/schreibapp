@@ -105,10 +105,10 @@ impl SchreibApp {
                 }
             });
             ui.separator();
-            ui.label(
+            crate::menu_ui::note(
+                ui,
                 egui::RichText::new("Klebeband: mit dem Lasso auswählen, dann Klebeband-Symbol")
-                    .small()
-                    .weak(),
+                    .small(),
             );
             if ui.button("Alle Klebebänder zudecken").clicked() {
                 self.cover_all_tapes();
